@@ -1,0 +1,483 @@
+import type { Task, TaskPriority } from '../../domain/entities/Task';
+import type { NovaPage } from '../../app/store';
+
+export type AssistantIntent =
+  | { type: 'CHITCHAT'; reply: string }
+  | { type: 'CAPABILITIES' }
+  | { type: 'COMPLETE_TASK_FUZZY'; query: string }
+  | { type: 'DELETE_TASK_FUZZY'; query: string }
+  | { type: 'BLOCK_TASK_FUZZY'; query: string; reason: string }
+  | { type: 'CREATE_TASK'; title: string; priority: TaskPriority; scheduledAt: string | null }
+  | { type: 'CREATE_PROJECT'; title: string }
+  | { type: 'READ_TODAY' }
+  | { type: 'READ_STATS' }
+  | { type: 'NAVIGATE'; page: NovaPage }
+  | { type: 'START_TIMER'; minutes: number }
+  | { type: 'CALL_CONTACT'; name: string }
+  | { type: 'SEND_SMS'; recipient: string; body: string }
+  | { type: 'OPEN_APP'; appName: string; url: string }
+  | { type: 'OPEN_WEBSITE'; siteName: string; url: string }
+  | { type: 'WEB_SEARCH'; engine: 'google' | 'youtube'; query: string }
+  | { type: 'KNOWLEDGE_QUERY'; query: string }
+  | { type: 'SYSTEM_ACTION'; actionName: string }
+  | { type: 'TIME_DATE' }
+  | { type: 'CALCULATE'; expression: string; result: number }
+  | { type: 'EXPORT_BACKUP' }
+  | { type: 'WEATHER' }
+  | { type: 'FALLBACK'; raw: string };
+
+interface SpeechRecognitionEventLike {
+  results: {
+    length: number;
+    [index: number]: {
+      isFinal: boolean;
+      [index: number]: { transcript: string };
+    };
+  };
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+const APP_SCHEMES: Record<string, { label: string; url: string }> = {
+  تلگرام: { label: 'تلگرام', url: 'tg://' },
+  واتساپ: { label: 'واتساپ', url: 'whatsapp://' },
+  اینستاگرام: { label: 'اینستاگرام', url: 'instagram://' },
+  اینستا: { label: 'اینستاگرام', url: 'instagram://' },
+  اسپاتیفای: { label: 'اسپاتیفای', url: 'spotify://' },
+  یوتیوب: { label: 'یوتیوب', url: 'https://youtube.com' },
+  نقشه: { label: 'گوگل مپس', url: 'geo:0,0' },
+  مپ: { label: 'گوگل مپس', url: 'geo:0,0' },
+  جیمیل: { label: 'جیمیل', url: 'mailto:' },
+  پیامک: { label: 'پیامک‌ها', url: 'sms:' },
+  تلفن: { label: 'تلفن', url: 'tel:' },
+};
+
+const KNOWN_SITES: Record<string, string> = {
+  گوگل: 'https://google.com',
+  یوتیوب: 'https://youtube.com',
+  دیجیکالا: 'https://digikala.com',
+  گیتهاب: 'https://github.com',
+  آپارات: 'https://aparat.com',
+  ویکیپدیا: 'https://fa.wikipedia.org',
+  ترب: 'https://torob.com',
+  دیوار: 'https://divar.ir',
+  اسنپ: 'https://snapp.ir',
+};
+
+export function normalizePersian(input: string): string {
+  return input
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/أ|إ|آ/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[\u200c]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function getBigrams(str: string): Set<string> {
+  const s = str.replace(/\s+/g, '');
+  const set = new Set<string>();
+  for (let i = 0; i < s.length - 1; i++) {
+    set.add(s.slice(i, i + 2));
+  }
+  return set;
+}
+
+function diceSimilarity(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const bgA = getBigrams(a);
+  const bgB = getBigrams(b);
+  if (bgA.size === 0 || bgB.size === 0) return 0;
+  let overlap = 0;
+  bgA.forEach((g) => {
+    if (bgB.has(g)) overlap++;
+  });
+  return (2 * overlap) / (bgA.size + bgB.size);
+}
+
+export function findBestMatchingTask(tasks: Task[], query: string): Task | null {
+  const q = normalizePersian(query);
+  if (!q) return null;
+
+  const qTokens = q.split(' ').filter((w) => w.length > 1);
+  let bestTask: Task | null = null;
+  let bestScore = 0;
+
+  for (const task of tasks) {
+    const title = normalizePersian(task.title);
+    if (title === q) return task;
+
+    let score = diceSimilarity(q, title) * 70;
+    if (title.includes(q) || q.includes(title)) score += 45;
+
+    for (const token of qTokens) {
+      if (title.includes(token)) score += 22;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestTask = task;
+    }
+  }
+
+  return bestScore >= 28 ? bestTask : null;
+}
+
+export function isSpeechSupported(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window as unknown as Record<string, unknown>;
+  return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+}
+
+export function createPersianRecognizer(callbacks: {
+  onInterim: (text: string) => void;
+  onFinal: (text: string) => void;
+  onError: (msg: string) => void;
+  onEnd: () => void;
+}): SpeechRecognitionLike | null {
+  if (!isSpeechSupported()) return null;
+  const w = window as unknown as {
+    SpeechRecognition?: new () => SpeechRecognitionLike;
+    webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+  };
+  const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+  if (!Ctor) return null;
+
+  const rec = new Ctor();
+  rec.lang = 'fa-IR';
+  rec.continuous = false;
+  rec.interimResults = true;
+
+  rec.onresult = (event) => {
+    let interim = '';
+    let finalTxt = '';
+    for (let i = 0; i < event.results.length; i++) {
+      const res = event.results[i];
+      const text = res[0]?.transcript ?? '';
+      if (res.isFinal) finalTxt += text;
+      else interim += text;
+    }
+    if (interim) callbacks.onInterim(interim.trim());
+    if (finalTxt) callbacks.onFinal(finalTxt.trim());
+  };
+
+  rec.onerror = (e) => {
+    callbacks.onError(e.error === 'not-allowed' ? 'دسترسی میکروفون داده نشده' : 'صدا دریافت نشد');
+  };
+
+  rec.onend = () => callbacks.onEnd();
+  return rec;
+}
+
+export function speakPersian(text: string): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'fa-IR';
+    utter.rate = 1.04;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // Ignore TTS errors
+  }
+}
+
+function extractPersianDateTime(rawText: string, normalized: string): {
+  scheduledAt: string | null;
+  cleanedTitle: string;
+} {
+  let cleaned = rawText;
+  const target = new Date();
+  let hasDateOrTime = false;
+
+  if (/نیم ساعت دیگ|نیم ساعت بعد/.test(normalized)) {
+    target.setMinutes(target.getMinutes() + 30);
+    cleaned = cleaned.replace(/نیم ساعت\s*(دیگه|دیگر|بعد)/g, '');
+    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim() };
+  }
+
+  const relHour = normalized.match(/(\d+|یه|یک)\s*ساعت\s*(دیگه|دیگر|بعد)/);
+  if (relHour) {
+    const hrs = relHour[1] === 'یه' || relHour[1] === 'یک' ? 1 : Number(relHour[1]);
+    target.setHours(target.getHours() + hrs);
+    cleaned = cleaned.replace(/([۰-۹0-9]+|یه|یک)\s*ساعت\s*(دیگه|دیگر|بعد)/g, '');
+    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim() };
+  }
+
+  const relMin = normalized.match(/(\d+)\s*(دقیقه|دقه)\s*(دیگه|دیگر|بعد)/);
+  if (relMin) {
+    target.setMinutes(target.getMinutes() + Number(relMin[1]));
+    cleaned = cleaned.replace(/[۰-۹0-9]+\s*(دقیقه|دقه)\s*(دیگه|دیگر|بعد)/g, '');
+    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim() };
+  }
+
+  if (/پس فردا|پسفردا/.test(normalized)) {
+    target.setDate(target.getDate() + 2);
+    cleaned = cleaned.replace(/پس\s*فردا/g, '');
+    hasDateOrTime = true;
+  } else if (/فردا/.test(normalized)) {
+    target.setDate(target.getDate() + 1);
+    cleaned = cleaned.replace(/فردا/g, '');
+    hasDateOrTime = true;
+  } else if (/امشب/.test(normalized)) {
+    target.setHours(21, 0, 0, 0);
+    cleaned = cleaned.replace(/امشب/g, '');
+    hasDateOrTime = true;
+  }
+
+  const timeMatch = normalized.match(/ساعت\s*(\d{1,2})(?::(\d{2}))?/);
+  if (timeMatch) {
+    let h = Math.min(23, Number(timeMatch[1]));
+    const m = timeMatch[2] ? Math.min(59, Number(timeMatch[2])) : 0;
+    if (/عصر|شب|بعدازظهر|بعد از ظهر/.test(normalized) && h < 12) {
+      h += 12;
+    }
+    target.setHours(h, m, 0, 0);
+    cleaned = cleaned.replace(/ساعت\s*[۰-۹0-9]{1,2}(?::[۰-۹0-9]{2})?/g, '');
+    cleaned = cleaned.replace(/صبح|ظهر|عصر|شب|بعد\s*از\s*ظهر/g, '');
+    hasDateOrTime = true;
+  } else if (hasDateOrTime) {
+    if (/صبح/.test(normalized)) target.setHours(9, 0, 0, 0);
+    else if (/ظهر/.test(normalized)) target.setHours(13, 0, 0, 0);
+    else if (/عصر/.test(normalized)) target.setHours(17, 0, 0, 0);
+    else if (/شب/.test(normalized)) target.setHours(21, 0, 0, 0);
+    cleaned = cleaned.replace(/صبح|ظهر|عصر|شب/g, '');
+  }
+
+  return {
+    scheduledAt: hasDateOrTime ? target.toISOString() : null,
+    cleanedTitle: cleaned.replace(/\s+/g, ' ').trim(),
+  };
+}
+
+function tryCalculate(normalized: string): { expression: string; result: number } | null {
+  const m = normalized.match(
+    /(\d+(?:\.\d+)?)\s*(به اضافه|بعلاوه|\+|منهای|-|ضربدر|ضرب در|\*|تقسیم بر|\/)\s*(\d+(?:\.\d+)?)/
+  );
+  if (!m) return null;
+  const a = Number(m[1]);
+  const op = m[2];
+  const b = Number(m[3]);
+  let result = 0;
+  if (op === '+' || op.includes('اضافه') || op.includes('علاوه')) result = a + b;
+  else if (op === '-' || op.includes('منها')) result = a - b;
+  else if (op === '*' || op.includes('ضرب')) result = a * b;
+  else if ((op === '/' || op.includes('تقسیم')) && b !== 0) result = Number((a / b).toFixed(2));
+  else return null;
+  return { expression: `${a} ${op} ${b}`, result };
+}
+
+interface SkillMatch {
+  confidence: number; // 0 to 100
+  intent: AssistantIntent;
+}
+
+/**
+ * Skill-Based Assistant Router (الهام از Dicio Android & OpenVoiceOS)
+ * هیچ مهارتی بدون اطمینان بالا (حداقل 70) اجرا نمی‌شود؛
+ * تسک‌سازی دیگر Fallback نیست!
+ */
+export function parsePersianCommand(rawText: string): AssistantIntent {
+  const text = normalizePersian(rawText);
+  if (!text) return { type: 'FALLBACK', raw: rawText };
+
+  const matches: SkillMatch[] = [];
+
+  // 1. Skill: مکالمه و احوالپرسی (Chit-Chat)
+  if (/^(سلام|درود|هی|های|صبح بخیر|عصر بخیر|شب بخیر)(\s|$)/.test(text) && text.length < 24) {
+    matches.push({
+      confidence: 96,
+      intent: { type: 'CHITCHAT', reply: 'سلام! من NOVA هستم، گوش به فرمانم. چیکار برات انجام بدم؟' },
+    });
+  } else if (/چطوری|حالت چطوره|خوبی|چه خبر/.test(text) && text.length < 28) {
+    matches.push({
+      confidence: 95,
+      intent: { type: 'CHITCHAT', reply: 'عالی و پرانرژی! بگو الان چی رو برات ردیف کنم؟' },
+    });
+  } else if (/اسمت چیه|تو کی هستی|خودتو معرفی کن/.test(text)) {
+    matches.push({
+      confidence: 96,
+      intent: { type: 'CHITCHAT', reply: 'من NOVA، دستیار شخصی آفلاین تو هستم.' },
+    });
+  } else if (/مرسی|ممنون|دمت گرم|عالی بود/.test(text) && text.length < 24) {
+    matches.push({
+      confidence: 95,
+      intent: { type: 'CHITCHAT', reply: 'قربانت! هر وقت کاری داشتی صدام کن.' },
+    });
+  } else if (/چی کارا بلدی|چیکارا میتونی|چه کارایی|راهنما|کمک/.test(text) && text.length < 34) {
+    matches.push({ confidence: 94, intent: { type: 'CAPABILITIES' } });
+  }
+
+  // 2. Skill: ماشین‌حساب
+  const calc = tryCalculate(text);
+  if (calc) matches.push({ confidence: 98, intent: { type: 'CALCULATE', ...calc } });
+
+  // 3. Skill: ساعت و تاریخ
+  if (/ساعت چنده|الان ساعت|امروز چندمه|تاریخ امروز|چند شنبه/.test(text)) {
+    matches.push({ confidence: 95, intent: { type: 'TIME_DATE' } });
+  }
+
+  // 4. Skill: تایمر (مثلاً «تایمر ۱۰ دقیقه‌ای بذار»)
+  const timerMatch = text.match(/تایمر\s*(\d+)\s*(دقیقه|دقه)/);
+  if (timerMatch) {
+    matches.push({
+      confidence: 95,
+      intent: { type: 'START_TIMER', minutes: Math.max(1, Number(timerMatch[1])) },
+    });
+  }
+
+  // 5. Skill: تماس و پیامک
+  if (/پیامک|اس ام اس|پیام بفرست/.test(text)) {
+    const smsMatch = text.match(/(?:به)\s+(.+?)\s+(?:پیامک|اس ام اس|پیام)(?:\s+بده|\s+بفرست)?(?:\s+که|\s+بگو)?\s*(.*)$/);
+    matches.push({
+      confidence: 94,
+      intent: {
+        type: 'SEND_SMS',
+        recipient: smsMatch?.[1]?.trim() || '',
+        body: smsMatch?.[2]?.trim() || '',
+      },
+    });
+  }
+  if (/زنگ بزن|تماس بگیر|شماره .* بگیر/.test(text)) {
+    const callMatch = text.match(/(?:زنگ بزن به|تماس بگیر با|به)\s+(.+?)(?:\s+زنگ بزن|\s+تماس بگیر)?$/);
+    matches.push({
+      confidence: 95,
+      intent: { type: 'CALL_CONTACT', name: callMatch?.[1]?.trim() || 'مخاطب' },
+    });
+  }
+
+  // 6. Skill: دستورات سیستمی گوشی (وای‌فای، بلوتوث، چراغ قوه، تنظیمات)
+  if (/وای فای|وایفای|بلوتوث|چراغ قوه|تنظیمات گوشی|حالت سکوت|سایلنت/.test(text)) {
+    matches.push({ confidence: 92, intent: { type: 'SYSTEM_ACTION', actionName: rawText.trim() } });
+  }
+
+  // 7. Skill: جستجو در وب / یوتیوب
+  if (/سرچ کن|بگرد دنبال|جستجو کن|پیدا کن/.test(text)) {
+    const isYT = /یوتیوب/.test(text);
+    const q = text.replace(/تو|در|یوتیوب|گوگل|سرچ کن|بگرد دنبال|جستجو کن|پیدا کن/g, '').trim();
+    if (q) {
+      matches.push({
+        confidence: 94,
+        intent: { type: 'WEB_SEARCH', engine: isYT ? 'youtube' : 'google', query: q },
+      });
+    }
+  }
+
+  // 8. Skill: باز کردن سایت‌ها و اپ‌ها
+  if (/سایت|برو تو/.test(text)) {
+    for (const [key, url] of Object.entries(KNOWN_SITES)) {
+      if (text.includes(key)) {
+        matches.push({ confidence: 93, intent: { type: 'OPEN_WEBSITE', siteName: key, url } });
+      }
+    }
+  }
+  if (/باز کن|اجرا کن|برو تو/.test(text)) {
+    for (const [key, app] of Object.entries(APP_SCHEMES)) {
+      if (text.includes(key)) {
+        matches.push({ confidence: 94, intent: { type: 'OPEN_APP', appName: app.label, url: app.url } });
+      }
+    }
+  }
+
+  // 9. Skill: بکاپ
+  if (/بکاپ|پشتیبان|ذخیره اطلاعات/.test(text)) {
+    matches.push({ confidence: 92, intent: { type: 'EXPORT_BACKUP' } });
+  }
+
+  // 10. Skill: مدیریت تسک (تکمیل، حذف، انتظار، ساخت صریح)
+  if (/انجام دادم|انجامش دادم|تموم شد|تمومش کردم|تمام شد|تیک .* بزن|تکمیل شد|خط بزن/.test(text)) {
+    const query = text
+      .replace(/تسک|ماموریت|کار|رو|را|انجام دادم|انجامش دادم|تموم شد|تمومش کردم|تمام شد|تیک|بزن|تکمیل شد|خط بزن/g, '')
+      .trim();
+    if (query) matches.push({ confidence: 95, intent: { type: 'COMPLETE_TASK_FUZZY', query } });
+  }
+
+  if (/پاک کن|حذف کن|بنداز دور|دیلیت کن/.test(text)) {
+    const query = text
+      .replace(/تسک|ماموریت|کار|رو|را|پاک کن|حذف کن|بنداز دور|دیلیت کن/g, '')
+      .trim();
+    if (query) matches.push({ confidence: 94, intent: { type: 'DELETE_TASK_FUZZY', query } });
+  }
+
+  if (/بنداز تو انتظار|بلاک شد|الان نشد|عقب افتاد|نمیشه انجام داد/.test(text)) {
+    const parts = text.split(/چون|به خاطر/);
+    const query = parts[0]
+      .replace(/تسک|ماموریت|کار|رو|را|بنداز تو انتظار|بلاک شد|الان نشد|عقب افتاد|نمیشه انجام داد/g, '')
+      .trim();
+    const reason = parts[1]?.trim() || 'تأخیر بیرونی';
+    if (query) matches.push({ confidence: 93, intent: { type: 'BLOCK_TASK_FUZZY', query, reason } });
+  }
+
+  // ساخت تسک فقط وقتی نشانهٔ صریح تسک/یادآوری یا زمان وجود داشته باشد!
+  const { scheduledAt, cleanedTitle } = extractPersianDateTime(rawText, text);
+  const hasExplicitTaskTrigger = /یادم بنداز|یادآوری کن|ثبت کن|اضافه کن|تسک جدید|ماموریت جدید|باید برم|باید انجام|قراره/.test(text);
+  if (hasExplicitTaskTrigger || scheduledAt) {
+    let taskTitle = cleanedTitle
+      .replace(/^(اضافه کن|ثبت کن|یادم بنداز|یادآوری کن|تسک جدید|ماموریت جدید)\s*/i, '')
+      .trim();
+    let priority: TaskPriority = 'MEDIUM';
+    if (/فوری|اضطراری/.test(text)) {
+      priority = 'URGENT';
+      taskTitle = taskTitle.replace(/فوری|اضطراری/g, '').trim();
+    } else if (/مهم|حتما/.test(text)) {
+      priority = 'HIGH';
+      taskTitle = taskTitle.replace(/مهم|حتماً|حتما/g, '').trim();
+    }
+    matches.push({
+      confidence: hasExplicitTaskTrigger ? 92 : 82,
+      intent: { type: 'CREATE_TASK', title: taskTitle || rawText.trim(), priority, scheduledAt },
+    });
+  }
+
+  // 11. Skill: پروژه‌ها، آمار، برنامه امروز، آب‌وهوا
+  if (/پروژه جدید|پروژه بساز|یه پروژه/.test(text)) {
+    const title = text.replace(/پروژه جدید|پروژه بساز|یه پروژه|به اسم|با نام|بساز/g, '').trim();
+    if (title) matches.push({ confidence: 92, intent: { type: 'CREATE_PROJECT', title } });
+  }
+  if (/لولم|سطحم|استریکم|امتیازم|چند تا کار|آمار/.test(text)) {
+    matches.push({ confidence: 90, intent: { type: 'READ_STATS' } });
+  }
+  if (/برنامه امروز|امروز چیکار|کارهای امروز|ماموریت های امروز|چی دارم|چیکار باید بکنم/.test(text)) {
+    matches.push({ confidence: 92, intent: { type: 'READ_TODAY' } });
+  }
+  if (/اب و هوا|هوا چطوره|دما چنده/.test(text)) {
+    matches.push({ confidence: 90, intent: { type: 'WEATHER' } });
+  }
+
+  // 12. Skill: ناوبری داخل اپ
+  if (text.length < 28) {
+    if (/فوکوس|پومودورو|تایمر/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'FOCUS' } });
+    else if (/تقویم/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'CALENDAR' } });
+    else if (/پروژه/.test(text)) matches.push({ confidence: 84, intent: { type: 'NAVIGATE', page: 'PROJECTS' } });
+    else if (/خانه|داشبورد|صفحه اصلی/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'DASHBOARD' } });
+  }
+
+  // 13. Skill: پرسش‌های دانشی (کی بود؟ چیه؟ کجاست؟ چطور...؟) -> هرگز تسک نمی‌شود!
+  if (/کی بود|کیه|چیه|چیست|کجاست|چطوری میشه|چجوری|توضیح بده|معنی/.test(text)) {
+    matches.push({ confidence: 85, intent: { type: 'KNOWLEDGE_QUERY', query: rawText.trim() } });
+  }
+
+  // انتخاب بهترین مهارت با حداقل اطمینان ۷۰
+  matches.sort((a, b) => b.confidence - a.confidence);
+  if (matches.length > 0 && matches[0].confidence >= 70) {
+    return matches[0].intent;
+  }
+
+  // اگر هیچ مهارتی مطمئن نبود، الکی تسک نساز!
+  return { type: 'FALLBACK', raw: rawText.trim() };
+}
