@@ -20,7 +20,10 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    private Model model;
+    // کش کردن مدل در حافظه برای شروع زیر ۳۰۰ میلی‌ثانیه
+    private static volatile Model cachedModel;
+    private static final Object MODEL_LOCK = new Object();
+
     private SpeechService speechService;
     private volatile boolean active = false;
 
@@ -31,6 +34,30 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
     @Override
     public String getProviderName() {
         return "vosk-offline";
+    }
+
+    public void warmUpModel() {
+        if (cachedModel != null || !VoskModelManager.isModelInstalled(context)) return;
+        executor.execute(() -> {
+            synchronized (MODEL_LOCK) {
+                if (cachedModel == null && VoskModelManager.isModelInstalled(context)) {
+                    try {
+                        cachedModel = new Model(VoskModelManager.getVoskModelDir(context).getAbsolutePath());
+                    } catch (Exception ignored) {}
+                }
+            }
+        });
+    }
+
+    public static synchronized void clearCachedModel() {
+        synchronized (MODEL_LOCK) {
+            if (cachedModel != null) {
+                try {
+                    cachedModel.close();
+                } catch (Exception ignored) {}
+                cachedModel = null;
+            }
+        }
     }
 
     @Override
@@ -48,12 +75,14 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
 
         executor.execute(() -> {
             try {
-                if (model == null) {
-                    model = new Model(modelDir.getAbsolutePath());
+                synchronized (MODEL_LOCK) {
+                    if (cachedModel == null) {
+                        cachedModel = new Model(modelDir.getAbsolutePath());
+                    }
                 }
-                if (!active) return;
+                if (!active || cachedModel == null) return;
 
-                Recognizer recognizer = new Recognizer(model, 16000.0f);
+                Recognizer recognizer = new Recognizer(cachedModel, 16000.0f);
                 speechService = new SpeechService(recognizer, 16000.0f);
                 speechService.startListening(new RecognitionListener() {
                     @Override
@@ -139,12 +168,6 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
     @Override
     public void destroy() {
         stopInternal();
-        if (model != null) {
-            try {
-                model.close();
-            } catch (Exception ignored) {}
-            model = null;
-        }
         executor.shutdownNow();
     }
 

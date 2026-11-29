@@ -21,22 +21,37 @@ public class SherpaTtsProvider implements TtsProvider {
 
     private final Context context;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private OfflineTts offlineTts;
+    private static volatile OfflineTts cachedTts;
     private AudioTrack activeTrack;
     private volatile boolean stopped = false;
+    private PlaybackListener playbackListener;
 
     public SherpaTtsProvider(Context context) {
         this.context = context.getApplicationContext();
     }
 
+    @Override
+    public void setPlaybackListener(PlaybackListener listener) {
+        this.playbackListener = listener;
+    }
+
     private synchronized void ensureInitialized() {
-        if (offlineTts != null || !SherpaTtsModelManager.isInstalled(context)) return;
+        if (cachedTts != null) return;
 
         File dir = SherpaTtsModelManager.getTtsModelDir(context);
         File onnx = SherpaTtsModelManager.findOnnxFile(context);
         File tokens = new File(dir, "tokens.txt");
         File espeak = new File(dir, "espeak-ng-data");
-        if (onnx == null) return;
+
+        if (onnx == null || !onnx.exists()) {
+            throw new IllegalStateException("فایل مدل صوتی (.onnx) یافت نشد.");
+        }
+        if (!tokens.exists()) {
+            throw new IllegalStateException("فایل tokens.txt یافت نشد.");
+        }
+        if (!espeak.exists() || !espeak.isDirectory()) {
+            throw new IllegalStateException("پوشه espeak-ng-data یافت نشد.");
+        }
 
         OfflineTtsVitsModelConfig vitsConfig = new OfflineTtsVitsModelConfig();
         vitsConfig.setModel(onnx.getAbsolutePath());
@@ -51,7 +66,7 @@ public class SherpaTtsProvider implements TtsProvider {
         OfflineTtsConfig config = new OfflineTtsConfig();
         config.setModel(modelConfig);
 
-        offlineTts = new OfflineTts(null, config);
+        cachedTts = new OfflineTts(null, config);
     }
 
     @Override
@@ -61,16 +76,27 @@ public class SherpaTtsProvider implements TtsProvider {
         stopped = false;
 
         executor.execute(() -> {
+            AudioTrack track = null;
             try {
                 ensureInitialized();
-                if (offlineTts == null || stopped) return;
+                if (cachedTts == null || stopped) return;
 
-                GeneratedAudio audio = offlineTts.generate(text, 0, 1.0f);
-                if (audio == null || stopped) return;
+                if (playbackListener != null) playbackListener.onStart();
+
+                GeneratedAudio audio = cachedTts.generate(text, 0, 1.0f);
+                if (audio == null || stopped) {
+                    if (playbackListener != null) playbackListener.onComplete();
+                    return;
+                }
 
                 float[] samples = audio.getSamples();
-                int sampleRate = audio.getSampleRate();
-                if (samples == null || samples.length == 0) return;
+                int sampleRate = audio.getSampleRate() > 0 ? audio.getSampleRate() : cachedTts.sampleRate();
+                if (sampleRate <= 0) sampleRate = 22050;
+
+                if (samples == null || samples.length == 0) {
+                    if (playbackListener != null) playbackListener.onError("خروجی صوتی خالی تولید شد.");
+                    return;
+                }
 
                 short[] pcm = new short[samples.length];
                 for (int i = 0; i < samples.length; i++) {
@@ -83,9 +109,9 @@ public class SherpaTtsProvider implements TtsProvider {
                     AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT
                 );
-                int bufSize = Math.max(minBuf, pcm.length * 2);
+                int bufSize = Math.max(minBuf * 2, 8192);
 
-                AudioTrack track = new AudioTrack.Builder()
+                track = new AudioTrack.Builder()
                     .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ASSISTANT)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -96,15 +122,46 @@ public class SherpaTtsProvider implements TtsProvider {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build())
                     .setBufferSizeInBytes(bufSize)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
                     .build();
 
                 activeTrack = track;
-                track.write(pcm, 0, pcm.length);
-                if (!stopped) {
-                    track.play();
+                track.play();
+
+                int offset = 0;
+                int chunkSize = 2048;
+                while (offset < pcm.length && !stopped) {
+                    int toWrite = Math.min(chunkSize, pcm.length - offset);
+                    int written = track.write(pcm, offset, toWrite);
+                    if (written <= 0) break;
+                    offset += written;
                 }
-            } catch (Exception ignored) {}
+
+                if (!stopped) {
+                    // Wait briefly for trailing audio buffer to flush out of hardware
+                    long durationMs = (long) ((pcm.length * 1000.0) / sampleRate);
+                    long waitMs = Math.min(800, Math.max(120, durationMs / 8));
+                    try {
+                        Thread.sleep(waitMs);
+                    } catch (InterruptedException ignored) {}
+                }
+
+                if (playbackListener != null) playbackListener.onComplete();
+            } catch (Throwable t) {
+                if (playbackListener != null) {
+                    playbackListener.onError("خطا در پخش صدای فارسی: " + t.getMessage());
+                }
+            } finally {
+                if (track != null) {
+                    try {
+                        track.stop();
+                        track.release();
+                    } catch (Exception ignored) {}
+                }
+                if (activeTrack == track) {
+                    activeTrack = null;
+                }
+            }
         });
     }
 
@@ -115,6 +172,7 @@ public class SherpaTtsProvider implements TtsProvider {
             try {
                 activeTrack.pause();
                 activeTrack.flush();
+                activeTrack.stop();
                 activeTrack.release();
             } catch (Exception ignored) {}
             activeTrack = null;
@@ -124,22 +182,16 @@ public class SherpaTtsProvider implements TtsProvider {
     @Override
     public void shutdown() {
         stop();
-        if (offlineTts != null) {
-            try {
-                offlineTts.release();
-            } catch (Exception ignored) {}
-            offlineTts = null;
-        }
         executor.shutdownNow();
     }
 
     public synchronized void resetModel() {
         stop();
-        if (offlineTts != null) {
+        if (cachedTts != null) {
             try {
-                offlineTts.release();
+                cachedTts.release();
             } catch (Exception ignored) {}
-            offlineTts = null;
+            cachedTts = null;
         }
     }
 

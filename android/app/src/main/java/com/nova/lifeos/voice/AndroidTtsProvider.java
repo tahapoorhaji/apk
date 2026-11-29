@@ -2,6 +2,7 @@ package com.nova.lifeos.voice;
 
 import android.content.Context;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 
 import java.util.ArrayList;
@@ -17,10 +18,16 @@ public class AndroidTtsProvider implements TtsProvider {
     private String pendingText = null;
     private boolean persianAvailable = false;
     private String activeEngine = "android-default";
+    private PlaybackListener playbackListener;
 
     public AndroidTtsProvider(Context context) {
         this.context = context.getApplicationContext();
         init();
+    }
+
+    @Override
+    public void setPlaybackListener(PlaybackListener listener) {
+        this.playbackListener = listener;
     }
 
     private void init() {
@@ -28,6 +35,23 @@ public class AndroidTtsProvider implements TtsProvider {
         tts = new TextToSpeech(context, status -> {
             if (status == TextToSpeech.SUCCESS && tts != null) {
                 activeEngine = tts.getDefaultEngine() != null ? tts.getDefaultEngine() : "android-default";
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    @Override
+                    public void onStart(String utteranceId) {
+                        if (playbackListener != null) playbackListener.onStart();
+                    }
+
+                    @Override
+                    public void onDone(String utteranceId) {
+                        if (playbackListener != null) playbackListener.onComplete();
+                    }
+
+                    @Override
+                    public void onError(String utteranceId) {
+                        if (playbackListener != null) playbackListener.onError("خطا در پخش صدای سیستم");
+                    }
+                });
+
                 Locale fa = new Locale("fa", "IR");
                 int res = tts.setLanguage(fa);
                 persianAvailable = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED;

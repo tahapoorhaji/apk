@@ -54,9 +54,13 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
         void refreshStatus();
       }
     });
+    const unsubTtsPlayback = novaNative.addTtsPlaybackListeners({
+      onError: (msg) => setTtsMessage(msg),
+    });
     return () => {
       unsubStt();
       unsubTts();
+      unsubTtsPlayback();
     };
   }, []);
 
@@ -111,7 +115,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   };
 
   const toggleSetting = (
-    key: 'hapticsEnabled' | 'reducedAnimations' | 'instantMode' | 'wakeWordEnabled'
+    key: 'hapticsEnabled' | 'reducedAnimations' | 'instantMode' | 'continuousMode'
   ) => {
     const next = updateUserSettings({ [key]: !settings[key] });
     setSettings(next);
@@ -316,11 +320,11 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
           </label>
 
           <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.83rem', cursor: 'pointer' }}>
-            <span>بیدارباش صوتی («هی نوا» با مدل آفلاین)</span>
+            <span>مکالمه پیوسته (بازشدن خودکار میکروفون بعد از پاسخ)</span>
             <input
               type="checkbox"
-              checked={settings.wakeWordEnabled}
-              onChange={() => toggleSetting('wakeWordEnabled')}
+              checked={settings.continuousMode}
+              onChange={() => toggleSetting('continuousMode')}
             />
           </label>
 

@@ -8,7 +8,7 @@ export interface UserSettings {
   preferOfflineStt: boolean;
   sttMode: SttMode;
   instantMode: boolean;
-  wakeWordEnabled: boolean;
+  continuousMode: boolean;
 }
 
 const DEFAULT_SETTINGS: UserSettings = {
@@ -17,7 +17,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   preferOfflineStt: false,
   sttMode: 'auto',
   instantMode: false,
-  wakeWordEnabled: false,
+  continuousMode: true,
 };
 
 type Listener = (settings: UserSettings) => void;

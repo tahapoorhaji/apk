@@ -8,15 +8,19 @@ import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.provider.AlarmClock;
 import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.telephony.SmsManager;
+import android.view.KeyEvent;
 
 import androidx.core.content.ContextCompat;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -59,7 +63,6 @@ public class NovaNativePlugin extends Plugin {
     private AndroidSpeechProvider androidSpeechProvider;
     private SherpaTtsProvider sherpaTtsProvider;
     private AndroidTtsProvider androidTtsProvider;
-    private boolean wakeWordActive = false;
     private boolean torchEnabled = false;
 
     private static final Map<String, String[]> APP_ALIASES = new HashMap<>();
@@ -95,15 +98,45 @@ public class NovaNativePlugin extends Plugin {
     @Override
     public void load() {
         super.load();
+        TtsProvider.PlaybackListener ttsListener = new TtsProvider.PlaybackListener() {
+            @Override
+            public void onStart() {
+                JSObject ev = new JSObject();
+                ev.put("state", "speaking");
+                notifyListeners("ttsState", ev);
+            }
+
+            @Override
+            public void onComplete() {
+                JSObject ev = new JSObject();
+                ev.put("state", "ended");
+                notifyListeners("ttsState", ev);
+            }
+
+            @Override
+            public void onError(String message) {
+                JSObject err = new JSObject();
+                err.put("message", message);
+                notifyListeners("ttsError", err);
+
+                JSObject ev = new JSObject();
+                ev.put("state", "ended");
+                notifyListeners("ttsState", ev);
+            }
+        };
+
         androidTtsProvider = new AndroidTtsProvider(getContext());
+        androidTtsProvider.setPlaybackListener(ttsListener);
         sherpaTtsProvider = new SherpaTtsProvider(getContext());
+        sherpaTtsProvider.setPlaybackListener(ttsListener);
+
         voskProvider = new VoskSpeechProvider(getContext());
+        voskProvider.warmUpModel();
         androidSpeechProvider = new AndroidSpeechProvider(getContext());
     }
 
     @Override
     protected void handleOnDestroy() {
-        wakeWordActive = false;
         if (voskProvider != null) voskProvider.destroy();
         if (androidSpeechProvider != null) androidSpeechProvider.destroy();
         if (sherpaTtsProvider != null) sherpaTtsProvider.shutdown();
@@ -136,7 +169,6 @@ public class NovaNativePlugin extends Plugin {
     }
 
     private void startSpeechInternal(PluginCall call) {
-        wakeWordActive = false;
         String sttMode = call.getString("sttMode", "auto");
         boolean preferOffline = call.getBoolean("preferOffline", false);
         boolean voskReady = VoskModelManager.isModelInstalled(getContext());
@@ -189,75 +221,6 @@ public class NovaNativePlugin extends Plugin {
         data.put("state", "ended");
         notifyListeners("speechState", data);
         call.resolve();
-    }
-
-    // ==================== 1b. Offline Wake Word ("نوا") ====================
-
-    @PluginMethod
-    public void startWakeWord(PluginCall call) {
-        if (getPermissionState("microphone") != PermissionState.GRANTED) {
-            call.resolve();
-            return;
-        }
-        if (!VoskModelManager.isModelInstalled(getContext())) {
-            call.resolve();
-            return;
-        }
-        wakeWordActive = true;
-        runWakeWordLoop();
-        call.resolve();
-    }
-
-    @PluginMethod
-    public void stopWakeWord(PluginCall call) {
-        wakeWordActive = false;
-        if (voskProvider != null && activeSpeechProvider == voskProvider) {
-            voskProvider.stop();
-        }
-        call.resolve();
-    }
-
-    private void runWakeWordLoop() {
-        if (!wakeWordActive || voskProvider == null) return;
-        voskProvider.start(true, new SpeechRecognitionProvider.Listener() {
-            @Override
-            public void onState(String state) {
-                if ("ended".equals(state) && wakeWordActive) {
-                    runWakeWordLoop();
-                }
-            }
-
-            @Override
-            public void onPartial(String text) {
-                checkWakePhrase(text);
-            }
-
-            @Override
-            public void onResult(String text) {
-                if (!checkWakePhrase(text) && wakeWordActive) {
-                    runWakeWordLoop();
-                }
-            }
-
-            @Override
-            public void onError(int code, String message) {
-                // Ignore idle timeouts during wake word listening
-            }
-        });
-    }
-
-    private boolean checkWakePhrase(String raw) {
-        if (!wakeWordActive || raw == null) return false;
-        String norm = normalizeText(raw);
-        if (norm.contains("نوا") || norm.contains("هی نوا") || norm.contains("nova")) {
-            wakeWordActive = false;
-            voskProvider.stop();
-            JSObject ev = new JSObject();
-            ev.put("phrase", raw);
-            notifyListeners("wakeWordDetected", ev);
-            return true;
-        }
-        return false;
     }
 
     // ==================== 2. Offline Model Manager ====================
@@ -332,6 +295,10 @@ public class NovaNativePlugin extends Plugin {
 
             @Override
             public void onComplete(boolean success, String message) {
+                if (success && voskProvider != null) {
+                    VoskSpeechProvider.clearCachedModel();
+                    voskProvider.warmUpModel();
+                }
                 JSObject ret = new JSObject();
                 ret.put("success", success);
                 ret.put("message", message);
@@ -346,6 +313,7 @@ public class NovaNativePlugin extends Plugin {
 
     @PluginMethod
     public void deleteOfflineModels(PluginCall call) {
+        VoskSpeechProvider.clearCachedModel();
         if (voskProvider != null) {
             voskProvider.destroy();
             voskProvider = new VoskSpeechProvider(getContext());
@@ -721,6 +689,175 @@ public class NovaNativePlugin extends Plugin {
     }
 
     // ==================== 6. System Controls & Native Intents ====================
+
+    @PluginMethod
+    public void getContacts(PluginCall call) {
+        if (getPermissionState("contacts") != PermissionState.GRANTED) {
+            requestPermissionForAlias("contacts", call, "contactsListCallback");
+            return;
+        }
+        executeGetContacts(call);
+    }
+
+    @PermissionCallback
+    private void contactsListCallback(PluginCall call) {
+        if (getPermissionState("contacts") == PermissionState.GRANTED) {
+            executeGetContacts(call);
+        } else {
+            JSObject ret = new JSObject();
+            ret.put("contacts", new JSArray());
+            ret.put("permissionDenied", true);
+            call.resolve(ret);
+        }
+    }
+
+    private void executeGetContacts(PluginCall call) {
+        JSArray arr = new JSArray();
+        Set<String> seen = new HashSet<>();
+        Cursor cursor = getContext().getContentResolver().query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            new String[]{
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            },
+            null,
+            null,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+        );
+        if (cursor != null) {
+            try {
+                int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
+                int numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                while (cursor.moveToNext() && arr.length() < 150) {
+                    String name = nameIdx >= 0 ? cursor.getString(nameIdx) : null;
+                    String number = numIdx >= 0 ? cursor.getString(numIdx) : null;
+                    if (name == null || number == null || number.trim().isEmpty()) continue;
+                    String key = name + "|" + number.trim();
+                    if (seen.add(key)) {
+                        JSObject item = new JSObject();
+                        item.put("name", name);
+                        item.put("number", number.trim());
+                        arr.put(item);
+                    }
+                }
+            } finally {
+                cursor.close();
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("contacts", arr);
+        call.resolve(ret);
+    }
+
+    // ==================== 6. System, Media & Accessibility MCP ====================
+
+    @PluginMethod
+    public void controlVolume(PluginCall call) {
+        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) {
+            call.reject("سرویس صدا در دسترس نیست");
+            return;
+        }
+        String action = call.getString("action", "up");
+        int maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int currVol = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+
+        switch (action) {
+            case "up":
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                break;
+            case "down":
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                break;
+            case "mute":
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI);
+                break;
+            case "unmute":
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
+                break;
+            case "set": {
+                int pct = Math.max(0, Math.min(100, call.getInt("percent", 50)));
+                int target = Math.round((pct / 100.0f) * maxVol);
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI);
+                break;
+            }
+            default:
+                break;
+        }
+
+        int updated = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int updatedPct = maxVol > 0 ? Math.round((updated * 100.0f) / maxVol) : 0;
+        JSObject ret = new JSObject();
+        ret.put("percent", updatedPct);
+        ret.put("previous", currVol);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void controlMedia(PluginCall call) {
+        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) {
+            call.reject("سرویس مدیا در دسترس نیست");
+            return;
+        }
+        String action = call.getString("action", "play_pause");
+        int keyCode;
+        switch (action) {
+            case "next":
+                keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+                break;
+            case "previous":
+                keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                break;
+            default:
+                keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                break;
+        }
+        long now = SystemClock.uptimeMillis();
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void accessibilityAction(PluginCall call) {
+        String action = call.getString("action", "status");
+        JSObject ret = new JSObject();
+        boolean enabled = NovaAccessibilityService.isServiceConnected();
+        ret.put("enabled", enabled);
+
+        if ("status".equals(action)) {
+            call.resolve(ret);
+            return;
+        }
+        if (!enabled) {
+            ret.put("ok", false);
+            call.resolve(ret);
+            return;
+        }
+
+        switch (action) {
+            case "dump":
+                ret.put("ok", true);
+                ret.put("tree", NovaAccessibilityService.dumpScreenTreeJson());
+                break;
+            case "click": {
+                String text = call.getString("text", "");
+                ret.put("ok", NovaAccessibilityService.clickNodeByText(text));
+                break;
+            }
+            case "input": {
+                String text = call.getString("text", "");
+                String sendLabel = call.getString("sendLabel", "");
+                ret.put("ok", NovaAccessibilityService.inputTextAndSend(text, sendLabel));
+                break;
+            }
+            default:
+                ret.put("ok", false);
+                break;
+        }
+        call.resolve(ret);
+    }
 
     @PluginMethod
     public void setAlarm(PluginCall call) {

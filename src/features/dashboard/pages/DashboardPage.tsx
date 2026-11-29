@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Download, Flame, Search, Settings, Sparkles, Upload } from 'lucide-react';
+import { Download, Flame, Phone, Search, Settings, Sparkles, Upload } from 'lucide-react';
 import { useNovaStore, type TaskFilterTab } from '../../../app/store';
 import type { Task } from '../../../domain/entities/Task';
 import { formatJalaliDate, nowUtcIso } from '../../../core/utils/date';
 import { xpNeededForLevel } from '../../gamification/gamificationEngine';
 import { NextActionCard } from '../components/NextActionCard';
 import { SettingsModal } from '../components/SettingsModal';
+import { QuickCommsDrawer } from '../../comms/components/QuickCommsDrawer';
 import { TaskCard } from '../../tasks/components/TaskCard';
 import { QuickAddBar } from '../../tasks/components/QuickAddBar';
 import { BlockTaskModal } from '../../tasks/components/BlockTaskModal';
@@ -55,6 +56,7 @@ export function DashboardPage() {
   const [blockingTask, setBlockingTask] = useState<Task | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [commsOpen, setCommsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -143,6 +145,14 @@ export function DashboardPage() {
               <Flame size={15} />
               <span>{gamification.streak} روز</span>
             </motion.div>
+            <motion.button
+              whileTap={{ scale: 0.78 }}
+              className="icon-btn"
+              onClick={() => setCommsOpen(true)}
+              title="تلفن و پیامک سریع"
+            >
+              <Phone size={15} />
+            </motion.button>
             <motion.button
               whileTap={{ scale: 0.78 }}
               className="icon-btn"
@@ -277,6 +287,7 @@ export function DashboardPage() {
 
       <AnimatePresence>
         {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+        {commsOpen && <QuickCommsDrawer onClose={() => setCommsOpen(false)} />}
       </AnimatePresence>
 
       <QuickAddBar onAdd={createTask} />

@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Build;
+import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.PermissionRequest;
@@ -50,6 +51,7 @@ final class NovaActivityHelper {
             return;
         }
         final WebView webView = activity.getBridge().getWebView();
+        final View decorView = window != null ? window.getDecorView() : webView;
 
         // اعطای دسترسی میکروفون به WebView در صورت داشتن مجوز RECORD_AUDIO
         webView.setWebChromeClient(new BridgeWebChromeClient(activity.getBridge()) {
@@ -73,16 +75,19 @@ final class NovaActivityHelper {
             }
         });
 
-        // ارسال ارتفاع واقعی Status Bar / Cutout و Navigation Bar به CSS
-        ViewCompat.setOnApplyWindowInsetsListener(webView, (view, insets) -> {
-            Insets topInsets = insets.getInsets(
-                WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
-            );
-            Insets bottomInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
+        // شنونده مستقل برای هر اکتیویتی روی decorView جهت جلوگیری از تداخل Safe-Area پس از Overlay
+        ViewCompat.setOnApplyWindowInsetsListener(decorView, (view, insets) -> {
+            Insets statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars());
+            Insets cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout());
+            Insets navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
 
             float density = activity.getResources().getDisplayMetrics().density;
-            int topDp = Math.round(topInsets.top / density);
-            int bottomDp = Math.round(bottomInsets.bottom / density);
+            int rawTopPx = Math.max(statusBars.top, cutout.top);
+            int topDp = Math.round(rawTopPx / density);
+            if (topDp <= 0) {
+                topDp = 24;
+            }
+            int bottomDp = Math.round(navBars.bottom / density);
 
             final String js = "document.documentElement.style.setProperty('--android-status-bar-height','"
                 + topDp + "px');"
@@ -92,14 +97,13 @@ final class NovaActivityHelper {
             return insets;
         });
 
-        ViewCompat.requestApplyInsets(webView);
+        ViewCompat.requestApplyInsets(decorView);
     }
 
     static void refreshInsets(BridgeActivity activity) {
-        if (activity.getBridge() == null || activity.getBridge().getWebView() == null) {
-            return;
-        }
-        final WebView webView = activity.getBridge().getWebView();
-        webView.post(() -> ViewCompat.requestApplyInsets(webView));
+        Window window = activity.getWindow();
+        if (window == null) return;
+        final View decorView = window.getDecorView();
+        decorView.post(() -> ViewCompat.requestApplyInsets(decorView));
     }
 }

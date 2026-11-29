@@ -1,6 +1,12 @@
 import type { Task, TaskPriority } from '../../domain/entities/Task';
 import type { NovaPage } from '../../app/store';
-import { novaNative, type SocialAppType, type SystemPanelType } from '../android/novaNative';
+import {
+  novaNative,
+  type MediaAction,
+  type SocialAppType,
+  type SystemPanelType,
+  type VolumeAction,
+} from '../android/novaNative';
 import { getUserSettings } from '../settings/userSettings';
 import { replacePersianWordNumbers } from './persianNumbers';
 
@@ -18,6 +24,8 @@ export type AssistantIntent =
   | { type: 'START_TIMER'; minutes: number; native?: boolean; seconds?: number }
   | { type: 'SET_ALARM'; hour: number; minute: number; message: string }
   | { type: 'TOGGLE_FLASHLIGHT'; enabled?: boolean }
+  | { type: 'VOLUME_CONTROL'; action: VolumeAction; percent?: number }
+  | { type: 'MEDIA_CONTROL'; action: MediaAction }
   | { type: 'SYSTEM_PANEL'; panel: SystemPanelType; label: string }
   | { type: 'CALL_CONTACT'; name: string; phoneNumber?: string }
   | { type: 'SEND_SMS'; recipient: string; body: string }
@@ -244,22 +252,98 @@ export function createPersianRecognizer(callbacks: {
   return rec;
 }
 
-export function speakPersian(text: string): void {
+export function speakPersian(text: string, onEnd?: () => void): void {
   if (!text) return;
   if (novaNative.isAvailable()) {
     void novaNative.speak(text);
     return;
   }
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    onEnd?.();
+    return;
+  }
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'fa-IR';
     utter.rate = 1.04;
+    if (onEnd) {
+      utter.onend = () => onEnd();
+      utter.onerror = () => onEnd();
+    }
     window.speechSynthesis.speak(utter);
   } catch {
-    // Ignore TTS errors
+    onEnd?.();
   }
+}
+
+export interface LiveRichResult {
+  title: string;
+  summary: string;
+  source: string;
+  url: string;
+}
+
+export async function fetchLiveSummary(query: string): Promise<LiveRichResult | null> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
+  try {
+    // 1. آب و هوای زنده از Open-Meteo (تهران پیش‌فرض یا جستجو)
+    if (/اب و هوا|آب و هوا|هوا چطور|دما/.test(normalizePersian(query))) {
+      const res = await fetch(
+        'https://api.open-meteo.com/v1/forecast?latitude=35.6892&longitude=51.3890&current=temperature_2m,wind_speed_10m'
+      );
+      if (res.ok) {
+        const data = (await res.json()) as {
+          current?: { temperature_2m?: number; wind_speed_10m?: number };
+        };
+        const temp = data.current?.temperature_2m;
+        const wind = data.current?.wind_speed_10m;
+        if (temp !== undefined) {
+          return {
+            title: 'آب‌وهوای لحظه‌ای تهران',
+            summary: `دمای فعلی ${temp} درجه سانتی‌گراد و سرعت باد ${wind ?? 0} کیلومتر بر ساعت است.`,
+            source: 'Open-Meteo',
+            url: `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+          };
+        }
+      }
+    }
+
+    // 2. خلاصه دانشنامه ویکی‌پدیای فارسی
+    const cleanQ = query
+      .replace(/کی بود|کیه|چیه|چیست|کجاست|توضیح بده|معنی|قیمت/g, '')
+      .trim();
+    if (cleanQ) {
+      const wikiRes = await fetch(
+        `https://fa.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(cleanQ)}`
+      );
+      if (wikiRes.ok) {
+        const wiki = (await wikiRes.json()) as {
+          title?: string;
+          extract?: string;
+          content_urls?: { mobile?: { page?: string } };
+        };
+        if (wiki.extract) {
+          return {
+            title: wiki.title || cleanQ,
+            summary: wiki.extract.slice(0, 280) + (wiki.extract.length > 280 ? '...' : ''),
+            source: 'ویکی‌پدیا فارسی',
+            url:
+              wiki.content_urls?.mobile?.page ||
+              `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+          };
+        }
+      }
+    }
+  } catch {
+    // Fallback to Google search card
+  }
+  return {
+    title: query,
+    summary: 'برای مشاهده نتایج زنده و به‌روز، روی دکمه جستجو در گوگل بزن.',
+    source: 'Google Search',
+    url: `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+  };
 }
 
 function extractPersianDateTime(rawText: string, normalized: string): {
@@ -580,8 +664,26 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     });
   }
 
-  // 6. Skill: دستورات سیستمی گوشی (چراغ قوه، وای‌فای، بلوتوث، صدا، تنظیمات)
-  if (/چراغ قوه|فلاش/.test(text)) {
+  // 6. Skill: کنترل صدا، مدیا و سخت‌افزار گوشی (Android MCP)
+  if (/صدا رو زیاد|ولوم بالا|بلندتر کن|صدا بیشتر/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'VOLUME_CONTROL', action: 'up' } });
+  } else if (/صدا رو کم|ولوم پایین|آرومتر کن|صدا کمتر/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'VOLUME_CONTROL', action: 'down' } });
+  } else if (/سایلنت کن|بی صدا کن|صدا رو قطع کن|میوت کن/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'VOLUME_CONTROL', action: 'mute' } });
+  } else if (/صدا رو وصل کن|از سایلنت درار|آنمیوت/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'VOLUME_CONTROL', action: 'unmute' } });
+  } else if (/صدا رو بذار روی|ولوم روی/.test(text)) {
+    const pctMatch = text.match(/(\d{1,3})/);
+    const percent = pctMatch ? Math.min(100, Math.max(0, Number(pctMatch[1]))) : 50;
+    matches.push({ confidence: 96, intent: { type: 'VOLUME_CONTROL', action: 'set', percent } });
+  } else if (/آهنگ بعدی|ترک بعدی|موزیک بعدی|بعدی رو بزن/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'MEDIA_CONTROL', action: 'next' } });
+  } else if (/آهنگ قبلی|ترک قبلی|موزیک قبلی|قبلی رو بزن/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'MEDIA_CONTROL', action: 'previous' } });
+  } else if (/پلی کن|پاز کن|موزیک رو قطع کن|آهنگ رو نگه دار|پخش کن/.test(text)) {
+    matches.push({ confidence: 95, intent: { type: 'MEDIA_CONTROL', action: 'play_pause' } });
+  } else if (/چراغ قوه|فلاش/.test(text)) {
     const enabled = /روشن/.test(text) ? true : /خاموش/.test(text) ? false : undefined;
     matches.push({ confidence: 96, intent: { type: 'TOGGLE_FLASHLIGHT', enabled } });
   } else if (/وای فای|وایفای/.test(text)) {
@@ -715,9 +817,9 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     else if (/خانه|داشبورد|صفحه اصلی/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'DASHBOARD' } });
   }
 
-  // 13. Skill: پرسش‌های دانشی (کی بود؟ چیه؟ کجاست؟ چطور...؟) -> هرگز تسک نمی‌شود!
-  if (/کی بود|کیه|چیه|چیست|کجاست|چطوری میشه|چجوری|توضیح بده|معنی/.test(text)) {
-    matches.push({ confidence: 85, intent: { type: 'KNOWLEDGE_QUERY', query: rawText.trim() } });
+  // 13. Skill: پرسش‌های دانشی و قیمت/اخبار (کی بود؟ چیه؟ قیمت طلا/دلار...) -> کارت غنی در داینامیک آیلند!
+  if (/کی بود|کیه|چیه|چیست|کجاست|چطوری میشه|چجوری|توضیح بده|معنی|قیمت طلا|قیمت دلار|قیمت سکه|قیمت ارز/.test(text)) {
+    matches.push({ confidence: 88, intent: { type: 'KNOWLEDGE_QUERY', query: rawText.trim() } });
   }
 
   // انتخاب بهترین مهارت با حداقل اطمینان ۷۰

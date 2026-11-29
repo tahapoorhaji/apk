@@ -4,10 +4,12 @@ import { Globe, Keyboard, Mic, PlusCircle, Send, Sparkles, Volume2, X } from 'lu
 import { useNovaStore } from '../../../app/store';
 import {
   createPersianRecognizer,
+  fetchLiveSummary,
   findBestMatchingTask,
   isSpeechSupported,
   parsePersianCommand,
   speakPersian,
+  type LiveRichResult,
   type PersianRecognizerHandle,
 } from '../../../platform/speech/voiceAssistant';
 import { formatJalaliDate, formatLocalTime, nowUtcIso } from '../../../core/utils/date';
@@ -60,11 +62,14 @@ export function NovaAssistantIsland({
   const [liveTranscript, setLiveTranscript] = useState('');
   const [replyText, setReplyText] = useState('');
   const [fallbackRaw, setFallbackRaw] = useState<string | null>(null);
+  const [richCard, setRichCard] = useState<LiveRichResult | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
   const [manualInput, setManualInput] = useState('');
   const recognizerRef = useRef<PersianRecognizerHandle | null>(null);
   const autoStartedRef = useRef(false);
   const instantTimerRef = useRef<number | null>(null);
+  const relistenTimerRef = useRef<number | null>(null);
+  const continuousWaitingRef = useRef(false);
 
   const clearInstantTimer = () => {
     if (instantTimerRef.current !== null) {
@@ -73,14 +78,31 @@ export function NovaAssistantIsland({
     }
   };
 
-  const respond = (msg: string) => {
+  const clearRelistenTimer = () => {
+    if (relistenTimerRef.current !== null) {
+      window.clearTimeout(relistenTimerRef.current);
+      relistenTimerRef.current = null;
+    }
+  };
+
+  const respond = (msg: string, allowContinuous = true) => {
     setPhase('speaking');
     setReplyText(msg);
-    speakPersian(msg);
+    continuousWaitingRef.current = allowContinuous && getUserSettings().continuousMode;
+    speakPersian(msg, () => {
+      if (continuousWaitingRef.current && isOpen && mode === 'VOICE') {
+        continuousWaitingRef.current = false;
+        clearRelistenTimer();
+        relistenTimerRef.current = window.setTimeout(() => {
+          startListeningFlow(true);
+        }, 250);
+      }
+    });
   };
 
   const executeIntent = async (spokenText: string) => {
     setFallbackRaw(null);
+    setRichCard(null);
     setPendingConfirm(null);
     setPhase('thinking');
     const intent = parsePersianCommand(spokenText);
@@ -387,20 +409,64 @@ export function NovaAssistantIsland({
         break;
       }
 
+      case 'VOLUME_CONTROL': {
+        if (novaNative.isAvailable()) {
+          const res = await novaNative.controlVolume(intent.action, intent.percent);
+          const msg =
+            intent.action === 'mute'
+              ? 'صدا قطع شد.'
+              : intent.action === 'unmute'
+                ? 'صدا وصل شد.'
+                : `صدای رسانه روی ${res.percent} درصد تنظیم شد.`;
+          respond(msg);
+        } else {
+          respond('کنترل صدای گوشی فقط در نسخه اندروید فعال است.');
+        }
+        break;
+      }
+
+      case 'MEDIA_CONTROL': {
+        if (novaNative.isAvailable()) {
+          await novaNative.controlMedia(intent.action);
+          respond(
+            intent.action === 'next'
+              ? 'رفتیم آهنگ بعدی.'
+              : intent.action === 'previous'
+                ? 'برگشتیم آهنگ قبلی.'
+                : 'وضعیت پخش تغییر کرد.'
+          );
+        } else {
+          respond('کنترل پخش‌کننده مدیا فقط در نسخه اندروید فعال است.');
+        }
+        break;
+      }
+
       case 'KNOWLEDGE_QUERY': {
-        respond(`دارم جواب «${intent.query}» رو تو گوگل برات میارم...`);
-        window.open(`https://www.google.com/search?q=${encodeURIComponent(intent.query)}`, '_blank');
+        const card = await fetchLiveSummary(intent.query);
+        if (card) {
+          setRichCard(card);
+          respond(card.summary);
+        } else {
+          respond(`دارم جواب «${intent.query}» رو تو گوگل برات میارم...`);
+          window.open(`https://www.google.com/search?q=${encodeURIComponent(intent.query)}`, '_blank');
+        }
         break;
       }
 
       case 'SYSTEM_ACTION': {
-        respond(`دستور سیستمی «${intent.actionName}» شناسایی شد (در نسخه APK به تنظیمات اندروید وصل می‌شود).`);
+        respond(`دستور سیستمی «${intent.actionName}» شناسایی شد.`);
         break;
       }
 
       case 'WEATHER': {
-        respond('برای آب‌وهوای زنده اینترنت لازمه؛ می‌خوای تو گوگل برات بیارم؟');
-        setFallbackRaw('آب و هوای امروز');
+        const card = await fetchLiveSummary('آب و هوای تهران');
+        if (card) {
+          setRichCard(card);
+          respond(card.summary);
+        } else {
+          respond('برای آب‌وهوای زنده اینترنت لازمه؛ می‌خوای تو گوگل برات بیارم؟');
+          setFallbackRaw('آب و هوای امروز');
+        }
         break;
       }
 
@@ -412,34 +478,67 @@ export function NovaAssistantIsland({
     }
   };
 
-  const startListeningFlow = useCallback(() => {
+  const startListeningFlow = useCallback((isAutoRelisten = false) => {
     if (!isSpeechSupported()) {
       setMode('TEXT');
       setReplyText('مرورگر این دستگاه از میکروفون وب پشتیبانی نمی‌کند؛ اینجا تایپ کن.');
       return;
     }
 
+    clearRelistenTimer();
     setLiveTranscript('');
-    setReplyText('');
+    if (!isAutoRelisten) {
+      setReplyText('');
+      setRichCard(null);
+    }
     setFallbackRaw(null);
     setPendingConfirm(null);
     setPhase('listening');
     soundEngine.tap();
     void haptics.light();
 
+    let silenceTimer: number | null = null;
+    if (isAutoRelisten) {
+      silenceTimer = window.setTimeout(() => {
+        recognizerRef.current?.stop();
+        setIsListening(false);
+        setPhase('idle');
+      }, 6000);
+    }
+
     const rec = createPersianRecognizer({
-      onInterim: (txt) => setLiveTranscript(txt),
+      onInterim: (txt) => {
+        if (silenceTimer) {
+          window.clearTimeout(silenceTimer);
+          silenceTimer = null;
+        }
+        setLiveTranscript(txt);
+      },
       onFinal: (txt) => {
+        if (silenceTimer) {
+          window.clearTimeout(silenceTimer);
+          silenceTimer = null;
+        }
         setLiveTranscript(txt);
         setIsListening(false);
         void executeIntent(txt);
       },
       onError: (err) => {
-        setReplyText(err);
+        if (silenceTimer) {
+          window.clearTimeout(silenceTimer);
+          silenceTimer = null;
+        }
+        if (!isAutoRelisten) {
+          setReplyText(err);
+        }
         setIsListening(false);
         setPhase('idle');
       },
       onEnd: () => {
+        if (silenceTimer) {
+          window.clearTimeout(silenceTimer);
+          silenceTimer = null;
+        }
         setIsListening(false);
       },
     });
@@ -450,6 +549,22 @@ export function NovaAssistantIsland({
       rec.start();
     }
   }, [tasks, gamification, isOverlayMode]);
+
+  // گوش دادن به اتمام پخش TTS نیتیو اندروید برای مکالمه پیوسته
+  useEffect(() => {
+    if (!novaNative.isAvailable()) return;
+    return novaNative.addTtsPlaybackListeners({
+      onState: (st) => {
+        if (st === 'ended' && continuousWaitingRef.current && isOpen && mode === 'VOICE') {
+          continuousWaitingRef.current = false;
+          clearRelistenTimer();
+          relistenTimerRef.current = window.setTimeout(() => {
+            startListeningFlow(true);
+          }, 250);
+        }
+      },
+    });
+  }, [isOpen, mode, startListeningFlow]);
 
   const toggleListening = () => {
     if (isListening) {
@@ -471,7 +586,9 @@ export function NovaAssistantIsland({
     }
     if (!isOpen) {
       autoStartedRef.current = false;
+      continuousWaitingRef.current = false;
       clearInstantTimer();
+      clearRelistenTimer();
     }
   }, [isOpen, isOverlayMode, autoListen, startListeningFlow]);
 
@@ -605,6 +722,32 @@ export function NovaAssistantIsland({
                 >
                   <Volume2 size={14} color="var(--emerald-primary)" />
                   <span>{replyText}</span>
+                </motion.div>
+              )}
+
+              {/* کارت غنی اطلاعات زنده (آب‌وهوا، دانشنامه، قیمت‌ها) */}
+              {richCard && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="assistant-confirm-card"
+                  style={{ maxHeight: 150, overflowY: 'auto' }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong style={{ fontSize: '0.84rem', color: 'var(--gold-metallic)' }}>{richCard.title}</strong>
+                    <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{richCard.source}</span>
+                  </div>
+                  <p style={{ fontSize: '0.78rem', color: 'var(--text-primary)', lineHeight: 1.6 }}>
+                    {richCard.summary}
+                  </p>
+                  <button
+                    className="prio-pill active"
+                    style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                    onClick={() => window.open(richCard.url, '_blank')}
+                  >
+                    <Globe size={12} />
+                    <span>مشاهده کامل</span>
+                  </button>
                 </motion.div>
               )}
 

@@ -66,14 +66,20 @@ export interface AssistModeResult {
   isAssist: boolean;
 }
 
+export interface ContactEntry {
+  name: string;
+  number: string;
+}
+
+export type VolumeAction = 'up' | 'down' | 'mute' | 'unmute' | 'set';
+export type MediaAction = 'next' | 'previous' | 'play_pause';
+
 export type SystemPanelType = 'wifi' | 'internet' | 'volume' | 'bluetooth' | 'settings' | 'tts';
 export type SocialAppType = 'whatsapp' | 'telegram' | 'eitaa';
 
 export interface NovaNativePlugin {
   startListening(options?: { preferOffline?: boolean; sttMode?: 'auto' | 'vosk' }): Promise<{ provider?: string }>;
   stopListening(): Promise<void>;
-  startWakeWord(): Promise<void>;
-  stopWakeWord(): Promise<void>;
   getOfflineModelStatus(): Promise<OfflineModelStatus>;
   downloadVoskPersianModel(): Promise<{ success: boolean; message: string }>;
   deleteOfflineModels(): Promise<{ deleted: boolean }>;
@@ -81,6 +87,7 @@ export interface NovaNativePlugin {
   deletePersianTtsModel(): Promise<{ deleted: boolean }>;
   speak(options: { text: string }): Promise<void>;
   stopSpeaking(): Promise<void>;
+  getContacts(): Promise<{ contacts: ContactEntry[]; permissionDenied?: boolean }>;
   lookupContact(options: { name: string }): Promise<ContactLookupResult>;
   callContact(options: { name: string; number?: string }): Promise<CallContactResult>;
   sendSms(options: {
@@ -95,6 +102,13 @@ export interface NovaNativePlugin {
     body?: string;
   }): Promise<{ launched: boolean }>;
   launchApp(options: { appName: string }): Promise<LaunchAppResult>;
+  controlVolume(options: { action: VolumeAction; percent?: number }): Promise<{ percent: number }>;
+  controlMedia(options: { action: MediaAction }): Promise<void>;
+  accessibilityAction(options: {
+    action: 'status' | 'dump' | 'click' | 'input';
+    text?: string;
+    sendLabel?: string;
+  }): Promise<{ enabled: boolean; ok?: boolean; tree?: string }>;
   setAlarm(options: { hour: number; minute: number; message?: string }): Promise<void>;
   setTimer(options: { seconds: number; message?: string }): Promise<void>;
   toggleFlashlight(options?: { enabled?: boolean }): Promise<FlashlightResult>;
@@ -127,8 +141,12 @@ export interface NovaNativePlugin {
     listenerFunc: (event: ModelDownloadProgressEvent) => void
   ): Promise<PluginListenerHandle>;
   addListener(
-    eventName: 'wakeWordDetected',
-    listenerFunc: (event: { phrase: string }) => void
+    eventName: 'ttsState',
+    listenerFunc: (event: { state: 'speaking' | 'ended' }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'ttsError',
+    listenerFunc: (event: { message: string }) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -148,16 +166,6 @@ export const novaNative = {
   async stopListening(): Promise<void> {
     if (!isAndroidNative()) return;
     await NovaNative.stopListening();
-  },
-
-  async startWakeWord(): Promise<void> {
-    if (!isAndroidNative()) return;
-    await NovaNative.startWakeWord();
-  },
-
-  async stopWakeWord(): Promise<void> {
-    if (!isAndroidNative()) return;
-    await NovaNative.stopWakeWord();
   },
 
   async getOfflineModelStatus(): Promise<OfflineModelStatus> {
@@ -208,6 +216,31 @@ export const novaNative = {
   async stopSpeaking(): Promise<void> {
     if (!isAndroidNative()) return;
     await NovaNative.stopSpeaking();
+  },
+
+  async getContacts(): Promise<ContactEntry[]> {
+    if (!isAndroidNative()) return [];
+    const res = await NovaNative.getContacts();
+    return res?.contacts ?? [];
+  },
+
+  async controlVolume(action: VolumeAction, percent?: number): Promise<{ percent: number }> {
+    if (!isAndroidNative()) return { percent: 50 };
+    return NovaNative.controlVolume(percent === undefined ? { action } : { action, percent });
+  },
+
+  async controlMedia(action: MediaAction): Promise<void> {
+    if (!isAndroidNative()) return;
+    await NovaNative.controlMedia({ action });
+  },
+
+  async accessibilityAction(options: {
+    action: 'status' | 'dump' | 'click' | 'input';
+    text?: string;
+    sendLabel?: string;
+  }): Promise<{ enabled: boolean; ok?: boolean; tree?: string }> {
+    if (!isAndroidNative()) return { enabled: false };
+    return NovaNative.accessibilityAction(options);
   },
 
   async lookupContact(name: string): Promise<ContactLookupResult> {
@@ -312,19 +345,30 @@ export const novaNative = {
     };
   },
 
-  addWakeWordListener(handler: (phrase: string) => void): () => void {
+  addTtsPlaybackListeners(handlers: {
+    onState?: (state: 'speaking' | 'ended') => void;
+    onError?: (message: string) => void;
+  }): () => void {
     if (!isAndroidNative()) return () => {};
     let active = true;
-    let handle: PluginListenerHandle | null = null;
-    void NovaNative.addListener('wakeWordDetected', (ev) => {
-      if (active) handler(ev?.phrase || 'نوا');
-    }).then((h) => {
-      if (active) handle = h;
-      else void h.remove();
-    });
+    const handles: PluginListenerHandle[] = [];
+    const reg = async () => {
+      const h1 = await NovaNative.addListener('ttsState', (ev) => {
+        if (active && handlers.onState && ev?.state) handlers.onState(ev.state);
+      });
+      const h2 = await NovaNative.addListener('ttsError', (ev) => {
+        if (active && handlers.onError && ev?.message) handlers.onError(ev.message);
+      });
+      if (!active) {
+        await Promise.all([h1.remove(), h2.remove()]);
+      } else {
+        handles.push(h1, h2);
+      }
+    };
+    void reg();
     return () => {
       active = false;
-      void handle?.remove();
+      for (const h of handles) void h.remove();
     };
   },
 
