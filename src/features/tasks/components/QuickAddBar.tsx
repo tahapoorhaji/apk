@@ -64,7 +64,7 @@ export function QuickAddBar({ onAdd }: QuickAddBarProps) {
           <motion.form
             key="sheet"
             layoutId="nova-composer-morph"
-            className="quick-add-box liquid-glass"
+            className="quick-add-box"
             onSubmit={handleSubmit}
             transition={{ type: 'spring', stiffness: 380, damping: 30 }}
           >

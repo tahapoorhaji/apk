@@ -10,14 +10,10 @@ import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Bundle;
 import android.provider.AlarmClock;
 import android.provider.ContactsContract;
 import android.provider.Settings;
-import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
-import android.speech.tts.TextToSpeech;
+import android.telephony.SmsManager;
 
 import androidx.core.content.ContextCompat;
 
@@ -29,6 +25,13 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+
+import com.nova.lifeos.voice.AndroidSpeechProvider;
+import com.nova.lifeos.voice.AndroidTtsProvider;
+import com.nova.lifeos.voice.SpeechRecognitionProvider;
+import com.nova.lifeos.voice.TtsProvider;
+import com.nova.lifeos.voice.VoskModelManager;
+import com.nova.lifeos.voice.VoskSpeechProvider;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -43,26 +46,28 @@ import java.util.Set;
     permissions = {
         @Permission(strings = { Manifest.permission.RECORD_AUDIO }, alias = "microphone"),
         @Permission(strings = { Manifest.permission.READ_CONTACTS }, alias = "contacts"),
-        @Permission(strings = { Manifest.permission.CALL_PHONE }, alias = "phone")
+        @Permission(strings = { Manifest.permission.CALL_PHONE }, alias = "phone"),
+        @Permission(strings = { Manifest.permission.SEND_SMS }, alias = "sms")
     }
 )
 public class NovaNativePlugin extends Plugin {
 
-    private SpeechRecognizer speechRecognizer;
-    private TextToSpeech tts;
-    private boolean ttsReady = false;
-    private String pendingTtsText = null;
+    private SpeechRecognitionProvider activeSpeechProvider;
+    private VoskSpeechProvider voskProvider;
+    private AndroidSpeechProvider androidSpeechProvider;
+    private TtsProvider ttsProvider;
     private boolean torchEnabled = false;
 
     private static final Map<String, String[]> APP_ALIASES = new HashMap<>();
 
     static {
-        APP_ALIASES.put("تلگرام", new String[]{"telegram", "org.telegram.messenger", "تلگرام"});
-        APP_ALIASES.put("واتساپ", new String[]{"whatsapp", "com.whatsapp", "واتساپ"});
-        APP_ALIASES.put("اینستاگرام", new String[]{"instagram", "com.instagram.android", "اینستاگرام"});
+        APP_ALIASES.put("تلگرام", new String[]{"telegram", "org.telegram.messenger"});
+        APP_ALIASES.put("واتساپ", new String[]{"whatsapp", "com.whatsapp"});
+        APP_ALIASES.put("اینستاگرام", new String[]{"instagram", "com.instagram.android"});
         APP_ALIASES.put("اینستا", new String[]{"instagram", "com.instagram.android"});
-        APP_ALIASES.put("یوتیوب", new String[]{"youtube", "com.google.android.youtube", "یوتیوب"});
+        APP_ALIASES.put("یوتیوب", new String[]{"youtube", "com.google.android.youtube"});
         APP_ALIASES.put("اسپاتیفای", new String[]{"spotify", "com.spotify.music"});
+        APP_ALIASES.put("دولینگو", new String[]{"duolingo", "com.duolingo"});
         APP_ALIASES.put("کروم", new String[]{"chrome", "com.android.chrome"});
         APP_ALIASES.put("دوربین", new String[]{"camera", "دوربین"});
         APP_ALIASES.put("گالری", new String[]{"gallery", "photos", "گالری", "تصاویر"});
@@ -76,7 +81,7 @@ public class NovaNativePlugin extends Plugin {
         APP_ALIASES.put("اسنپ", new String[]{"snapp", "اسنپ"});
         APP_ALIASES.put("دیجیکالا", new String[]{"digikala", "دیجی کالا", "دیجیکالا"});
         APP_ALIASES.put("بله", new String[]{"bale", "بله"});
-        APP_ALIASES.put("ایتا", new String[]{"eitaa", "ایتا"});
+        APP_ALIASES.put("ایتا", new String[]{"eitaa", "ir.eitaa.messenger", "ایتا"});
         APP_ALIASES.put("روبیکا", new String[]{"rubika", "روبیکا"});
         APP_ALIASES.put("شاد", new String[]{"shad", "شاد"});
         APP_ALIASES.put("ماشین حساب", new String[]{"calculator", "ماشین حساب"});
@@ -86,43 +91,20 @@ public class NovaNativePlugin extends Plugin {
     @Override
     public void load() {
         super.load();
-        initTts();
+        ttsProvider = new AndroidTtsProvider(getContext());
+        voskProvider = new VoskSpeechProvider(getContext());
+        androidSpeechProvider = new AndroidSpeechProvider(getContext());
     }
 
     @Override
     protected void handleOnDestroy() {
-        if (speechRecognizer != null) {
-            speechRecognizer.destroy();
-            speechRecognizer = null;
-        }
-        if (tts != null) {
-            tts.stop();
-            tts.shutdown();
-            tts = null;
-        }
+        if (voskProvider != null) voskProvider.destroy();
+        if (androidSpeechProvider != null) androidSpeechProvider.destroy();
+        if (ttsProvider != null) ttsProvider.shutdown();
         super.handleOnDestroy();
     }
 
-    private void initTts() {
-        if (tts != null) return;
-        tts = new TextToSpeech(getContext(), status -> {
-            if (status == TextToSpeech.SUCCESS) {
-                int res = tts.setLanguage(new Locale("fa", "IR"));
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts.setLanguage(Locale.getDefault());
-                }
-                tts.setSpeechRate(1.04f);
-                ttsReady = true;
-                if (pendingTtsText != null) {
-                    String txt = pendingTtsText;
-                    pendingTtsText = null;
-                    tts.speak(txt, TextToSpeech.QUEUE_FLUSH, null, "nova_tts_" + System.currentTimeMillis());
-                }
-            }
-        });
-    }
-
-    // ==================== 1. Native Speech Recognition (fa-IR) ====================
+    // ==================== 1. Decoupled Offline/Online Speech Recognition ====================
 
     @PluginMethod
     public void startListening(PluginCall call) {
@@ -130,169 +112,187 @@ public class NovaNativePlugin extends Plugin {
             requestPermissionForAlias("microphone", call, "micPermsCallback");
             return;
         }
-        startSpeechRecognizer(call);
+        startSpeechInternal(call);
     }
 
     @PermissionCallback
     private void micPermsCallback(PluginCall call) {
         if (getPermissionState("microphone") == PermissionState.GRANTED) {
-            startSpeechRecognizer(call);
+            startSpeechInternal(call);
         } else {
             call.reject("دسترسی میکروفون داده نشد.");
         }
     }
 
-    private void startSpeechRecognizer(PluginCall call) {
-        final boolean preferOffline = call.getBoolean("preferOffline", false);
-        getActivity().runOnUiThread(() -> {
-            if (!SpeechRecognizer.isRecognitionAvailable(getContext())) {
-                call.reject("سرویس تشخیص گفتار روی این دستگاه فعال نیست.");
-                return;
+    private void startSpeechInternal(PluginCall call) {
+        boolean preferOffline = call.getBoolean("preferOffline", true);
+        boolean voskReady = VoskModelManager.isModelInstalled(getContext());
+        activeSpeechProvider = voskReady ? voskProvider : androidSpeechProvider;
+
+        activeSpeechProvider.start(preferOffline, new SpeechRecognitionProvider.Listener() {
+            @Override
+            public void onState(String state) {
+                JSObject data = new JSObject();
+                data.put("state", state);
+                data.put("provider", activeSpeechProvider.getProviderName());
+                notifyListeners("speechState", data);
             }
 
-            if (speechRecognizer != null) {
-                speechRecognizer.destroy();
-                speechRecognizer = null;
+            @Override
+            public void onPartial(String text) {
+                JSObject data = new JSObject();
+                data.put("text", text);
+                notifyListeners("speechPartial", data);
             }
 
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
-            speechRecognizer.setRecognitionListener(new RecognitionListener() {
-                @Override
-                public void onReadyForSpeech(Bundle params) {
-                    emitSpeechState("ready");
-                }
-
-                @Override
-                public void onBeginningOfSpeech() {
-                    emitSpeechState("listening");
-                }
-
-                @Override
-                public void onRmsChanged(float rmsdB) {}
-
-                @Override
-                public void onBufferReceived(byte[] buffer) {}
-
-                @Override
-                public void onEndOfSpeech() {
-                    emitSpeechState("processing");
-                }
-
-                @Override
-                public void onError(int error) {
-                    JSObject data = new JSObject();
-                    data.put("code", error);
-                    data.put("message", mapSpeechError(error));
-                    notifyListeners("speechError", data);
-                    emitSpeechState("ended");
-                }
-
-                @Override
-                public void onResults(Bundle results) {
-                    ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (matches != null && !matches.isEmpty()) {
-                        JSObject data = new JSObject();
-                        data.put("text", matches.get(0));
-                        notifyListeners("speechResult", data);
-                    }
-                    emitSpeechState("ended");
-                }
-
-                @Override
-                public void onPartialResults(Bundle partialResults) {
-                    ArrayList<String> partial = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (partial != null && !partial.isEmpty()) {
-                        JSObject data = new JSObject();
-                        data.put("text", partial.get(0));
-                        notifyListeners("speechPartial", data);
-                    }
-                }
-
-                @Override
-                public void onEvent(int eventType, Bundle params) {}
-            });
-
-            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR");
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR");
-            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
-            if (preferOffline) {
-                intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            @Override
+            public void onResult(String text) {
+                JSObject data = new JSObject();
+                data.put("text", text);
+                notifyListeners("speechResult", data);
             }
 
-            speechRecognizer.startListening(intent);
-            call.resolve();
+            @Override
+            public void onError(int code, String message) {
+                JSObject data = new JSObject();
+                data.put("code", code);
+                data.put("message", message);
+                notifyListeners("speechError", data);
+            }
         });
+
+        JSObject ret = new JSObject();
+        ret.put("provider", activeSpeechProvider.getProviderName());
+        call.resolve(ret);
     }
 
     @PluginMethod
     public void stopListening(PluginCall call) {
-        getActivity().runOnUiThread(() -> {
-            if (speechRecognizer != null) {
-                speechRecognizer.stopListening();
+        if (activeSpeechProvider != null) {
+            activeSpeechProvider.stop();
+        }
+        JSObject data = new JSObject();
+        data.put("state", "ended");
+        notifyListeners("speechState", data);
+        call.resolve();
+    }
+
+    // ==================== 2. Offline Model Manager ====================
+
+    @PluginMethod
+    public void getOfflineModelStatus(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("voskInstalled", VoskModelManager.isModelInstalled(getContext()));
+        ret.put("voskSizeMb", VoskModelManager.getInstalledSizeMb(getContext()));
+        ret.put("hasPersianTts", ttsProvider != null && ttsProvider.hasPersianVoice());
+        ret.put("ttsEngine", ttsProvider != null ? ttsProvider.getActiveEngineName() : "unknown");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void downloadVoskPersianModel(PluginCall call) {
+        VoskModelManager.downloadAndInstall(getContext(), new VoskModelManager.DownloadCallback() {
+            @Override
+            public void onProgress(int percent, long downloadedBytes, long totalBytes, String status) {
+                JSObject ev = new JSObject();
+                ev.put("progress", percent);
+                ev.put("downloadedBytes", downloadedBytes);
+                ev.put("totalBytes", totalBytes);
+                ev.put("status", status);
+                notifyListeners("modelDownloadProgress", ev);
             }
-            emitSpeechState("ended");
-            call.resolve();
+
+            @Override
+            public void onComplete(boolean success, String message) {
+                JSObject ret = new JSObject();
+                ret.put("success", success);
+                ret.put("message", message);
+                if (success) {
+                    call.resolve(ret);
+                } else {
+                    call.reject(message);
+                }
+            }
         });
     }
 
-    private void emitSpeechState(String state) {
-        JSObject data = new JSObject();
-        data.put("state", state);
-        notifyListeners("speechState", data);
-    }
-
-    private String mapSpeechError(int code) {
-        switch (code) {
-            case SpeechRecognizer.ERROR_AUDIO:
-                return "خطا در دریافت صدا از میکروفون";
-            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
-                return "دسترسی میکروفون داده نشده";
-            case SpeechRecognizer.ERROR_NETWORK:
-            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
-                return "برای تشخیص گفتار نیاز به اینترنت یا بسته زبان آفلاین است";
-            case SpeechRecognizer.ERROR_NO_MATCH:
-            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
-                return "صدایی شنیده نشد، دوباره امتحان کن";
-            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
-                return "موتور تشخیص صدا مشغول است";
-            default:
-                return "خطا در تشخیص گفتار";
+    @PluginMethod
+    public void deleteOfflineModels(PluginCall call) {
+        if (voskProvider != null) {
+            voskProvider.destroy();
+            voskProvider = new VoskSpeechProvider(getContext());
         }
+        boolean deleted = VoskModelManager.deleteModels(getContext());
+        JSObject ret = new JSObject();
+        ret.put("deleted", deleted);
+        call.resolve(ret);
     }
 
-    // ==================== 2. Native Text-to-Speech ====================
+    // ==================== 3. Text-to-Speech ====================
 
     @PluginMethod
     public void speak(PluginCall call) {
         String text = call.getString("text", "");
-        if (text == null || text.trim().isEmpty()) {
-            call.resolve();
-            return;
-        }
-        if (tts == null) initTts();
-        if (ttsReady) {
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nova_tts_" + System.currentTimeMillis());
-        } else {
-            pendingTtsText = text;
+        if (ttsProvider != null && text != null && !text.trim().isEmpty()) {
+            ttsProvider.speak(text);
         }
         call.resolve();
     }
 
     @PluginMethod
     public void stopSpeaking(PluginCall call) {
-        if (tts != null) {
-            tts.stop();
+        if (ttsProvider != null) {
+            ttsProvider.stop();
         }
         call.resolve();
     }
 
-    // ==================== 3. Contacts Lookup & Direct Call ====================
+    // ==================== 4. Contacts Lookup & Safe Calling / Messaging ====================
+
+    @PluginMethod
+    public void lookupContact(PluginCall call) {
+        if (getPermissionState("contacts") != PermissionState.GRANTED) {
+            requestPermissionForAlias("contacts", call, "contactsLookupCallback");
+            return;
+        }
+        executeLookupContact(call);
+    }
+
+    @PermissionCallback
+    private void contactsLookupCallback(PluginCall call) {
+        if (getPermissionState("contacts") == PermissionState.GRANTED) {
+            executeLookupContact(call);
+        } else {
+            JSObject ret = new JSObject();
+            ret.put("matched", false);
+            ret.put("permissionDenied", true);
+            call.resolve(ret);
+        }
+    }
+
+    private void executeLookupContact(PluginCall call) {
+        String query = call.getString("name", "");
+        ContactMatch match = findBestContact(query);
+        JSObject ret = new JSObject();
+        if (match == null) {
+            ret.put("matched", false);
+        } else {
+            ret.put("matched", true);
+            ret.put("name", match.name);
+            ret.put("number", match.number);
+        }
+        call.resolve(ret);
+    }
 
     @PluginMethod
     public void callContact(PluginCall call) {
+        String directNumber = call.getString("number", "");
+        if (directNumber != null && !directNumber.trim().isEmpty()) {
+            String name = call.getString("name", directNumber);
+            proceedWithPhonePermission(call, name, directNumber.trim());
+            return;
+        }
+
         if (getPermissionState("contacts") != PermissionState.GRANTED) {
             requestPermissionForAlias("contacts", call, "contactsForCallCallback");
             return;
@@ -318,19 +318,20 @@ public class NovaNativePlugin extends Plugin {
             call.resolve(ret);
             return;
         }
+        proceedWithPhonePermission(call, match.name, match.number);
+    }
 
+    private void proceedWithPhonePermission(PluginCall call, String name, String number) {
         boolean hasCallPerm = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.CALL_PHONE)
             == PackageManager.PERMISSION_GRANTED;
 
         if (!hasCallPerm && getPermissionState("phone") != PermissionState.GRANTED) {
-            // Request CALL_PHONE; if denied, callback falls back to ACTION_DIAL
-            call.getData().put("_resolvedNumber", match.number);
-            call.getData().put("_resolvedName", match.name);
+            call.getData().put("_resolvedNumber", number);
+            call.getData().put("_resolvedName", name);
             requestPermissionForAlias("phone", call, "phoneCallCallback");
             return;
         }
-
-        launchPhoneIntent(call, match.name, match.number, hasCallPerm);
+        launchPhoneIntent(call, name, number, hasCallPerm);
     }
 
     @PermissionCallback
@@ -355,31 +356,49 @@ public class NovaNativePlugin extends Plugin {
         call.resolve(ret);
     }
 
-    // ==================== 4. Contacts Lookup & Direct SMS ====================
-
     @PluginMethod
     public void sendSms(PluginCall call) {
+        boolean sendDirect = call.getBoolean("sendDirect", false);
+        String number = call.getString("number", "");
         String recipient = call.getString("recipient", "");
-        if (!recipient.isEmpty() && !recipient.matches("^[+0-9\\s-]+$")
+
+        if ((number == null || number.isEmpty()) && !recipient.isEmpty()
+            && !recipient.matches("^[+0-9\\s-]+$")
             && getPermissionState("contacts") != PermissionState.GRANTED) {
             requestPermissionForAlias("contacts", call, "contactsForSmsCallback");
+            return;
+        }
+
+        if (sendDirect && getPermissionState("sms") != PermissionState.GRANTED) {
+            requestPermissionForAlias("sms", call, "smsPermissionCallback");
+            return;
+        }
+
+        executeSendSms(call);
+    }
+
+    @PermissionCallback
+    private void contactsForSmsCallback(PluginCall call) {
+        if (call.getBoolean("sendDirect", false) && getPermissionState("sms") != PermissionState.GRANTED) {
+            requestPermissionForAlias("sms", call, "smsPermissionCallback");
             return;
         }
         executeSendSms(call);
     }
 
     @PermissionCallback
-    private void contactsForSmsCallback(PluginCall call) {
+    private void smsPermissionCallback(PluginCall call) {
         executeSendSms(call);
     }
 
     private void executeSendSms(PluginCall call) {
+        String targetNumber = call.getString("number", "");
         String recipient = call.getString("recipient", "");
         String body = call.getString("body", "");
-        String targetNumber = "";
+        boolean sendDirect = call.getBoolean("sendDirect", false);
         String targetName = recipient;
 
-        if (recipient != null && !recipient.trim().isEmpty()) {
+        if ((targetNumber == null || targetNumber.trim().isEmpty()) && recipient != null && !recipient.trim().isEmpty()) {
             if (recipient.matches("^[+0-9\\s-]+$")) {
                 targetNumber = recipient.trim();
             } else if (getPermissionState("contacts") == PermissionState.GRANTED) {
@@ -391,8 +410,32 @@ public class NovaNativePlugin extends Plugin {
             }
         }
 
+        if (sendDirect && targetNumber != null && !targetNumber.isEmpty() && body != null && !body.isEmpty()
+            && ContextCompat.checkSelfPermission(getContext(), Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
+            try {
+                SmsManager smsManager = getContext().getSystemService(SmsManager.class);
+                if (smsManager == null) smsManager = SmsManager.getDefault();
+                ArrayList<String> parts = smsManager.divideMessage(body);
+                if (parts.size() > 1) {
+                    smsManager.sendMultipartTextMessage(targetNumber, null, parts, null, null);
+                } else {
+                    smsManager.sendTextMessage(targetNumber, null, body, null, null);
+                }
+                JSObject ret = new JSObject();
+                ret.put("launched", true);
+                ret.put("sentDirect", true);
+                ret.put("matched", true);
+                ret.put("name", targetName);
+                ret.put("number", targetNumber);
+                call.resolve(ret);
+                return;
+            } catch (Exception ignored) {
+                // Fallback to ACTION_SENDTO below
+            }
+        }
+
         Intent intent = new Intent(Intent.ACTION_SENDTO);
-        intent.setData(Uri.parse("smsto:" + Uri.encode(targetNumber)));
+        intent.setData(Uri.parse("smsto:" + Uri.encode(targetNumber != null ? targetNumber : "")));
         if (body != null && !body.isEmpty()) {
             intent.putExtra("sms_body", body);
         }
@@ -401,13 +444,62 @@ public class NovaNativePlugin extends Plugin {
 
         JSObject ret = new JSObject();
         ret.put("launched", true);
-        ret.put("matched", !targetNumber.isEmpty());
+        ret.put("sentDirect", false);
+        ret.put("matched", targetNumber != null && !targetNumber.isEmpty());
         ret.put("name", targetName);
-        ret.put("number", targetNumber);
+        ret.put("number", targetNumber != null ? targetNumber : "");
         call.resolve(ret);
     }
 
-    // ==================== 5. Universal Installed App Launcher ====================
+    @PluginMethod
+    public void sendAppMessage(PluginCall call) {
+        String app = call.getString("app", "whatsapp");
+        String number = call.getString("number", "");
+        String body = call.getString("body", "");
+
+        try {
+            if ("whatsapp".equals(app)) {
+                NovaAccessibilityService.armForPackage("com.whatsapp");
+                String cleanPhone = number != null ? number.replaceAll("[^0-9]", "") : "";
+                if (cleanPhone.startsWith("0")) {
+                    cleanPhone = "98" + cleanPhone.substring(1);
+                }
+                if (!cleanPhone.isEmpty()) {
+                    Uri uri = Uri.parse("https://wa.me/" + cleanPhone + "?text=" + Uri.encode(body != null ? body : ""));
+                    Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    getContext().startActivity(intent);
+                } else {
+                    launchShareToPackage("com.whatsapp", body);
+                }
+            } else if ("telegram".equals(app)) {
+                NovaAccessibilityService.armForPackage("org.telegram.messenger");
+                launchShareToPackage("org.telegram.messenger", body);
+            } else if ("eitaa".equals(app)) {
+                NovaAccessibilityService.armForPackage("ir.eitaa.messenger");
+                launchShareToPackage("ir.eitaa.messenger", body);
+            }
+            JSObject ret = new JSObject();
+            ret.put("launched", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            NovaAccessibilityService.disarm();
+            JSObject ret = new JSObject();
+            ret.put("launched", false);
+            call.resolve(ret);
+        }
+    }
+
+    private void launchShareToPackage(String packageName, String body) {
+        Intent intent = new Intent(Intent.ACTION_SEND);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TEXT, body != null ? body : "");
+        intent.setPackage(packageName);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+    }
+
+    // ==================== 5. Bilingual Phonetic Installed App Launcher ====================
 
     @PluginMethod
     public void launchApp(PluginCall call) {
@@ -427,6 +519,12 @@ public class NovaNativePlugin extends Plugin {
 
         List<String> searchTerms = new ArrayList<>();
         searchTerms.add(normQuery);
+
+        String phoneticLatin = transliteratePersianToLatin(normQuery);
+        if (!phoneticLatin.isEmpty()) {
+            searchTerms.add(phoneticLatin);
+        }
+
         for (Map.Entry<String, String[]> entry : APP_ALIASES.entrySet()) {
             if (normQuery.contains(normalizeText(entry.getKey()))) {
                 for (String alias : entry.getValue()) {
@@ -446,9 +544,9 @@ public class NovaNativePlugin extends Plugin {
             String pkg = info.activityInfo != null ? info.activityInfo.packageName.toLowerCase(Locale.ROOT) : "";
 
             for (String term : searchTerms) {
-                double score = scoreMatch(term, normLabel);
+                double score = scoreBilingualMatch(term, normLabel);
                 if (pkg.contains(term) && term.length() >= 3) {
-                    score = Math.max(score, 0.88);
+                    score = Math.max(score, 0.90);
                 }
                 if (score > bestScore) {
                     bestScore = score;
@@ -458,7 +556,7 @@ public class NovaNativePlugin extends Plugin {
             }
         }
 
-        if (bestApp != null && bestScore >= 0.45 && bestApp.activityInfo != null) {
+        if (bestApp != null && bestScore >= 0.48 && bestApp.activityInfo != null) {
             Intent launch = pm.getLaunchIntentForPackage(bestApp.activityInfo.packageName);
             if (launch != null) {
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -547,7 +645,9 @@ public class NovaNativePlugin extends Plugin {
     public void openSystemPanel(PluginCall call) {
         String panel = call.getString("panel", "settings");
         Intent intent;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if ("tts".equals(panel)) {
+            intent = new Intent("com.android.settings.TTS_SETTINGS");
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             switch (panel) {
                 case "wifi":
                     intent = new Intent(Settings.Panel.ACTION_WIFI);
@@ -607,7 +707,7 @@ public class NovaNativePlugin extends Plugin {
         call.resolve(ret);
     }
 
-    // ==================== Helpers: Contacts & Persian Fuzzy Matching ====================
+    // ==================== Helpers: Contacts, Phonetics & Fuzzy Matching ====================
 
     private static class ContactMatch {
         final String name;
@@ -645,7 +745,7 @@ public class NovaNativePlugin extends Plugin {
                 String number = numIdx >= 0 ? cursor.getString(numIdx) : null;
                 if (name == null || number == null || number.trim().isEmpty()) continue;
 
-                double score = scoreMatch(normQuery, normalizeText(name));
+                double score = scoreBilingualMatch(normQuery, normalizeText(name));
                 if (score > bestScore) {
                     bestScore = score;
                     best = new ContactMatch(name, number.trim());
@@ -656,6 +756,45 @@ public class NovaNativePlugin extends Plugin {
         }
 
         return bestScore >= 0.38 ? best : null;
+    }
+
+    private String transliteratePersianToLatin(String input) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            switch (c) {
+                case 'ا': case 'آ': case 'أ': case 'إ': sb.append('a'); break;
+                case 'ب': sb.append('b'); break;
+                case 'پ': sb.append('p'); break;
+                case 'ت': case 'ط': sb.append('t'); break;
+                case 'ث': case 'س': case 'ص': sb.append('s'); break;
+                case 'ج': sb.append('j'); break;
+                case 'چ': sb.append("ch"); break;
+                case 'ح': case 'ه': sb.append('h'); break;
+                case 'خ': sb.append("kh"); break;
+                case 'د': sb.append('d'); break;
+                case 'ذ': case 'ز': case 'ض': case 'ظ': sb.append('z'); break;
+                case 'ر': sb.append('r'); break;
+                case 'ژ': sb.append("zh"); break;
+                case 'ش': sb.append("sh"); break;
+                case 'غ': case 'ق': sb.append("gh"); break;
+                case 'ف': sb.append('f'); break;
+                case 'ک': sb.append('k'); break;
+                case 'گ': sb.append('g'); break;
+                case 'ل': sb.append('l'); break;
+                case 'م': sb.append('m'); break;
+                case 'ن': sb.append('n'); break;
+                case 'و': sb.append('o'); break;
+                case 'ی': sb.append('i'); break;
+                case 'ع': break;
+                default:
+                    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ') {
+                        sb.append(c);
+                    }
+                    break;
+            }
+        }
+        return sb.toString().replaceAll("\\s+", " ").trim();
     }
 
     private String normalizeText(String input) {
@@ -684,19 +823,42 @@ public class NovaNativePlugin extends Plugin {
         return sb.toString().replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
     }
 
-    private double scoreMatch(String query, String target) {
+    private double scoreBilingualMatch(String query, String target) {
         if (query.isEmpty() || target.isEmpty()) return 0;
         if (query.equals(target)) return 1.0;
         if (target.contains(query) || query.contains(target)) return 0.9;
 
         double dice = diceSimilarity(query, target);
+        double lev = levenshteinSimilarity(query.replace(" ", ""), target.replace(" ", ""));
+
         String[] tokens = query.split(" ");
         int tokenHits = 0;
         for (String t : tokens) {
             if (t.length() > 1 && target.contains(t)) tokenHits++;
         }
         double tokenScore = tokens.length > 0 ? (double) tokenHits / tokens.length : 0;
-        return Math.max(dice, tokenScore * 0.85);
+        return Math.max(Math.max(dice, lev), tokenScore * 0.85);
+    }
+
+    private double levenshteinSimilarity(String a, String b) {
+        int n = a.length();
+        int m = b.length();
+        if (n == 0 || m == 0) return 0;
+        int[] prev = new int[m + 1];
+        int[] curr = new int[m + 1];
+        for (int j = 0; j <= m; j++) prev[j] = j;
+        for (int i = 1; i <= n; i++) {
+            curr[0] = i;
+            for (int j = 1; j <= m; j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                curr[j] = Math.min(Math.min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            int[] tmp = prev;
+            prev = curr;
+            curr = tmp;
+        }
+        int dist = prev[m];
+        return 1.0 - ((double) dist / Math.max(n, m));
     }
 
     private double diceSimilarity(String a, String b) {

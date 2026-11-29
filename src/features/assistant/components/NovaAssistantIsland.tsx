@@ -13,12 +13,23 @@ import {
 import { formatJalaliDate, formatLocalTime, nowUtcIso } from '../../../core/utils/date';
 import { soundEngine } from '../../../platform/audio/soundEngine';
 import { haptics } from '../../../platform/haptics/haptics';
-import { novaNative } from '../../../platform/android/novaNative';
+import { novaNative, type SocialAppType } from '../../../platform/android/novaNative';
 
 interface NovaAssistantIslandProps {
   isOpen: boolean;
   isOverlayMode?: boolean;
   onClose: () => void;
+}
+
+type AssistantPhase = 'idle' | 'listening' | 'thinking' | 'speaking' | 'confirm';
+
+interface PendingConfirmation {
+  kind: 'CALL' | 'SMS' | 'APP_MSG';
+  app?: SocialAppType;
+  contactName: string;
+  phoneNumber: string;
+  body: string;
+  editing?: boolean;
 }
 
 export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: NovaAssistantIslandProps) {
@@ -38,20 +49,25 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
 
   const [mode, setMode] = useState<'VOICE' | 'TEXT'>('VOICE');
   const [isListening, setIsListening] = useState(false);
+  const [phase, setPhase] = useState<AssistantPhase>('idle');
   const [liveTranscript, setLiveTranscript] = useState('');
   const [replyText, setReplyText] = useState('');
   const [fallbackRaw, setFallbackRaw] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
   const [manualInput, setManualInput] = useState('');
   const recognizerRef = useRef<PersianRecognizerHandle | null>(null);
   const autoStartedRef = useRef(false);
 
   const respond = (msg: string) => {
+    setPhase('speaking');
     setReplyText(msg);
     speakPersian(msg);
   };
 
   const executeIntent = async (spokenText: string) => {
     setFallbackRaw(null);
+    setPendingConfirm(null);
+    setPhase('thinking');
     const intent = parsePersianCommand(spokenText);
     const activeTasks = tasks.filter(
       (t) => !t.parentTaskId && (t.status === 'INBOX' || t.status === 'PLANNED' || t.status === 'IN_PROGRESS')
@@ -109,7 +125,11 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
           priority: intent.priority,
           scheduledAt: intent.scheduledAt,
         });
-        respond(`باشه، «${intent.title}» رو برات ثبت کردم.`);
+        if (intent.ambiguousTime) {
+          respond(`باشه، «${intent.title}» رو برای ساعت ۹ صبح ثبت کردم. اگه ساعت دیگه‌ای مدنظرته بگو.`);
+        } else {
+          respond(`باشه، «${intent.title}» رو برات ثبت کردم.`);
+        }
         break;
       }
 
@@ -210,15 +230,21 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
       case 'CALL_CONTACT': {
         if (novaNative.isAvailable()) {
           try {
-            const res = await novaNative.callContact(intent.name);
-            if (res.matched) {
-              respond(`در حال تماس با ${res.name}...`);
-              showIsland(`تماس با ${res.name}`);
-            } else {
+            const lookup = await novaNative.lookupContact(intent.name);
+            if (!lookup.matched || !lookup.number) {
               respond(`مخاطبی به اسم «${intent.name}» پیدا نکردم.`);
+              return;
             }
+            setPendingConfirm({
+              kind: 'CALL',
+              contactName: lookup.name || intent.name,
+              phoneNumber: lookup.number,
+              body: '',
+            });
+            setPhase('confirm');
+            respond(`آیا با ${lookup.name || intent.name} تماس بگیرم؟`);
           } catch {
-            respond('دسترسی مخاطبین یا تماس داده نشد.');
+            respond('دسترسی مخاطبین داده نشد.');
           }
         } else {
           respond(`در حال آماده‌سازی تماس با «${intent.name}»...`);
@@ -231,15 +257,48 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
       case 'SEND_SMS': {
         if (novaNative.isAvailable()) {
           try {
-            const res = await novaNative.sendSms(intent.recipient, intent.body);
-            respond(`صفحه پیامک برای ${res.name || intent.recipient || 'مخاطب'} باز شد.`);
+            const lookup = intent.recipient
+              ? await novaNative.lookupContact(intent.recipient)
+              : { matched: false };
+            const contactName = lookup.name || intent.recipient || 'مخاطب';
+            const phoneNumber = lookup.number || '';
+            setPendingConfirm({
+              kind: 'SMS',
+              contactName,
+              phoneNumber,
+              body: intent.body,
+            });
+            setPhase('confirm');
+            respond(`پیامک برای ${contactName} آماده است. تأیید می‌کنی؟`);
           } catch {
-            respond('امکان باز کردن پیامک وجود ندارد.');
+            respond('امکان دسترسی به مخاطبین وجود ندارد.');
           }
         } else {
           respond(`در حال باز کردن پیامک برای ${intent.recipient || 'مخاطب'}...`);
           const bodyParam = intent.body ? `?body=${encodeURIComponent(intent.body)}` : '';
           window.location.href = `sms:${bodyParam}`;
+        }
+        break;
+      }
+
+      case 'SEND_APP_MESSAGE': {
+        const appLabel =
+          intent.app === 'whatsapp' ? 'واتساپ' : intent.app === 'telegram' ? 'تلگرام' : 'ایتا';
+        if (novaNative.isAvailable()) {
+          const lookup = intent.recipient
+            ? await novaNative.lookupContact(intent.recipient)
+            : { matched: false };
+          setPendingConfirm({
+            kind: 'APP_MSG',
+            app: intent.app,
+            contactName: lookup.name || intent.recipient || 'مخاطب',
+            phoneNumber: lookup.number || '',
+            body: intent.body,
+          });
+          setPhase('confirm');
+          respond(`پیام ${appLabel} برای ${lookup.name || intent.recipient || 'مخاطب'} آماده است. ارسال کنم؟`);
+        } else {
+          respond(`ارسال پیام در ${appLabel} فقط در نسخه اندروید فعال است.`);
         }
         break;
       }
@@ -312,6 +371,8 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
     setLiveTranscript('');
     setReplyText('');
     setFallbackRaw(null);
+    setPendingConfirm(null);
+    setPhase('listening');
     soundEngine.tap();
     void haptics.light();
 
@@ -325,8 +386,11 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
       onError: (err) => {
         setReplyText(err);
         setIsListening(false);
+        setPhase('idle');
       },
-      onEnd: () => setIsListening(false),
+      onEnd: () => {
+        setIsListening(false);
+      },
     });
 
     if (rec) {
@@ -368,23 +432,80 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
     await executeIntent(text);
   };
 
+  const confirmPendingAction = async () => {
+    if (!pendingConfirm) return;
+    const action = pendingConfirm;
+    setPendingConfirm(null);
+
+    if (action.kind === 'CALL') {
+      const res = await novaNative.callContact(action.contactName, action.phoneNumber);
+      if (res.matched) {
+        respond(`در حال تماس با ${res.name || action.contactName}...`);
+        showIsland(`تماس با ${res.name || action.contactName}`);
+      } else {
+        respond('تماس برقرار نشد.');
+      }
+      return;
+    }
+
+    if (action.kind === 'SMS') {
+      const res = await novaNative.sendSms(action.contactName, action.body, {
+        number: action.phoneNumber,
+        sendDirect: true,
+      });
+      if (res.sentDirect) {
+        respond(`پیامک به ${res.name || action.contactName} ارسال شد.`);
+      } else {
+        respond(`صفحه پیامک برای ${res.name || action.contactName} باز شد.`);
+      }
+      return;
+    }
+
+    if (action.kind === 'APP_MSG' && action.app) {
+      const launched = await novaNative.sendAppMessage(
+        action.app,
+        action.phoneNumber,
+        action.body
+      );
+      if (launched) {
+        respond(`پیام در ${action.app} آماده ارسال شد.`);
+      } else {
+        respond('امکان باز کردن پیام‌رسان وجود ندارد.');
+      }
+    }
+  };
+
+  const phaseLabel =
+    phase === 'listening'
+      ? 'در حال شنیدن...'
+      : phase === 'thinking'
+        ? 'در حال پردازش...'
+        : phase === 'speaking'
+          ? 'پاسخ NOVA'
+          : phase === 'confirm'
+            ? 'نیاز به تأیید'
+            : 'آماده';
+
   return (
-    <div className="dynamic-island-wrap">
-      <AnimatePresence mode="wait">
-        {isOpen ? (
-          <motion.div
-            key="assistant-expanded"
-            className="assistant-island-expanded liquid-glass-refract"
-            initial={{ opacity: 0, scale: 0.88, y: -16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.9, y: -12 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.8 }}
-          >
-            <div className="assistant-top-row">
-              <div className="nova-brand-row">
-                <Sparkles size={16} color="var(--emerald-primary)" />
-                <span style={{ fontWeight: 800, fontSize: '0.88rem' }}>دستیار NOVA</span>
-              </div>
+    <>
+      {isOpen && <div className="nova-assistant-aura" aria-hidden="true" />}
+      <div className="dynamic-island-wrap">
+        <AnimatePresence mode="wait">
+          {isOpen ? (
+            <motion.div
+              key="assistant-expanded"
+              className="assistant-island-expanded liquid-glass-refract"
+              initial={{ opacity: 0, scale: 0.88, y: -16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: -12 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.8 }}
+            >
+              <div className="assistant-top-row">
+                <div className="nova-brand-row">
+                  <Sparkles size={16} color="var(--emerald-primary)" />
+                  <span style={{ fontWeight: 800, fontSize: '0.88rem' }}>دستیار NOVA</span>
+                  <span className="assistant-state-badge">{phaseLabel}</span>
+                </div>
               <div style={{ display: 'flex', gap: 6 }}>
                 <motion.button
                   whileTap={{ scale: 0.8 }}
@@ -431,6 +552,78 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
                 >
                   <Volume2 size={14} color="var(--emerald-primary)" />
                   <span>{replyText}</span>
+                </motion.div>
+              )}
+
+              {/* دروازه تأیید امن برای تماس و پیامک/پیام‌رسان */}
+              {pendingConfirm && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="assistant-confirm-card"
+                >
+                  <div className="assistant-confirm-meta">
+                    <strong>
+                      {pendingConfirm.kind === 'CALL'
+                        ? 'تماس تلفنی'
+                        : pendingConfirm.kind === 'SMS'
+                          ? 'ارسال پیامک'
+                          : `ارسال پیام (${pendingConfirm.app})`}
+                    </strong>
+                    <span>
+                      مخاطب: {pendingConfirm.contactName}
+                      {pendingConfirm.phoneNumber ? ` (${pendingConfirm.phoneNumber})` : ''}
+                    </span>
+                    {pendingConfirm.kind !== 'CALL' && (
+                      pendingConfirm.editing ? (
+                        <input
+                          className="quick-input"
+                          style={{ marginTop: 4 }}
+                          value={pendingConfirm.body}
+                          onChange={(e) =>
+                            setPendingConfirm((prev) =>
+                              prev ? { ...prev, body: e.target.value } : null
+                            )
+                          }
+                        />
+                      ) : (
+                        <span>متن: «{pendingConfirm.body || 'بدون متن'}»</span>
+                      )
+                    )}
+                  </div>
+                  <div className="assistant-confirm-actions">
+                    <button
+                      className="btn-emerald"
+                      style={{ padding: '8px 12px', fontSize: '0.8rem' }}
+                      onClick={() => void confirmPendingAction()}
+                    >
+                      تأیید و ارسال
+                    </button>
+                    {pendingConfirm.kind !== 'CALL' && (
+                      <button
+                        className="btn-ghost"
+                        style={{ padding: '8px 10px', fontSize: '0.78rem' }}
+                        onClick={() =>
+                          setPendingConfirm((prev) =>
+                            prev ? { ...prev, editing: !prev.editing } : null
+                          )
+                        }
+                      >
+                        {pendingConfirm.editing ? 'ذخیره' : 'ویرایش'}
+                      </button>
+                    )}
+                    <button
+                      className="btn-ghost"
+                      style={{ padding: '8px 10px', fontSize: '0.78rem' }}
+                      onClick={() => {
+                        setPendingConfirm(null);
+                        setPhase('idle');
+                        respond('لغو شد.');
+                      }}
+                    >
+                      لغو
+                    </button>
+                  </div>
                 </motion.div>
               )}
 
@@ -522,6 +715,7 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
           </motion.div>
         ) : null}
       </AnimatePresence>
-    </div>
+      </div>
+    </>
   );
 }

@@ -11,6 +11,28 @@ export interface SpeechErrorEvent {
 
 export interface SpeechStateEvent {
   state: 'ready' | 'listening' | 'processing' | 'ended';
+  provider?: string;
+}
+
+export interface ModelDownloadProgressEvent {
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  status: 'connecting' | 'downloading' | 'extracting' | 'ready';
+}
+
+export interface OfflineModelStatus {
+  voskInstalled: boolean;
+  voskSizeMb: number;
+  hasPersianTts: boolean;
+  ttsEngine: string;
+}
+
+export interface ContactLookupResult {
+  matched: boolean;
+  name?: string;
+  number?: string;
+  permissionDenied?: boolean;
 }
 
 export interface CallContactResult {
@@ -22,6 +44,7 @@ export interface CallContactResult {
 
 export interface SendSmsResult {
   launched: boolean;
+  sentDirect?: boolean;
   matched: boolean;
   name?: string;
   number?: string;
@@ -41,15 +64,30 @@ export interface AssistModeResult {
   isAssist: boolean;
 }
 
-export type SystemPanelType = 'wifi' | 'internet' | 'volume' | 'bluetooth' | 'settings';
+export type SystemPanelType = 'wifi' | 'internet' | 'volume' | 'bluetooth' | 'settings' | 'tts';
+export type SocialAppType = 'whatsapp' | 'telegram' | 'eitaa';
 
 export interface NovaNativePlugin {
-  startListening(options?: { preferOffline?: boolean }): Promise<void>;
+  startListening(options?: { preferOffline?: boolean }): Promise<{ provider?: string }>;
   stopListening(): Promise<void>;
+  getOfflineModelStatus(): Promise<OfflineModelStatus>;
+  downloadVoskPersianModel(): Promise<{ success: boolean; message: string }>;
+  deleteOfflineModels(): Promise<{ deleted: boolean }>;
   speak(options: { text: string }): Promise<void>;
   stopSpeaking(): Promise<void>;
-  callContact(options: { name: string }): Promise<CallContactResult>;
-  sendSms(options: { recipient?: string; body?: string }): Promise<SendSmsResult>;
+  lookupContact(options: { name: string }): Promise<ContactLookupResult>;
+  callContact(options: { name: string; number?: string }): Promise<CallContactResult>;
+  sendSms(options: {
+    recipient?: string;
+    number?: string;
+    body?: string;
+    sendDirect?: boolean;
+  }): Promise<SendSmsResult>;
+  sendAppMessage(options: {
+    app: SocialAppType;
+    number?: string;
+    body?: string;
+  }): Promise<{ launched: boolean }>;
   launchApp(options: { appName: string }): Promise<LaunchAppResult>;
   setAlarm(options: { hour: number; minute: number; message?: string }): Promise<void>;
   setTimer(options: { seconds: number; message?: string }): Promise<void>;
@@ -74,6 +112,10 @@ export interface NovaNativePlugin {
     eventName: 'speechState',
     listenerFunc: (event: SpeechStateEvent) => void
   ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'modelDownloadProgress',
+    listenerFunc: (event: ModelDownloadProgressEvent) => void
+  ): Promise<PluginListenerHandle>;
 }
 
 const NovaNative = registerPlugin<NovaNativePlugin>('NovaNative');
@@ -84,7 +126,7 @@ export const isAndroidNative = (): boolean =>
 export const novaNative = {
   isAvailable: isAndroidNative,
 
-  async startListening(preferOffline = false): Promise<void> {
+  async startListening(preferOffline = true): Promise<void> {
     if (!isAndroidNative()) return;
     await NovaNative.startListening({ preferOffline });
   },
@@ -92,6 +134,31 @@ export const novaNative = {
   async stopListening(): Promise<void> {
     if (!isAndroidNative()) return;
     await NovaNative.stopListening();
+  },
+
+  async getOfflineModelStatus(): Promise<OfflineModelStatus> {
+    if (!isAndroidNative()) {
+      return {
+        voskInstalled: false,
+        voskSizeMb: 0,
+        hasPersianTts: false,
+        ttsEngine: 'web-speech',
+      };
+    }
+    return NovaNative.getOfflineModelStatus();
+  },
+
+  async downloadVoskPersianModel(): Promise<{ success: boolean; message: string }> {
+    if (!isAndroidNative()) {
+      return { success: false, message: 'فقط روی اندروید در دسترس است.' };
+    }
+    return NovaNative.downloadVoskPersianModel();
+  },
+
+  async deleteOfflineModels(): Promise<boolean> {
+    if (!isAndroidNative()) return false;
+    const res = await NovaNative.deleteOfflineModels();
+    return Boolean(res?.deleted);
   },
 
   async speak(text: string): Promise<void> {
@@ -104,14 +171,34 @@ export const novaNative = {
     await NovaNative.stopSpeaking();
   },
 
-  async callContact(name: string): Promise<CallContactResult> {
+  async lookupContact(name: string): Promise<ContactLookupResult> {
     if (!isAndroidNative()) return { matched: false };
-    return NovaNative.callContact({ name });
+    return NovaNative.lookupContact({ name });
   },
 
-  async sendSms(recipient: string, body: string): Promise<SendSmsResult> {
+  async callContact(name: string, number?: string): Promise<CallContactResult> {
+    if (!isAndroidNative()) return { matched: false };
+    return NovaNative.callContact({ name, number });
+  },
+
+  async sendSms(
+    recipient: string,
+    body: string,
+    options?: { number?: string; sendDirect?: boolean }
+  ): Promise<SendSmsResult> {
     if (!isAndroidNative()) return { launched: false, matched: false };
-    return NovaNative.sendSms({ recipient, body });
+    return NovaNative.sendSms({
+      recipient,
+      body,
+      number: options?.number,
+      sendDirect: options?.sendDirect ?? false,
+    });
+  },
+
+  async sendAppMessage(app: SocialAppType, number: string, body: string): Promise<boolean> {
+    if (!isAndroidNative()) return false;
+    const res = await NovaNative.sendAppMessage({ app, number, body });
+    return Boolean(res?.launched);
   },
 
   async launchApp(appName: string): Promise<LaunchAppResult> {
@@ -152,6 +239,22 @@ export const novaNative = {
     } catch {
       return false;
     }
+  },
+
+  addModelProgressListener(handler: (ev: ModelDownloadProgressEvent) => void): () => void {
+    if (!isAndroidNative()) return () => {};
+    let active = true;
+    let handle: PluginListenerHandle | null = null;
+    void NovaNative.addListener('modelDownloadProgress', (ev) => {
+      if (active) handler(ev);
+    }).then((h) => {
+      if (active) handle = h;
+      else void h.remove();
+    });
+    return () => {
+      active = false;
+      void handle?.remove();
+    };
   },
 
   addSpeechListeners(handlers: {

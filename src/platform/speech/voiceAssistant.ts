@@ -1,6 +1,7 @@
 import type { Task, TaskPriority } from '../../domain/entities/Task';
 import type { NovaPage } from '../../app/store';
-import { novaNative, type SystemPanelType } from '../android/novaNative';
+import { novaNative, type SocialAppType, type SystemPanelType } from '../android/novaNative';
+import { replacePersianWordNumbers } from './persianNumbers';
 
 export type AssistantIntent =
   | { type: 'CHITCHAT'; reply: string }
@@ -8,7 +9,7 @@ export type AssistantIntent =
   | { type: 'COMPLETE_TASK_FUZZY'; query: string }
   | { type: 'DELETE_TASK_FUZZY'; query: string }
   | { type: 'BLOCK_TASK_FUZZY'; query: string; reason: string }
-  | { type: 'CREATE_TASK'; title: string; priority: TaskPriority; scheduledAt: string | null }
+  | { type: 'CREATE_TASK'; title: string; priority: TaskPriority; scheduledAt: string | null; ambiguousTime?: boolean }
   | { type: 'CREATE_PROJECT'; title: string }
   | { type: 'READ_TODAY' }
   | { type: 'READ_STATS' }
@@ -19,6 +20,7 @@ export type AssistantIntent =
   | { type: 'SYSTEM_PANEL'; panel: SystemPanelType; label: string }
   | { type: 'CALL_CONTACT'; name: string }
   | { type: 'SEND_SMS'; recipient: string; body: string }
+  | { type: 'SEND_APP_MESSAGE'; app: SocialAppType; recipient: string; body: string }
   | { type: 'OPEN_APP'; appName: string; url: string }
   | { type: 'OPEN_WEBSITE'; siteName: string; url: string }
   | { type: 'WEB_SEARCH'; engine: 'google' | 'youtube'; query: string }
@@ -261,15 +263,23 @@ export function speakPersian(text: string): void {
 function extractPersianDateTime(rawText: string, normalized: string): {
   scheduledAt: string | null;
   cleanedTitle: string;
+  ambiguousTime: boolean;
 } {
   let cleaned = rawText;
   const target = new Date();
   let hasDateOrTime = false;
+  let hasExplicitTime = false;
+
+  if (/یه ربع دیگ|یک ربع دیگ|1 ربع دیگ|ربع ساعت دیگ/.test(normalized)) {
+    target.setMinutes(target.getMinutes() + 15);
+    cleaned = cleaned.replace(/(یه|یک|۱|1)?\s*ربع(\s*ساعت)?\s*(دیگه|دیگر|بعد)/g, '');
+    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim(), ambiguousTime: false };
+  }
 
   if (/نیم ساعت دیگ|نیم ساعت بعد/.test(normalized)) {
     target.setMinutes(target.getMinutes() + 30);
     cleaned = cleaned.replace(/نیم ساعت\s*(دیگه|دیگر|بعد)/g, '');
-    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim() };
+    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim(), ambiguousTime: false };
   }
 
   const relHour = normalized.match(/(\d+|یه|یک)\s*ساعت\s*(دیگه|دیگر|بعد)/);
@@ -277,14 +287,14 @@ function extractPersianDateTime(rawText: string, normalized: string): {
     const hrs = relHour[1] === 'یه' || relHour[1] === 'یک' ? 1 : Number(relHour[1]);
     target.setHours(target.getHours() + hrs);
     cleaned = cleaned.replace(/([۰-۹0-9]+|یه|یک)\s*ساعت\s*(دیگه|دیگر|بعد)/g, '');
-    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim() };
+    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim(), ambiguousTime: false };
   }
 
   const relMin = normalized.match(/(\d+)\s*(دقیقه|دقه)\s*(دیگه|دیگر|بعد)/);
   if (relMin) {
     target.setMinutes(target.getMinutes() + Number(relMin[1]));
     cleaned = cleaned.replace(/[۰-۹0-9]+\s*(دقیقه|دقه)\s*(دیگه|دیگر|بعد)/g, '');
-    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim() };
+    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim(), ambiguousTime: false };
   }
 
   if (/پس فردا|پسفردا/.test(normalized)) {
@@ -295,34 +305,49 @@ function extractPersianDateTime(rawText: string, normalized: string): {
     target.setDate(target.getDate() + 1);
     cleaned = cleaned.replace(/فردا/g, '');
     hasDateOrTime = true;
+  } else if (/اخر هفته|آخر هفته/.test(normalized)) {
+    const day = target.getDay(); // 0=Sun..4=Thu,5=Fri
+    const daysUntilThu = (4 - day + 7) % 7 || 7;
+    target.setDate(target.getDate() + daysUntilThu);
+    cleaned = cleaned.replace(/آخر\s*هفته/g, '');
+    hasDateOrTime = true;
   } else if (/امشب/.test(normalized)) {
     target.setHours(21, 0, 0, 0);
     cleaned = cleaned.replace(/امشب/g, '');
     hasDateOrTime = true;
+    hasExplicitTime = true;
   }
 
-  const timeMatch = normalized.match(/ساعت\s*(\d{1,2})(?::(\d{2}))?/);
+  const timeMatch = normalized.match(/ساعت\s*(\d{1,2})(?::(\d{2}))?(?:\s*و\s*(نیم|ربع|(\d{1,2})\s*دقیقه))?/);
   if (timeMatch) {
     let h = Math.min(23, Number(timeMatch[1]));
-    const m = timeMatch[2] ? Math.min(59, Number(timeMatch[2])) : 0;
+    let m = timeMatch[2] ? Math.min(59, Number(timeMatch[2])) : 0;
+    if (timeMatch[3] === 'نیم') m = 30;
+    else if (timeMatch[3] === 'ربع') m = 15;
+    else if (timeMatch[4]) m = Math.min(59, Number(timeMatch[4]));
+
     if (/عصر|شب|بعدازظهر|بعد از ظهر/.test(normalized) && h < 12) {
       h += 12;
     }
     target.setHours(h, m, 0, 0);
-    cleaned = cleaned.replace(/ساعت\s*[۰-۹0-9]{1,2}(?::[۰-۹0-9]{2})?/g, '');
-    cleaned = cleaned.replace(/صبح|ظهر|عصر|شب|بعد\s*از\s*ظهر/g, '');
+    cleaned = cleaned.replace(/ساعت\s*[۰-۹0-9]{1,2}(?::[۰-۹0-9]{2})?(\s*و\s*(نیم|ربع|[۰-۹0-9]{1,2}\s*دقیقه))?/g, '');
+    cleaned = cleaned.replace(/اول\s*صبح|صبح|ظهر|عصر|شب|بعد\s*از\s*ظهر/g, '');
     hasDateOrTime = true;
+    hasExplicitTime = true;
   } else if (hasDateOrTime) {
-    if (/صبح/.test(normalized)) target.setHours(9, 0, 0, 0);
-    else if (/ظهر/.test(normalized)) target.setHours(13, 0, 0, 0);
-    else if (/عصر/.test(normalized)) target.setHours(17, 0, 0, 0);
-    else if (/شب/.test(normalized)) target.setHours(21, 0, 0, 0);
-    cleaned = cleaned.replace(/صبح|ظهر|عصر|شب/g, '');
+    if (/اول صبح/.test(normalized)) { target.setHours(8, 0, 0, 0); hasExplicitTime = true; }
+    else if (/صبح/.test(normalized)) { target.setHours(9, 0, 0, 0); hasExplicitTime = true; }
+    else if (/ظهر/.test(normalized)) { target.setHours(13, 0, 0, 0); hasExplicitTime = true; }
+    else if (/عصر/.test(normalized)) { target.setHours(17, 0, 0, 0); hasExplicitTime = true; }
+    else if (/شب/.test(normalized)) { target.setHours(21, 0, 0, 0); hasExplicitTime = true; }
+    else target.setHours(9, 0, 0, 0);
+    cleaned = cleaned.replace(/اول\s*صبح|صبح|ظهر|عصر|شب/g, '');
   }
 
   return {
     scheduledAt: hasDateOrTime ? target.toISOString() : null,
     cleanedTitle: cleaned.replace(/\s+/g, ' ').trim(),
+    ambiguousTime: hasDateOrTime && !hasExplicitTime,
   };
 }
 
@@ -354,8 +379,9 @@ interface SkillMatch {
  * تسک‌سازی دیگر Fallback نیست!
  */
 export function parsePersianCommand(rawText: string): AssistantIntent {
-  const text = normalizePersian(rawText);
-  if (!text) return { type: 'FALLBACK', raw: rawText };
+  const normalizedRaw = normalizePersian(rawText);
+  if (!normalizedRaw) return { type: 'FALLBACK', raw: rawText };
+  const text = replacePersianWordNumbers(normalizedRaw);
 
   const matches: SkillMatch[] = [];
 
@@ -428,11 +454,35 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     });
   }
 
-  // 5. Skill: تماس و پیامک
-  if (/پیامک|اس ام اس|پیام بفرست/.test(text)) {
-    const smsMatch = text.match(/(?:به)\s+(.+?)\s+(?:پیامک|اس ام اس|پیام)(?:\s+بده|\s+بفرست)?(?:\s+که|\s+بگو)?\s*(.*)$/);
+  // 5. Skill: تماس، پیامک و پیام‌رسان‌ها (واتساپ، تلگرام، ایتا)
+  const socialApp: SocialAppType | null = /واتساپ|whatsapp/.test(text)
+    ? 'whatsapp'
+    : /تلگرام|telegram/.test(text)
+      ? 'telegram'
+      : /ایتا|eitaa/.test(text)
+        ? 'eitaa'
+        : null;
+
+  if (socialApp && /پیام|بگو|بفرست|بنویس/.test(text)) {
+    const cleanSocial = text
+      .replace(/تو|در|داخل|از طریق|با/g, ' ')
+      .replace(/واتساپ|whatsapp|تلگرام|telegram|ایتا|eitaa/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const msgMatch = cleanSocial.match(/(?:به)\s+(.+?)\s+(?:پیام بده|پیام بفرست|پیام|بگو|بنویس)(?:\s+که)?\s*(.*)$/);
     matches.push({
-      confidence: 94,
+      confidence: 96,
+      intent: {
+        type: 'SEND_APP_MESSAGE',
+        app: socialApp,
+        recipient: msgMatch?.[1]?.trim() || '',
+        body: msgMatch?.[2]?.trim() || '',
+      },
+    });
+  } else if (/پیامک|اس ام اس|پیام بده|پیام بفرست/.test(text) || (/به\s+.+?\s+بگو\s+.+/.test(text) && !/یادم بنداز/.test(text))) {
+    const smsMatch = text.match(/(?:به)\s+(.+?)\s+(?:پیامک بده|پیامک بفرست|اس ام اس بده|پیام بده|پیام بفرست|پیامک|اس ام اس|پیام|بگو)(?:\s+که|\s+بگو)?\s*(.*)$/);
+    matches.push({
+      confidence: 95,
       intent: {
         type: 'SEND_SMS',
         recipient: smsMatch?.[1]?.trim() || '',
@@ -440,8 +490,9 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
       },
     });
   }
-  if (/زنگ بزن|تماس بگیر|شماره .* بگیر/.test(text)) {
-    const callMatch = text.match(/(?:زنگ بزن به|تماس بگیر با|به)\s+(.+?)(?:\s+زنگ بزن|\s+تماس بگیر)?$/);
+
+  if (/زنگ بزن|یه زنگ|تماس بگیر|شماره .* بگیر|^call\s+/.test(text)) {
+    const callMatch = text.match(/(?:زنگ بزن به|تماس بگیر با|یه زنگ به|شماره|call|به)\s+(.+?)(?:\s+زنگ بزن|\s+تماس بگیر|\s+رو بگیر|\s+بگیر|\s+بزن)?$/);
     matches.push({
       confidence: 95,
       intent: { type: 'CALL_CONTACT', name: callMatch?.[1]?.trim() || 'مخاطب' },
@@ -534,7 +585,7 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
   }
 
   // ساخت تسک فقط وقتی نشانهٔ صریح تسک/یادآوری یا زمان وجود داشته باشد!
-  const { scheduledAt, cleanedTitle } = extractPersianDateTime(rawText, text);
+  const { scheduledAt, cleanedTitle, ambiguousTime } = extractPersianDateTime(rawText, text);
   const hasExplicitTaskTrigger = /یادم بنداز|یادآوری کن|ثبت کن|اضافه کن|تسک جدید|ماموریت جدید|باید برم|باید انجام|قراره/.test(text);
   if (hasExplicitTaskTrigger || scheduledAt) {
     let taskTitle = cleanedTitle
@@ -550,7 +601,13 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     }
     matches.push({
       confidence: hasExplicitTaskTrigger ? 92 : 82,
-      intent: { type: 'CREATE_TASK', title: taskTitle || rawText.trim(), priority, scheduledAt },
+      intent: {
+        type: 'CREATE_TASK',
+        title: taskTitle || rawText.trim(),
+        priority,
+        scheduledAt,
+        ambiguousTime,
+      },
     });
   }
 

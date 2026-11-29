@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { useNovaStore } from './store';
+import { MotionConfig } from 'motion/react';
+import { useNovaStore, type NovaPage } from './store';
 import { LiquidBottomNav } from '../design-system/components/LiquidBottomNav';
 import { NovaAssistantIsland } from '../features/assistant/components/NovaAssistantIsland';
 import { DashboardPage } from '../features/dashboard/pages/DashboardPage';
@@ -8,11 +8,18 @@ import { FocusPage } from '../features/focus/pages/FocusPage';
 import { ProjectsPage } from '../features/projects/pages/ProjectsPage';
 import { CalendarPage } from '../features/calendar/pages/CalendarPage';
 import { novaNative } from '../platform/android/novaNative';
+import { getUserSettings, subscribeUserSettings } from '../platform/settings/userSettings';
 import '../design-system/dashboard.css';
+
+const ALL_PAGES: NovaPage[] = ['DASHBOARD', 'FOCUS', 'PROJECTS', 'CALENDAR'];
 
 export function App() {
   const { isReady, isLoading, error, activePage, init } = useNovaStore();
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [mountedPages, setMountedPages] = useState<Set<NovaPage>>(() => new Set(['DASHBOARD']));
+  const [reducedAnimations, setReducedAnimations] = useState<boolean>(
+    () => getUserSettings().reducedAnimations
+  );
   const [isOverlayMode, setIsOverlayMode] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.location.search.includes('mode=assist')
   );
@@ -20,6 +27,20 @@ export function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  useEffect(() => {
+    return subscribeUserSettings((s) => setReducedAnimations(s.reducedAnimations));
+  }, []);
+
+  // Lazy-mount each tab once on first visit, then keep alive for 60fps switching
+  useEffect(() => {
+    setMountedPages((prev) => {
+      if (prev.has(activePage)) return prev;
+      const next = new Set(prev);
+      next.add(activePage);
+      return next;
+    });
+  }, [activePage]);
 
   // گوش دادن به رویداد احضار از بیرون (دکمه پاور / دستیار پیش‌فرض اندروید)
   useEffect(() => {
@@ -69,11 +90,13 @@ export function App() {
     );
   }
 
+  const motionMode = reducedAnimations ? 'always' : 'user';
+
   // حالت Overlay شفاف روی بقیه اپ‌ها (فقط کپسول Dynamic Island نمایش داده می‌شود)
   if (isOverlayMode) {
     return (
       <MotionConfig
-        reducedMotion="user"
+        reducedMotion={motionMode}
         transition={{ type: 'spring', stiffness: 400, damping: 30, mass: 0.8 }}
       >
         <NovaAssistantIsland
@@ -91,7 +114,7 @@ export function App() {
 
   return (
     <MotionConfig
-      reducedMotion="user"
+      reducedMotion={motionMode}
       transition={{ type: 'spring', stiffness: 400, damping: 30, mass: 0.8 }}
     >
       <div className="ambient-stage" />
@@ -101,20 +124,22 @@ export function App() {
         onClose={() => setAssistantOpen(false)}
       />
 
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={activePage}
-          initial={{ opacity: 0, scale: 0.94, y: 18 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.96, y: -12 }}
-          transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-        >
-          {activePage === 'DASHBOARD' && <DashboardPage />}
-          {activePage === 'FOCUS' && <FocusPage />}
-          {activePage === 'PROJECTS' && <ProjectsPage />}
-          {activePage === 'CALENDAR' && <CalendarPage />}
-        </motion.div>
-      </AnimatePresence>
+      {ALL_PAGES.map((page) => {
+        if (!mountedPages.has(page)) return null;
+        const isActive = activePage === page;
+        return (
+          <div
+            key={page}
+            className={`tab-layer ${isActive ? 'active' : 'inactive'}`}
+            aria-hidden={!isActive}
+          >
+            {page === 'DASHBOARD' && <DashboardPage />}
+            {page === 'FOCUS' && <FocusPage />}
+            {page === 'PROJECTS' && <ProjectsPage />}
+            {page === 'CALENDAR' && <CalendarPage />}
+          </div>
+        );
+      })}
 
       <LiquidBottomNav onOpenAssistant={() => setAssistantOpen(true)} />
     </MotionConfig>

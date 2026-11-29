@@ -4,4 +4,5 @@
     <string name="title_activity_main">NOVA</string>
     <string name="package_name">com.nova.lifeos</string>
     <string name="custom_url_scheme">com.nova.lifeos</string>
+    <string name="nova_accessibility_desc">کمک اختیاری برای ارسال خودکار پیام‌های تاییدشده توسط دستیار صوتی NOVA</string>
 </resources>

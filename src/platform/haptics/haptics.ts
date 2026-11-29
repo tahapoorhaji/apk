@@ -1,9 +1,12 @@
 import { Capacitor } from '@capacitor/core';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+import { getUserSettings } from '../settings/userSettings';
+
+const canHaptic = () => Capacitor.isNativePlatform() && getUserSettings().hapticsEnabled;
 
 export const haptics = {
   async light(): Promise<void> {
-    if (!Capacitor.isNativePlatform()) return;
+    if (!canHaptic()) return;
     try {
       await Haptics.impact({ style: ImpactStyle.Light });
     } catch {
@@ -12,7 +15,7 @@ export const haptics = {
   },
 
   async success(): Promise<void> {
-    if (!Capacitor.isNativePlatform()) return;
+    if (!canHaptic()) return;
     try {
       await Haptics.notification({ type: NotificationType.Success });
     } catch {
@@ -21,7 +24,7 @@ export const haptics = {
   },
 
   async warning(): Promise<void> {
-    if (!Capacitor.isNativePlatform()) return;
+    if (!canHaptic()) return;
     try {
       await Haptics.notification({ type: NotificationType.Warning });
     } catch {
