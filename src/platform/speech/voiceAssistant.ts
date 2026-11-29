@@ -3,6 +3,7 @@ import type { NovaPage } from '../../app/store';
 import {
   novaNative,
   type MediaAction,
+  type RingerModeType,
   type SocialAppType,
   type SystemPanelType,
   type VolumeAction,
@@ -28,6 +29,30 @@ export type AssistantIntent =
   | { type: 'MEDIA_CONTROL'; action: MediaAction }
   | { type: 'SYSTEM_PANEL'; panel: SystemPanelType; label: string }
   | { type: 'CALL_CONTACT'; name: string; phoneNumber?: string }
+  | { type: 'SAVE_CONTACT'; name: string; number: string }
+  | { type: 'SOS_CALL' }
+  | { type: 'SOS_ALERT' }
+  | {
+      type: 'GLOBAL_ACCESSIBILITY';
+      kind:
+        | 'screenshot'
+        | 'lock'
+        | 'back'
+        | 'home'
+        | 'recents'
+        | 'notifications'
+        | 'quick_settings'
+        | 'scroll_down'
+        | 'scroll_up'
+        | 'click_node'
+        | 'read_screen';
+      targetText?: string;
+    }
+  | { type: 'READ_NOTIFICATIONS'; clear?: boolean }
+  | { type: 'BATTERY_STATUS' }
+  | { type: 'CLIPBOARD_ACTION'; action: 'read' | 'write'; text?: string }
+  | { type: 'RINGER_MODE'; mode: RingerModeType }
+  | { type: 'BRIGHTNESS_CONTROL'; action: 'up' | 'down' | 'set'; percent?: number }
   | { type: 'SEND_SMS'; recipient: string; body: string }
   | { type: 'SEND_APP_MESSAGE'; app: SocialAppType; recipient: string; body: string }
   | { type: 'OPEN_APP'; appName: string; url: string }
@@ -151,6 +176,34 @@ export function findBestMatchingTask(tasks: Task[], query: string): Task | null 
   }
 
   return bestScore >= 28 ? bestTask : null;
+}
+
+export type ConfirmationReply =
+  | { action: 'confirm' }
+  | { action: 'cancel' }
+  | { action: 'modify'; newBody: string };
+
+export function parseConfirmationReply(rawText: string): ConfirmationReply | null {
+  const text = normalizePersian(rawText);
+  if (!text) return null;
+
+  // اگر کاربر گفت "نه بگو دارم میام" -> اصلاح متن پیام
+  const modMatch = text.match(/^(?:نه|نخیر)?\s*(?:بگو|بنویس|تغییر بده به)\s+(.+)$/);
+  if (modMatch && modMatch[1].trim().length > 1) {
+    return { action: 'modify', newBody: modMatch[1].trim() };
+  }
+
+  if (/^(اره|آره|بله|باشه|بفرست|انجام بده|تایید|تاييد|زنگ بزن|اوکی|ok|yes|confirm|بزن)$/.test(text)
+    || /^(اره|آره|بله|باشه|اوکی)\s+/.test(text)) {
+    return { action: 'confirm' };
+  }
+
+  if (/^(نه|نخیر|لغو|کنسل|نفرست|ولش کن|بیخیال|no|cancel)$/.test(text)
+    || /^(نه|نخیر|لغو|کنسل)\s+/.test(text)) {
+    return { action: 'cancel' };
+  }
+
+  return null;
 }
 
 export interface PersianRecognizerHandle {
@@ -661,6 +714,95 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
         name: target,
         phoneNumber: isDirectNumber ? digitsOnly : undefined,
       },
+    });
+  }
+
+  // 5b. Skill: حالت اضطراری SOS و ذخیره مخاطب با صدا
+  if (/حالت اضطراری|پیام اضطراری|اس او اس|sos/.test(text)) {
+    matches.push({ confidence: 98, intent: { type: 'SOS_ALERT' } });
+  } else if (/زنگ بزن به مخاطب اضطراری|تماس اضطراری/.test(text)) {
+    matches.push({ confidence: 98, intent: { type: 'SOS_CALL' } });
+  }
+
+  const saveContactMatch = text.match(/شماره\s*(\+?\d[\d\s-]{6,15})\s*(?:رو|را)?\s*(?:به اسم|با نام|به نام)\s+(.+?)\s*(?:ذخیره کن|سیو کن|ثبت کن)/);
+  if (saveContactMatch) {
+    matches.push({
+      confidence: 97,
+      intent: {
+        type: 'SAVE_CONTACT',
+        number: saveContactMatch[1].replace(/\s+/g, ''),
+        name: saveContactMatch[2].trim(),
+      },
+    });
+  }
+
+  // 5c. Skill: دسترسی‌پذیری جهانی، اعلان‌ها، باتری، کلیپبورد، نور صفحه
+  if (/اسکرین\s*شات|از صفحه عکس بگیر/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'GLOBAL_ACCESSIBILITY', kind: 'screenshot' } });
+  } else if (/صفحه رو قفل کن|قفل کن/.test(text) && !/تسک/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'GLOBAL_ACCESSIBILITY', kind: 'lock' } });
+  } else if (/برگرد عقب|دکمه برگشت/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'GLOBAL_ACCESSIBILITY', kind: 'back' } });
+  } else if (/برو صفحه اصلی|صفحه هوم/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'GLOBAL_ACCESSIBILITY', kind: 'home' } });
+  } else if (/برنامه های اخیر/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'GLOBAL_ACCESSIBILITY', kind: 'recents' } });
+  } else if (/نوتیفیکیشن ها رو باز کن|اعلان ها رو باز کن/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'GLOBAL_ACCESSIBILITY', kind: 'notifications' } });
+  } else if (/تنظیمات سریع/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'GLOBAL_ACCESSIBILITY', kind: 'quick_settings' } });
+  } else if (/اسکرول کن پایین|برو پایین صفحه/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'GLOBAL_ACCESSIBILITY', kind: 'scroll_down' } });
+  } else if (/اسکرول کن بالا|برو بالای صفحه/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'GLOBAL_ACCESSIBILITY', kind: 'scroll_up' } });
+  } else if (/متن صفحه رو بخون|روی صفحه چیه/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'GLOBAL_ACCESSIBILITY', kind: 'read_screen' } });
+  } else if (/^بزن روی\s+(.+)$/.test(text)) {
+    const clickM = text.match(/^بزن روی\s+(.+)$/);
+    if (clickM?.[1]) {
+      matches.push({
+        confidence: 95,
+        intent: { type: 'GLOBAL_ACCESSIBILITY', kind: 'click_node', targetText: clickM[1].trim() },
+      });
+    }
+  }
+
+  if (/نوتیفیکیشن هامو بخون|پیام جدید چی اومده|اعلان ها رو بخون/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'READ_NOTIFICATIONS', clear: false } });
+  } else if (/اعلان ها رو پاک کن|نوتیفیکیشن ها رو پاک کن/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'READ_NOTIFICATIONS', clear: true } });
+  }
+
+  if (/شارژ گوشیم چنده|وضعیت باتری|باتری چنده|چقدر شارژ دارم/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'BATTERY_STATUS' } });
+  }
+
+  if (/کلیپ\s*بورد رو بخون|توی کلیپ\s*بورد چیه/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'CLIPBOARD_ACTION', action: 'read' } });
+  } else if (/اینو کپی کن/.test(text)) {
+    const cp = rawText.replace(/^.*اینو کپی کن[:\s]*/i, '').trim();
+    if (cp) matches.push({ confidence: 96, intent: { type: 'CLIPBOARD_ACTION', action: 'write', text: cp } });
+  }
+
+  if (/گوشی رو سایلنت کن|حالت سکوت/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'RINGER_MODE', mode: 'silent' } });
+  } else if (/ویبره بذار|حالت ویبره/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'RINGER_MODE', mode: 'vibrate' } });
+  } else if (/مزاحم نشو رو روشن کن/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'RINGER_MODE', mode: 'dnd_on' } });
+  } else if (/مزاحم نشو رو خاموش کن/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'RINGER_MODE', mode: 'dnd_off' } });
+  }
+
+  if (/نور صفحه رو زیاد کن|روشنایی زیاد/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'BRIGHTNESS_CONTROL', action: 'up' } });
+  } else if (/نور صفحه رو کم کن|روشنایی کم/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'BRIGHTNESS_CONTROL', action: 'down' } });
+  } else if (/نور صفحه رو بذار روی/.test(text)) {
+    const bm = text.match(/(\d{1,3})/);
+    matches.push({
+      confidence: 96,
+      intent: { type: 'BRIGHTNESS_CONTROL', action: 'set', percent: bm ? Number(bm[1]) : 50 },
     });
   }
 

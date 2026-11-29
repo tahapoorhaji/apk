@@ -1,15 +1,23 @@
 package com.nova.lifeos;
 
 import android.Manifest;
+import android.app.NotificationManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ContentProviderOperation;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.location.Location;
+import android.location.LocationManager;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.SystemClock;
 import android.provider.AlarmClock;
@@ -32,6 +40,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 
 import com.nova.lifeos.voice.AndroidSpeechProvider;
 import com.nova.lifeos.voice.AndroidTtsProvider;
+import com.nova.lifeos.voice.NovaAudioRouter;
 import com.nova.lifeos.voice.SherpaTtsModelManager;
 import com.nova.lifeos.voice.SherpaTtsProvider;
 import com.nova.lifeos.voice.SpeechRecognitionProvider;
@@ -51,9 +60,10 @@ import java.util.Set;
     name = "NovaNative",
     permissions = {
         @Permission(strings = { Manifest.permission.RECORD_AUDIO }, alias = "microphone"),
-        @Permission(strings = { Manifest.permission.READ_CONTACTS }, alias = "contacts"),
+        @Permission(strings = { Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS }, alias = "contacts"),
         @Permission(strings = { Manifest.permission.CALL_PHONE }, alias = "phone"),
-        @Permission(strings = { Manifest.permission.SEND_SMS }, alias = "sms")
+        @Permission(strings = { Manifest.permission.SEND_SMS }, alias = "sms"),
+        @Permission(strings = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, alias = "location")
     }
 )
 public class NovaNativePlugin extends Plugin {
@@ -63,6 +73,7 @@ public class NovaNativePlugin extends Plugin {
     private AndroidSpeechProvider androidSpeechProvider;
     private SherpaTtsProvider sherpaTtsProvider;
     private AndroidTtsProvider androidTtsProvider;
+    private NovaAudioRouter audioRouter;
     private boolean torchEnabled = false;
 
     private static final Map<String, String[]> APP_ALIASES = new HashMap<>();
@@ -133,10 +144,12 @@ public class NovaNativePlugin extends Plugin {
         voskProvider = new VoskSpeechProvider(getContext());
         voskProvider.warmUpModel();
         androidSpeechProvider = new AndroidSpeechProvider(getContext());
+        audioRouter = new NovaAudioRouter(getContext());
     }
 
     @Override
     protected void handleOnDestroy() {
+        if (audioRouter != null) audioRouter.releaseRouting();
         if (voskProvider != null) voskProvider.destroy();
         if (androidSpeechProvider != null) androidSpeechProvider.destroy();
         if (sherpaTtsProvider != null) sherpaTtsProvider.shutdown();
@@ -169,6 +182,9 @@ public class NovaNativePlugin extends Plugin {
     }
 
     private void startSpeechInternal(PluginCall call) {
+        if (audioRouter != null) {
+            audioRouter.routeToHandsfreeIfConnected();
+        }
         String sttMode = call.getString("sttMode", "auto");
         boolean preferOffline = call.getBoolean("preferOffline", false);
         boolean voskReady = VoskModelManager.isModelInstalled(getContext());
@@ -329,6 +345,9 @@ public class NovaNativePlugin extends Plugin {
     @PluginMethod
     public void speak(PluginCall call) {
         String text = call.getString("text", "");
+        if (audioRouter != null) {
+            audioRouter.routeToHandsfreeIfConnected();
+        }
         TtsProvider tts = getActiveTts();
         if (tts != null && text != null && !text.trim().isEmpty()) {
             tts.speak(text);
@@ -341,6 +360,23 @@ public class NovaNativePlugin extends Plugin {
         if (sherpaTtsProvider != null) sherpaTtsProvider.stop();
         if (androidTtsProvider != null) androidTtsProvider.stop();
         call.resolve();
+    }
+
+    @PluginMethod
+    public void releaseAudioSession(PluginCall call) {
+        if (audioRouter != null) {
+            audioRouter.releaseRouting();
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getTtsDiagnostics(PluginCall call) {
+        if (sherpaTtsProvider != null) {
+            call.resolve(sherpaTtsProvider.getDiagnostics());
+        } else {
+            call.resolve(new JSObject());
+        }
     }
 
     // ==================== 4. Contacts Lookup & Safe Calling / Messaging ====================
@@ -728,14 +764,15 @@ public class NovaNativePlugin extends Plugin {
             try {
                 int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
                 int numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
-                while (cursor.moveToNext() && arr.length() < 150) {
+                while (cursor.moveToNext()) {
                     String name = nameIdx >= 0 ? cursor.getString(nameIdx) : null;
                     String number = numIdx >= 0 ? cursor.getString(numIdx) : null;
                     if (name == null || number == null || number.trim().isEmpty()) continue;
-                    String key = name + "|" + number.trim();
-                    if (seen.add(key)) {
+                    String normPhone = number.replaceAll("[^0-9+]", "");
+                    if (normPhone.isEmpty()) continue;
+                    if (seen.add(normPhone)) {
                         JSObject item = new JSObject();
-                        item.put("name", name);
+                        item.put("name", name.trim());
                         item.put("number", number.trim());
                         arr.put(item);
                     }
@@ -747,6 +784,132 @@ public class NovaNativePlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("contacts", arr);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void saveContact(PluginCall call) {
+        if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.WRITE_CONTACTS)
+            != PackageManager.PERMISSION_GRANTED) {
+            requestPermissionForAlias("contacts", call, "saveContactCallback");
+            return;
+        }
+        executeSaveContact(call);
+    }
+
+    @PermissionCallback
+    private void saveContactCallback(PluginCall call) {
+        if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.WRITE_CONTACTS)
+            == PackageManager.PERMISSION_GRANTED) {
+            executeSaveContact(call);
+        } else {
+            JSObject ret = new JSObject();
+            ret.put("saved", false);
+            ret.put("permissionDenied", true);
+            call.resolve(ret);
+        }
+    }
+
+    private void executeSaveContact(PluginCall call) {
+        String name = call.getString("name", "").trim();
+        String number = call.getString("number", "").trim();
+        if (name.isEmpty() || number.isEmpty()) {
+            JSObject ret = new JSObject();
+            ret.put("saved", false);
+            call.resolve(ret);
+            return;
+        }
+
+        try {
+            ArrayList<ContentProviderOperation> ops = new ArrayList<>();
+            ops.add(ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+                .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
+                .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
+                .build());
+            ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, name)
+                .build());
+            ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, number)
+                .withValue(ContactsContract.CommonDataKinds.Phone.TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE)
+                .build());
+
+            getContext().getContentResolver().applyBatch(ContactsContract.AUTHORITY, ops);
+            JSObject ret = new JSObject();
+            ret.put("saved", true);
+            ret.put("name", name);
+            ret.put("number", number);
+            call.resolve(ret);
+        } catch (Exception e) {
+            JSObject ret = new JSObject();
+            ret.put("saved", false);
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void getLocation(PluginCall call) {
+        boolean hasFine = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_FINE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarse = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_COARSE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED;
+        if (!hasFine && !hasCoarse) {
+            requestPermissionForAlias("location", call, "locationCallback");
+            return;
+        }
+        resolveLastLocation(call);
+    }
+
+    @PermissionCallback
+    private void locationCallback(PluginCall call) {
+        boolean hasFine = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_FINE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarse = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_COARSE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED;
+        if (hasFine || hasCoarse) {
+            resolveLastLocation(call);
+        } else {
+            JSObject ret = new JSObject();
+            ret.put("available", false);
+            call.resolve(ret);
+        }
+    }
+
+    private void resolveLastLocation(PluginCall call) {
+        try {
+            LocationManager lm = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) {
+                JSObject ret = new JSObject();
+                ret.put("available", false);
+                call.resolve(ret);
+                return;
+            }
+            Location loc = null;
+            try {
+                loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+            } catch (SecurityException ignored) {}
+            if (loc == null) {
+                try {
+                    loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+                } catch (SecurityException ignored) {}
+            }
+            JSObject ret = new JSObject();
+            if (loc != null) {
+                ret.put("available", true);
+                ret.put("lat", loc.getLatitude());
+                ret.put("lng", loc.getLongitude());
+            } else {
+                ret.put("available", false);
+            }
+            call.resolve(ret);
+        } catch (Exception e) {
+            JSObject ret = new JSObject();
+            ret.put("available", false);
+            call.resolve(ret);
+        }
     }
 
     // ==================== 6. System, Media & Accessibility MCP ====================
@@ -852,11 +1015,169 @@ public class NovaNativePlugin extends Plugin {
                 ret.put("ok", NovaAccessibilityService.inputTextAndSend(text, sendLabel));
                 break;
             }
+            case "global": {
+                String globalAction = call.getString("globalAction", "");
+                ret.put("ok", NovaAccessibilityService.performGlobal(globalAction));
+                break;
+            }
+            case "scroll": {
+                String dir = call.getString("direction", "down");
+                ret.put("ok", NovaAccessibilityService.scrollScreen(!"up".equalsIgnoreCase(dir)));
+                break;
+            }
             default:
                 ret.put("ok", false);
                 break;
         }
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getBatteryStatus(PluginCall call) {
+        Intent batteryStatus = getContext().registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        int level = -1;
+        boolean charging = false;
+        if (batteryStatus != null) {
+            int rawLevel = batteryStatus.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = batteryStatus.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+            if (rawLevel >= 0 && scale > 0) {
+                level = Math.round((rawLevel * 100.0f) / scale);
+            }
+            int status = batteryStatus.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+            charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                || status == BatteryManager.BATTERY_STATUS_FULL;
+        }
+        JSObject ret = new JSObject();
+        ret.put("level", level);
+        ret.put("charging", charging);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clipboardAction(PluginCall call) {
+        ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) {
+            call.reject("کلیپبورد در دسترس نیست");
+            return;
+        }
+        String action = call.getString("action", "read");
+        JSObject ret = new JSObject();
+        if ("write".equals(action)) {
+            String text = call.getString("text", "");
+            cm.setPrimaryClip(ClipData.newPlainText("NOVA", text));
+            ret.put("ok", true);
+            ret.put("text", text);
+        } else {
+            String txt = "";
+            if (cm.hasPrimaryClip() && cm.getPrimaryClip() != null && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence seq = cm.getPrimaryClip().getItemAt(0).coerceToText(getContext());
+                if (seq != null) txt = seq.toString();
+            }
+            ret.put("ok", true);
+            ret.put("text", txt);
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setRingerMode(PluginCall call) {
+        String mode = call.getString("mode", "normal");
+        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        NotificationManager nm = (NotificationManager) getContext().getSystemService(Context.NOTIFICATION_SERVICE);
+
+        if ("dnd_on".equals(mode) || "dnd_off".equals(mode)) {
+            if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                if (!nm.isNotificationPolicyAccessGranted()) {
+                    Intent intent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    getContext().startActivity(intent);
+                    JSObject ret = new JSObject();
+                    ret.put("needsPermission", true);
+                    call.resolve(ret);
+                    return;
+                }
+                nm.setInterruptionFilter("dnd_on".equals(mode)
+                    ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                    : NotificationManager.INTERRUPTION_FILTER_ALL);
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+            return;
+        }
+
+        if (am != null) {
+            try {
+                if ("silent".equals(mode)) am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
+                else if ("vibrate".equals(mode)) am.setRingerMode(AudioManager.RINGER_MODE_VIBRATE);
+                else am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
+            } catch (SecurityException e) {
+                Intent intent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(intent);
+                JSObject ret = new JSObject();
+                ret.put("needsPermission", true);
+                call.resolve(ret);
+                return;
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setBrightness(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.System.canWrite(getContext())) {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS);
+            intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("needsPermission", true);
+            call.resolve(ret);
+            return;
+        }
+
+        try {
+            int curr = Settings.System.getInt(getContext().getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
+            String action = call.getString("action", "set");
+            int target;
+            if ("up".equals(action)) {
+                target = Math.min(255, curr + 50);
+            } else if ("down".equals(action)) {
+                target = Math.max(15, curr - 50);
+            } else {
+                int pct = Math.max(5, Math.min(100, call.getInt("percent", 50)));
+                target = Math.round((pct / 100.0f) * 255);
+            }
+            Settings.System.putInt(getContext().getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+            Settings.System.putInt(getContext().getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, target);
+
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("percent", Math.round((target * 100.0f) / 255));
+            call.resolve(ret);
+        } catch (Exception e) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void getNotifications(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("connected", NovaNotificationListener.isConnected());
+        ret.put("notifications", NovaNotificationListener.getRecentJson());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clearNotifications(PluginCall call) {
+        NovaNotificationListener.clearAll();
+        call.resolve();
     }
 
     @PluginMethod
@@ -929,6 +1250,10 @@ public class NovaNativePlugin extends Plugin {
         Intent intent;
         if ("tts".equals(panel)) {
             intent = new Intent("com.android.settings.TTS_SETTINGS");
+        } else if ("accessibility".equals(panel)) {
+            intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+        } else if ("notifications".equals(panel)) {
+            intent = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             switch (panel) {
                 case "wifi":

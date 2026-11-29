@@ -73,8 +73,31 @@ export interface ContactEntry {
 
 export type VolumeAction = 'up' | 'down' | 'mute' | 'unmute' | 'set';
 export type MediaAction = 'next' | 'previous' | 'play_pause';
+export type RingerModeType = 'silent' | 'vibrate' | 'normal' | 'dnd_on' | 'dnd_off';
 
-export type SystemPanelType = 'wifi' | 'internet' | 'volume' | 'bluetooth' | 'settings' | 'tts';
+export interface TtsDiagnostics {
+  installed?: boolean;
+  modelPath?: string;
+  modelSizeBytes?: number;
+  tokensPath?: string;
+  tokensSizeBytes?: number;
+  dataDir?: string;
+  phontabExists?: boolean;
+  phontabSizeBytes?: number;
+  sampleRate?: number;
+  lastSampleCount?: number;
+  lastError?: string;
+}
+
+export type SystemPanelType =
+  | 'wifi'
+  | 'internet'
+  | 'volume'
+  | 'bluetooth'
+  | 'settings'
+  | 'tts'
+  | 'accessibility'
+  | 'notifications';
 export type SocialAppType = 'whatsapp' | 'telegram' | 'eitaa';
 
 export interface NovaNativePlugin {
@@ -87,7 +110,26 @@ export interface NovaNativePlugin {
   deletePersianTtsModel(): Promise<{ deleted: boolean }>;
   speak(options: { text: string }): Promise<void>;
   stopSpeaking(): Promise<void>;
+  releaseAudioSession(): Promise<void>;
+  getTtsDiagnostics(): Promise<TtsDiagnostics>;
   getContacts(): Promise<{ contacts: ContactEntry[]; permissionDenied?: boolean }>;
+  saveContact(options: { name: string; number: string }): Promise<{
+    saved: boolean;
+    name?: string;
+    number?: string;
+    permissionDenied?: boolean;
+  }>;
+  getLocation(): Promise<{ available: boolean; lat?: number; lng?: number }>;
+  getBatteryStatus(): Promise<{ level: number; charging: boolean }>;
+  clipboardAction(options: { action: 'read' | 'write'; text?: string }): Promise<{ ok: boolean; text?: string }>;
+  setRingerMode(options: { mode: RingerModeType }): Promise<{ ok?: boolean; needsPermission?: boolean }>;
+  setBrightness(options: { action: 'up' | 'down' | 'set'; percent?: number }): Promise<{
+    ok?: boolean;
+    percent?: number;
+    needsPermission?: boolean;
+  }>;
+  getNotifications(): Promise<{ connected: boolean; notifications: string }>;
+  clearNotifications(): Promise<void>;
   lookupContact(options: { name: string }): Promise<ContactLookupResult>;
   callContact(options: { name: string; number?: string }): Promise<CallContactResult>;
   sendSms(options: {
@@ -105,9 +147,11 @@ export interface NovaNativePlugin {
   controlVolume(options: { action: VolumeAction; percent?: number }): Promise<{ percent: number }>;
   controlMedia(options: { action: MediaAction }): Promise<void>;
   accessibilityAction(options: {
-    action: 'status' | 'dump' | 'click' | 'input';
+    action: 'status' | 'dump' | 'click' | 'input' | 'global' | 'scroll';
     text?: string;
     sendLabel?: string;
+    globalAction?: 'back' | 'home' | 'recents' | 'notifications' | 'quick_settings' | 'screenshot' | 'lock';
+    direction?: 'up' | 'down';
   }): Promise<{ enabled: boolean; ok?: boolean; tree?: string }>;
   setAlarm(options: { hour: number; minute: number; message?: string }): Promise<void>;
   setTimer(options: { seconds: number; message?: string }): Promise<void>;
@@ -218,10 +262,67 @@ export const novaNative = {
     await NovaNative.stopSpeaking();
   },
 
+  async releaseAudioSession(): Promise<void> {
+    if (!isAndroidNative()) return;
+    await NovaNative.releaseAudioSession();
+  },
+
+  async getTtsDiagnostics(): Promise<TtsDiagnostics> {
+    if (!isAndroidNative()) return {};
+    return NovaNative.getTtsDiagnostics();
+  },
+
   async getContacts(): Promise<ContactEntry[]> {
     if (!isAndroidNative()) return [];
     const res = await NovaNative.getContacts();
     return res?.contacts ?? [];
+  },
+
+  async saveContact(name: string, number: string) {
+    if (!isAndroidNative()) return { saved: false };
+    return NovaNative.saveContact({ name, number });
+  },
+
+  async getLocation() {
+    if (!isAndroidNative()) return { available: false };
+    return NovaNative.getLocation();
+  },
+
+  async getBatteryStatus() {
+    if (!isAndroidNative()) return { level: -1, charging: false };
+    return NovaNative.getBatteryStatus();
+  },
+
+  async clipboardAction(action: 'read' | 'write', text?: string) {
+    if (!isAndroidNative()) return { ok: false, text: '' };
+    return NovaNative.clipboardAction(text === undefined ? { action } : { action, text });
+  },
+
+  async setRingerMode(mode: RingerModeType) {
+    if (!isAndroidNative()) return { ok: false };
+    return NovaNative.setRingerMode({ mode });
+  },
+
+  async setBrightness(action: 'up' | 'down' | 'set', percent?: number) {
+    if (!isAndroidNative()) return { ok: false };
+    return NovaNative.setBrightness(percent === undefined ? { action } : { action, percent });
+  },
+
+  async getNotifications(): Promise<{ connected: boolean; items: { app: string; title: string; text: string }[] }> {
+    if (!isAndroidNative()) return { connected: false, items: [] };
+    const res = await NovaNative.getNotifications();
+    let items: { app: string; title: string; text: string }[] = [];
+    try {
+      items = JSON.parse(res.notifications || '[]');
+    } catch {
+      items = [];
+    }
+    return { connected: Boolean(res?.connected), items };
+  },
+
+  async clearNotifications(): Promise<void> {
+    if (!isAndroidNative()) return;
+    await NovaNative.clearNotifications();
   },
 
   async controlVolume(action: VolumeAction, percent?: number): Promise<{ percent: number }> {
@@ -235,9 +336,11 @@ export const novaNative = {
   },
 
   async accessibilityAction(options: {
-    action: 'status' | 'dump' | 'click' | 'input';
+    action: 'status' | 'dump' | 'click' | 'input' | 'global' | 'scroll';
     text?: string;
     sendLabel?: string;
+    globalAction?: 'back' | 'home' | 'recents' | 'notifications' | 'quick_settings' | 'screenshot' | 'lock';
+    direction?: 'up' | 'down';
   }): Promise<{ enabled: boolean; ok?: boolean; tree?: string }> {
     if (!isAndroidNative()) return { enabled: false };
     return NovaNative.accessibilityAction(options);

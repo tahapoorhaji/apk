@@ -1,0 +1,117 @@
+package com.nova.lifeos;
+
+import android.app.Notification;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
+import android.service.notification.NotificationListenerService;
+import android.service.notification.StatusBarNotification;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.LinkedList;
+
+public class NovaNotificationListener extends NotificationListenerService {
+
+    private static volatile NovaNotificationListener instance = null;
+    private static final LinkedList<JSONObject> RECENT = new LinkedList<>();
+    private static final int MAX_ITEMS = 25;
+
+    public static boolean isConnected() {
+        return instance != null;
+    }
+
+    @Override
+    public void onListenerConnected() {
+        super.onListenerConnected();
+        instance = this;
+        refreshActive();
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        instance = null;
+        super.onListenerDisconnected();
+    }
+
+    @Override
+    public void onNotificationPosted(StatusBarNotification sbn) {
+        if (sbn == null || sbn.isOngoing()) return;
+        addSbn(sbn);
+    }
+
+    private void refreshActive() {
+        try {
+            StatusBarNotification[] active = getActiveNotifications();
+            if (active == null) return;
+            synchronized (RECENT) {
+                RECENT.clear();
+            }
+            for (StatusBarNotification sbn : active) {
+                if (sbn != null && !sbn.isOngoing()) {
+                    addSbn(sbn);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void addSbn(StatusBarNotification sbn) {
+        Notification n = sbn.getNotification();
+        if (n == null || n.extras == null) return;
+        Bundle extras = n.extras;
+        CharSequence titleSeq = extras.getCharSequence(Notification.EXTRA_TITLE);
+        CharSequence textSeq = extras.getCharSequence(Notification.EXTRA_TEXT);
+        String title = titleSeq != null ? titleSeq.toString().trim() : "";
+        String text = textSeq != null ? textSeq.toString().trim() : "";
+        if (title.isEmpty() && text.isEmpty()) return;
+
+        String appName = sbn.getPackageName();
+        try {
+            PackageManager pm = getPackageManager();
+            ApplicationInfo ai = pm.getApplicationInfo(sbn.getPackageName(), 0);
+            CharSequence label = pm.getApplicationLabel(ai);
+            if (label != null) appName = label.toString();
+        } catch (Exception ignored) {}
+
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("app", appName);
+            obj.put("title", title);
+            obj.put("text", text);
+            obj.put("time", sbn.getPostTime());
+            synchronized (RECENT) {
+                RECENT.addFirst(obj);
+                while (RECENT.size() > MAX_ITEMS) {
+                    RECENT.removeLast();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static String getRecentJson() {
+        NovaNotificationListener svc = instance;
+        if (svc != null) {
+            svc.refreshActive();
+        }
+        JSONArray arr = new JSONArray();
+        synchronized (RECENT) {
+            for (JSONObject o : RECENT) {
+                arr.put(o);
+            }
+        }
+        return arr.toString();
+    }
+
+    public static void clearAll() {
+        synchronized (RECENT) {
+            RECENT.clear();
+        }
+        NovaNotificationListener svc = instance;
+        if (svc != null) {
+            try {
+                svc.cancelAllNotifications();
+            } catch (Exception ignored) {}
+        }
+    }
+}

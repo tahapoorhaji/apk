@@ -24,16 +24,30 @@ public final class VoskModelManager {
 
     private VoskModelManager() {}
 
+    public static File getModelsRoot(Context context) {
+        File ext = context.getExternalFilesDir("models");
+        if (ext != null) return ext;
+        return new File(context.getFilesDir(), "models");
+    }
+
     public static File getVoskModelDir(Context context) {
-        return new File(new File(context.getFilesDir(), "models"), "vosk-fa");
+        File extDir = new File(getModelsRoot(context), "vosk-fa");
+        if (hasValidVoskFiles(extDir)) return extDir;
+        File internalDir = new File(new File(context.getFilesDir(), "models"), "vosk-fa");
+        if (hasValidVoskFiles(internalDir)) return internalDir;
+        return extDir;
+    }
+
+    private static boolean hasValidVoskFiles(File dir) {
+        if (dir == null || !dir.exists() || !dir.isDirectory()) return false;
+        File amDir = new File(dir, "am");
+        File confDir = new File(dir, "conf");
+        File[] amFiles = amDir.listFiles();
+        return amDir.exists() && confDir.exists() && amFiles != null && amFiles.length > 0;
     }
 
     public static boolean isModelInstalled(Context context) {
-        File dir = getVoskModelDir(context);
-        if (!dir.exists() || !dir.isDirectory()) return false;
-        File amDir = new File(dir, "am");
-        File confDir = new File(dir, "conf");
-        return amDir.exists() && confDir.exists();
+        return hasValidVoskFiles(getVoskModelDir(context));
     }
 
     public static double getInstalledSizeMb(Context context) {
@@ -50,7 +64,7 @@ public final class VoskModelManager {
 
     public static void downloadAndInstall(Context context, DownloadCallback callback) {
         new Thread(() -> {
-            File modelsRoot = new File(context.getFilesDir(), "models");
+            File modelsRoot = getModelsRoot(context);
             if (!modelsRoot.exists()) modelsRoot.mkdirs();
 
             File zipFile = new File(modelsRoot, "vosk-fa-tmp.zip");

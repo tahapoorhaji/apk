@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Download, Mic, Settings, Trash2, Volume2, X, Zap } from 'lucide-react';
-import { novaNative, type OfflineModelStatus } from '../../../platform/android/novaNative';
+import { Download, Mic, Settings, ShieldAlert, Trash2, Volume2, X, Zap } from 'lucide-react';
+import {
+  novaNative,
+  type OfflineModelStatus,
+  type TtsDiagnostics,
+} from '../../../platform/android/novaNative';
 import { speakPersian } from '../../../platform/speech/voiceAssistant';
 import {
   getUserSettings,
@@ -26,6 +30,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   const [ttsProgress, setTtsProgress] = useState(0);
   const [ttsMessage, setTtsMessage] = useState('');
   const [ttsVoice, setTtsVoice] = useState<'amir' | 'gyro'>('amir');
+  const [ttsDiag, setTtsDiag] = useState<TtsDiagnostics | null>(null);
 
   const refreshStatus = async () => {
     const s = await novaNative.getOfflineModelStatus();
@@ -110,8 +115,19 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
 
   const handleDeleteTts = async () => {
     await novaNative.deletePersianTtsModel();
+    setTtsDiag(null);
     setTtsMessage('صدای آفلاین حذف شد.');
     await refreshStatus();
+  };
+
+  const handleTestTtsWithDiagnostics = async () => {
+    speakPersian('سلام! من دستیار هوشمند نوا هستم و صدای فارسی من فعال است.');
+    if (novaNative.isAvailable()) {
+      window.setTimeout(async () => {
+        const diag = await novaNative.getTtsDiagnostics();
+        setTtsDiag(diag);
+      }, 750);
+    }
   };
 
   const toggleSetting = (
@@ -285,10 +301,10 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
             </button>
             <button
               className="btn-gold-outline"
-              style={{ padding: '9px 12px', fontSize: '0.8rem' }}
-              onClick={() => speakPersian('سلام! من دستیار هوشمند نوا هستم و صدای فارسی من فعال است.')}
+              style={{ padding: '9px 10px', fontSize: '0.76rem' }}
+              onClick={() => void handleTestTtsWithDiagnostics()}
             >
-              تست صدا
+              تست صدا + گزارش فنی
             </button>
             {modelStatus?.sherpaTtsInstalled && (
               <button
@@ -301,9 +317,66 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
               </button>
             )}
           </div>
+
+          {ttsDiag && (
+            <div
+              dir="ltr"
+              style={{
+                fontSize: '0.7rem',
+                color: 'var(--text-secondary)',
+                background: 'rgba(0,0,0,0.32)',
+                padding: '8px 10px',
+                borderRadius: 10,
+                lineHeight: 1.5,
+              }}
+            >
+              <div>installed: {String(ttsDiag.installed)} | sr: {ttsDiag.sampleRate}Hz | samples: {ttsDiag.lastSampleCount}</div>
+              <div>onnx: {ttsDiag.modelSizeBytes ?? 0}B | phontab: {String(ttsDiag.phontabExists)} ({ttsDiag.phontabSizeBytes ?? 0}B)</div>
+              {ttsDiag.lastError && <div style={{ color: 'var(--danger)' }}>err: {ttsDiag.lastError}</div>}
+            </div>
+          )}
         </div>
 
-        {/* 3. Instant Mode, Wake Word & UX */}
+        {/* 2b. Emergency SOS & System Permissions */}
+        <div className="surface-card" style={{ padding: 14, gap: 10 }}>
+          <strong style={{ fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <ShieldAlert size={15} color="var(--danger)" />
+            حالت اضطراری (SOS) و دسترسی‌های سیستم
+          </strong>
+          <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+            مخاطب اضطراری اصلی:{' '}
+            {settings.emergencyPrimary
+              ? `${settings.emergencyPrimary.name} (${settings.emergencyPrimary.number})`
+              : 'تعیین نشده (از بخش مخاطبین انتخاب کنید)'}
+          </div>
+          <input
+            className="modal-field"
+            style={{ fontSize: '0.8rem', padding: '8px 10px' }}
+            placeholder="متن پیام اضطراری SOS..."
+            value={settings.sosMessage}
+            onChange={(e) => setSettings(updateUserSettings({ sosMessage: e.target.value }))}
+          />
+          {novaNative.isAvailable() && (
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                className="btn-ghost"
+                style={{ flex: 1, fontSize: '0.74rem', padding: '7px 8px' }}
+                onClick={() => void novaNative.openSystemPanel('accessibility')}
+              >
+                تنظیمات دسترسی‌پذیری
+              </button>
+              <button
+                className="btn-ghost"
+                style={{ flex: 1, fontSize: '0.74rem', padding: '7px 8px' }}
+                onClick={() => void novaNative.openSystemPanel('notifications')}
+              >
+                دسترسی اعلان‌ها
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* 3. Instant Mode, Continuous Loop & UX */}
         <div className="surface-card" style={{ padding: 14, gap: 10 }}>
           <strong style={{ fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
             <Zap size={15} color="var(--gold-metallic)" />

@@ -28,29 +28,44 @@ public final class SherpaTtsModelManager {
 
     private SherpaTtsModelManager() {}
 
+    public static File getModelsRoot(Context context) {
+        File ext = context.getExternalFilesDir("models");
+        if (ext != null) return ext;
+        return new File(context.getFilesDir(), "models");
+    }
+
     public static File getTtsModelDir(Context context) {
-        return new File(new File(context.getFilesDir(), "models"), "tts-fa");
+        File extDir = new File(getModelsRoot(context), "tts-fa");
+        if (extDir.exists() && findOnnxFile(extDir) != null) return extDir;
+        File internalDir = new File(new File(context.getFilesDir(), "models"), "tts-fa");
+        if (internalDir.exists() && findOnnxFile(internalDir) != null) return internalDir;
+        return extDir;
     }
 
     public static File findOnnxFile(Context context) {
-        File dir = getTtsModelDir(context);
-        if (!dir.exists() || !dir.isDirectory()) return null;
-        File[] files = dir.listFiles();
-        if (files == null) return null;
-        for (File f : files) {
-            if (f.isFile() && f.getName().endsWith(".onnx")) {
-                return f;
-            }
-        }
-        return null;
+        return findOnnxFile(getTtsModelDir(context));
+    }
+
+    public static File findOnnxFile(File dir) {
+        return findFileByExtensionRecursive(dir, ".onnx");
+    }
+
+    public static File findTokensFile(Context context) {
+        return findExactFileRecursive(getTtsModelDir(context), "tokens.txt");
+    }
+
+    public static File findEspeakDataDir(Context context) {
+        return findEspeakDirRecursive(getTtsModelDir(context));
     }
 
     public static boolean isInstalled(Context context) {
-        File dir = getTtsModelDir(context);
         File onnx = findOnnxFile(context);
-        File tokens = new File(dir, "tokens.txt");
-        File espeak = new File(dir, "espeak-ng-data");
-        return onnx != null && onnx.exists() && tokens.exists() && espeak.exists();
+        File tokens = findTokensFile(context);
+        File espeak = findEspeakDataDir(context);
+        File phontab = espeak != null ? new File(espeak, "phontab") : null;
+        return onnx != null && onnx.length() > 100_000
+            && tokens != null && tokens.length() > 0
+            && phontab != null && phontab.exists() && phontab.length() > 0;
     }
 
     public static double getInstalledSizeMb(Context context) {
@@ -61,17 +76,19 @@ public final class SherpaTtsModelManager {
     }
 
     public static boolean deleteModel(Context context) {
-        return deleteRecursive(getTtsModelDir(context));
+        boolean a = deleteRecursive(new File(getModelsRoot(context), "tts-fa"));
+        boolean b = deleteRecursive(new File(new File(context.getFilesDir(), "models"), "tts-fa"));
+        return a || b;
     }
 
     public static void downloadAndInstall(Context context, String voice, DownloadCallback callback) {
         new Thread(() -> {
-            File modelsRoot = new File(context.getFilesDir(), "models");
+            File modelsRoot = getModelsRoot(context);
             if (!modelsRoot.exists()) modelsRoot.mkdirs();
 
             File archiveFile = new File(modelsRoot, "tts-fa-tmp.tar.bz2");
             File tempExtract = new File(modelsRoot, "tts-fa-tmp");
-            File targetDir = getTtsModelDir(context);
+            File targetDir = new File(modelsRoot, "tts-fa");
             String downloadUrl = "gyro".equalsIgnoreCase(voice) ? GYRO_URL : AMIR_URL;
 
             HttpURLConnection conn = null;
@@ -100,7 +117,7 @@ public final class SherpaTtsModelManager {
                     while ((read = in.read(buffer)) != -1) {
                         out.write(buffer, 0, read);
                         downloaded += read;
-                        int pct = totalBytes > 0 ? (int) ((downloaded * 85) / totalBytes) : 40;
+                        int pct = totalBytes > 0 ? (int) ((downloaded * 82) / totalBytes) : 40;
                         if (pct != lastPercent) {
                             lastPercent = pct;
                             callback.onProgress(pct, downloaded, totalBytes, "downloading");
@@ -108,7 +125,7 @@ public final class SherpaTtsModelManager {
                     }
                 }
 
-                callback.onProgress(88, downloaded, totalBytes, "extracting");
+                callback.onProgress(86, downloaded, totalBytes, "extracting");
                 deleteRecursive(tempExtract);
                 tempExtract.mkdirs();
 
@@ -155,6 +172,16 @@ public final class SherpaTtsModelManager {
 
                 deleteRecursive(tempExtract);
                 archiveFile.delete();
+
+                // تایید یکپارچگی فایل‌های ضروری
+                File onnx = findOnnxFile(targetDir);
+                File tokens = findExactFileRecursive(targetDir, "tokens.txt");
+                File espeak = findEspeakDirRecursive(targetDir);
+                if (onnx == null || onnx.length() < 100_000 || tokens == null || espeak == null) {
+                    callback.onComplete(false, "فایل‌های ضروری مدل (.onnx / tokens.txt / espeak-ng-data) کامل استخراج نشدند.");
+                    return;
+                }
+
                 callback.onProgress(100, downloaded, totalBytes, "ready");
                 callback.onComplete(true, "صدای فارسی آفلاین با موفقیت نصب شد.");
             } catch (Exception e) {
@@ -165,6 +192,54 @@ public final class SherpaTtsModelManager {
                 if (conn != null) conn.disconnect();
             }
         }).start();
+    }
+
+    private static File findFileByExtensionRecursive(File dir, String ext) {
+        if (dir == null || !dir.exists() || !dir.isDirectory()) return null;
+        File[] files = dir.listFiles();
+        if (files == null) return null;
+        for (File f : files) {
+            if (f.isFile() && f.getName().endsWith(ext)) return f;
+        }
+        for (File f : files) {
+            if (f.isDirectory()) {
+                File found = findFileByExtensionRecursive(f, ext);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static File findExactFileRecursive(File dir, String name) {
+        if (dir == null || !dir.exists() || !dir.isDirectory()) return null;
+        File[] files = dir.listFiles();
+        if (files == null) return null;
+        for (File f : files) {
+            if (f.isFile() && f.getName().equals(name)) return f;
+        }
+        for (File f : files) {
+            if (f.isDirectory()) {
+                File found = findExactFileRecursive(f, name);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static File findEspeakDirRecursive(File dir) {
+        if (dir == null || !dir.exists() || !dir.isDirectory()) return null;
+        if ("espeak-ng-data".equals(dir.getName()) && new File(dir, "phontab").exists()) {
+            return dir;
+        }
+        File[] files = dir.listFiles();
+        if (files == null) return null;
+        for (File f : files) {
+            if (f.isDirectory()) {
+                File found = findEspeakDirRecursive(f);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static long folderSize(File dir) {

@@ -2,6 +2,11 @@ const SETTINGS_KEY = 'nova_user_settings_v1';
 
 export type SttMode = 'auto' | 'vosk';
 
+export interface EmergencyContact {
+  name: string;
+  number: string;
+}
+
 export interface UserSettings {
   hapticsEnabled: boolean;
   reducedAnimations: boolean;
@@ -9,6 +14,10 @@ export interface UserSettings {
   sttMode: SttMode;
   instantMode: boolean;
   continuousMode: boolean;
+  emergencyPrimary: EmergencyContact | null;
+  emergencyContacts: EmergencyContact[];
+  sosMessage: string;
+  contactAliases: Record<string, string>;
 }
 
 const DEFAULT_SETTINGS: UserSettings = {
@@ -18,6 +27,10 @@ const DEFAULT_SETTINGS: UserSettings = {
   sttMode: 'auto',
   instantMode: false,
   continuousMode: true,
+  emergencyPrimary: null,
+  emergencyContacts: [],
+  sosMessage: 'وضعیت اضطراری! لطفاً فوری با من تماس بگیرید.',
+  contactAliases: {},
 };
 
 type Listener = (settings: UserSettings) => void;

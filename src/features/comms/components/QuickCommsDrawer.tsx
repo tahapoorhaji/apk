@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { Delete, MessageSquare, Phone, Search, Send, Users, X } from 'lucide-react';
+import { Delete, MessageSquare, Phone, Search, Send, ShieldAlert, Users, X } from 'lucide-react';
 import { novaNative, type ContactEntry } from '../../../platform/android/novaNative';
+import { getUserSettings, updateUserSettings } from '../../../platform/settings/userSettings';
 
 interface QuickCommsDrawerProps {
   onClose: () => void;
@@ -19,6 +20,7 @@ export function QuickCommsDrawer({ onClose }: QuickCommsDrawerProps) {
   const [smsNumber, setSmsNumber] = useState('');
   const [smsBody, setSmsBody] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
+  const [emergencyPrimary, setEmergencyPrimary] = useState(() => getUserSettings().emergencyPrimary);
 
   useEffect(() => {
     if (!novaNative.isAvailable()) return;
@@ -27,11 +29,24 @@ export function QuickCommsDrawer({ onClose }: QuickCommsDrawerProps) {
 
   const filteredContacts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return contacts.slice(0, 60);
-    return contacts
-      .filter((c) => c.name.toLowerCase().includes(q) || c.number.includes(q))
-      .slice(0, 60);
+    if (!q) return contacts;
+    return contacts.filter((c) => c.name.toLowerCase().includes(q) || c.number.includes(q));
   }, [contacts, search]);
+
+  const toggleEmergencyContact = (c: ContactEntry) => {
+    const current = getUserSettings().emergencyContacts;
+    const isPrimary = emergencyPrimary?.number === c.number;
+    if (isPrimary) {
+      updateUserSettings({ emergencyPrimary: null });
+      setEmergencyPrimary(null);
+      setStatusMsg(`«${c.name}» از مخاطب اضطراری اصلی حذف شد.`);
+    } else {
+      const nextList = current.some((x) => x.number === c.number) ? current : [...current, c];
+      updateUserSettings({ emergencyPrimary: c, emergencyContacts: nextList });
+      setEmergencyPrimary(c);
+      setStatusMsg(`«${c.name}» به عنوان مخاطب اضطراری (SOS) تنظیم شد.`);
+    }
+  };
 
   const handleCall = async (name: string, number: string) => {
     if (!number.trim()) return;
@@ -146,6 +161,18 @@ export function QuickCommsDrawer({ onClose }: QuickCommsDrawerProps) {
                       </span>
                     </div>
                     <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        className="icon-btn"
+                        style={
+                          emergencyPrimary?.number === c.number
+                            ? { borderColor: 'var(--danger)', color: 'var(--danger)' }
+                            : undefined
+                        }
+                        onClick={() => toggleEmergencyContact(c)}
+                        title="تنظیم به عنوان مخاطب اضطراری SOS"
+                      >
+                        <ShieldAlert size={14} />
+                      </button>
                       <button
                         className="icon-btn check"
                         onClick={() => void handleCall(c.name, c.number)}

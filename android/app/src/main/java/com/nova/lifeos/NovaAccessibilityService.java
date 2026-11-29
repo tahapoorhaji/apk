@@ -1,8 +1,12 @@
 package com.nova.lifeos;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
 import android.content.Intent;
+import android.graphics.Path;
+import android.os.Build;
 import android.os.Bundle;
+import android.util.DisplayMetrics;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -88,6 +92,52 @@ public class NovaAccessibilityService extends AccessibilityService {
     @Override
     public void onInterrupt() {
         disarm();
+    }
+
+    public static boolean performGlobal(String actionName) {
+        NovaAccessibilityService svc = instance;
+        if (svc == null || actionName == null) return false;
+        switch (actionName) {
+            case "back":
+                return svc.performGlobalAction(GLOBAL_ACTION_BACK);
+            case "home":
+                return svc.performGlobalAction(GLOBAL_ACTION_HOME);
+            case "recents":
+                return svc.performGlobalAction(GLOBAL_ACTION_RECENTS);
+            case "notifications":
+                return svc.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
+            case "quick_settings":
+                return svc.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS);
+            case "screenshot":
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    return svc.performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT);
+                }
+                return false;
+            case "lock":
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    return svc.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+                }
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    public static boolean scrollScreen(boolean down) {
+        NovaAccessibilityService svc = instance;
+        if (svc == null) return false;
+        DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+        float x = dm.widthPixels / 2.0f;
+        float startY = down ? dm.heightPixels * 0.72f : dm.heightPixels * 0.28f;
+        float endY = down ? dm.heightPixels * 0.28f : dm.heightPixels * 0.72f;
+
+        Path path = new Path();
+        path.moveTo(x, startY);
+        path.lineTo(x, endY);
+        GestureDescription.StrokeDescription stroke =
+            new GestureDescription.StrokeDescription(path, 0, 320);
+        GestureDescription gesture = new GestureDescription.Builder().addStroke(stroke).build();
+        return svc.dispatchGesture(gesture, null, null);
     }
 
     public static String dumpScreenTreeJson() {

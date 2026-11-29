@@ -7,11 +7,23 @@ import {
   fetchLiveSummary,
   findBestMatchingTask,
   isSpeechSupported,
+  parseConfirmationReply,
   parsePersianCommand,
   speakPersian,
   type LiveRichResult,
   type PersianRecognizerHandle,
 } from '../../../platform/speech/voiceAssistant';
+import {
+  executeBatteryTool,
+  executeBrightnessTool,
+  executeClipboardTool,
+  executeGlobalAccessibilityTool,
+  executeNotificationsTool,
+  executeRingerTool,
+  executeSaveContactTool,
+  executeSosAlertTool,
+  executeSosCallTool,
+} from '../../../platform/mcp/novaMcpRegistry';
 import { formatJalaliDate, formatLocalTime, nowUtcIso } from '../../../core/utils/date';
 import { soundEngine } from '../../../platform/audio/soundEngine';
 import { haptics } from '../../../platform/haptics/haptics';
@@ -70,6 +82,11 @@ export function NovaAssistantIsland({
   const instantTimerRef = useRef<number | null>(null);
   const relistenTimerRef = useRef<number | null>(null);
   const continuousWaitingRef = useRef(false);
+  const pendingConfirmRef = useRef<PendingConfirmation | null>(null);
+
+  useEffect(() => {
+    pendingConfirmRef.current = pendingConfirm;
+  }, [pendingConfirm]);
 
   const clearInstantTimer = () => {
     if (instantTimerRef.current !== null) {
@@ -86,21 +103,48 @@ export function NovaAssistantIsland({
   };
 
   const respond = (msg: string, allowContinuous = true) => {
-    setPhase('speaking');
+    setPhase((prev) => (prev === 'confirm' ? 'confirm' : 'speaking'));
     setReplyText(msg);
     continuousWaitingRef.current = allowContinuous && getUserSettings().continuousMode;
     speakPersian(msg, () => {
       if (continuousWaitingRef.current && isOpen && mode === 'VOICE') {
         continuousWaitingRef.current = false;
         clearRelistenTimer();
+        // ۴۵۰ میلی‌ثانیه تاخیر محافظ اکو پس از اتمام پخش صدا
         relistenTimerRef.current = window.setTimeout(() => {
           startListeningFlow(true);
-        }, 250);
+        }, 450);
       }
     });
   };
 
   const executeIntent = async (spokenText: string) => {
+    // اگر در وضعیت انتظار تایید صوتی هستیم (AWAITING_CONFIRMATION)
+    const activeConfirm = pendingConfirmRef.current;
+    if (activeConfirm) {
+      const reply = parseConfirmationReply(spokenText);
+      if (reply) {
+        if (reply.action === 'confirm') {
+          await confirmPendingAction(activeConfirm);
+          return;
+        }
+        if (reply.action === 'cancel') {
+          clearInstantTimer();
+          setPendingConfirm(null);
+          setPhase('idle');
+          respond('لغو شد.');
+          return;
+        }
+        if (reply.action === 'modify') {
+          const updated = { ...activeConfirm, body: reply.newBody };
+          setPendingConfirm(updated);
+          setPhase('confirm');
+          respond(`متن تغییر کرد به «${reply.newBody}». ارسال کنم؟`);
+          return;
+        }
+      }
+    }
+
     setFallbackRaw(null);
     setRichCard(null);
     setPendingConfirm(null);
@@ -409,6 +453,60 @@ export function NovaAssistantIsland({
         break;
       }
 
+      case 'SAVE_CONTACT': {
+        const res = await executeSaveContactTool(intent.name, intent.number);
+        respond(res.reply, res.allowContinuous ?? true);
+        break;
+      }
+
+      case 'SOS_CALL': {
+        const res = await executeSosCallTool();
+        respond(res.reply, res.allowContinuous ?? false);
+        break;
+      }
+
+      case 'SOS_ALERT': {
+        const res = await executeSosAlertTool();
+        respond(res.reply, res.allowContinuous ?? false);
+        break;
+      }
+
+      case 'GLOBAL_ACCESSIBILITY': {
+        const res = await executeGlobalAccessibilityTool(intent.kind, intent.targetText);
+        respond(res.reply, res.allowContinuous ?? true);
+        break;
+      }
+
+      case 'READ_NOTIFICATIONS': {
+        const res = await executeNotificationsTool(Boolean(intent.clear));
+        respond(res.reply, res.allowContinuous ?? true);
+        break;
+      }
+
+      case 'BATTERY_STATUS': {
+        const res = await executeBatteryTool();
+        respond(res.reply);
+        break;
+      }
+
+      case 'CLIPBOARD_ACTION': {
+        const res = await executeClipboardTool(intent.action, intent.text);
+        respond(res.reply);
+        break;
+      }
+
+      case 'RINGER_MODE': {
+        const res = await executeRingerTool(intent.mode);
+        respond(res.reply, res.allowContinuous ?? true);
+        break;
+      }
+
+      case 'BRIGHTNESS_CONTROL': {
+        const res = await executeBrightnessTool(intent.action, intent.percent);
+        respond(res.reply, res.allowContinuous ?? true);
+        break;
+      }
+
       case 'VOLUME_CONTROL': {
         if (novaNative.isAvailable()) {
           const res = await novaNative.controlVolume(intent.action, intent.percent);
@@ -502,8 +600,8 @@ export function NovaAssistantIsland({
       silenceTimer = window.setTimeout(() => {
         recognizerRef.current?.stop();
         setIsListening(false);
-        setPhase('idle');
-      }, 6000);
+        setPhase(pendingConfirmRef.current ? 'confirm' : 'idle');
+      }, 6500);
     }
 
     const rec = createPersianRecognizer({
@@ -550,7 +648,7 @@ export function NovaAssistantIsland({
     }
   }, [tasks, gamification, isOverlayMode]);
 
-  // گوش دادن به اتمام پخش TTS نیتیو اندروید برای مکالمه پیوسته
+  // گوش دادن به اتمام پخش TTS نیتیو اندروید برای مکالمه پیوسته (با محافظ ۴۵۰ms اکو)
   useEffect(() => {
     if (!novaNative.isAvailable()) return;
     return novaNative.addTtsPlaybackListeners({
@@ -560,7 +658,7 @@ export function NovaAssistantIsland({
           clearRelistenTimer();
           relistenTimerRef.current = window.setTimeout(() => {
             startListeningFlow(true);
-          }, 250);
+          }, 450);
         }
       },
     });
@@ -589,6 +687,7 @@ export function NovaAssistantIsland({
       continuousWaitingRef.current = false;
       clearInstantTimer();
       clearRelistenTimer();
+      void novaNative.releaseAudioSession();
     }
   }, [isOpen, isOverlayMode, autoListen, startListeningFlow]);
 
@@ -601,10 +700,10 @@ export function NovaAssistantIsland({
     await executeIntent(text);
   };
 
-  const confirmPendingAction = async () => {
+  const confirmPendingAction = async (overrideAction?: PendingConfirmation) => {
     clearInstantTimer();
-    if (!pendingConfirm) return;
-    const action = pendingConfirm;
+    const action = overrideAction || pendingConfirm;
+    if (!action) return;
     setPendingConfirm(null);
 
     if (action.kind === 'CALL') {

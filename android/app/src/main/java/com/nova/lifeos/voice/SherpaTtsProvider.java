@@ -5,6 +5,7 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
 
+import com.getcapacitor.JSObject;
 import com.k2fsa.sherpa.onnx.GeneratedAudio;
 import com.k2fsa.sherpa.onnx.OfflineTts;
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig;
@@ -26,6 +27,10 @@ public class SherpaTtsProvider implements TtsProvider {
     private volatile boolean stopped = false;
     private PlaybackListener playbackListener;
 
+    private volatile int lastSampleRate = 0;
+    private volatile int lastSampleCount = 0;
+    private volatile String lastError = "";
+
     public SherpaTtsProvider(Context context) {
         this.context = context.getApplicationContext();
     }
@@ -38,35 +43,76 @@ public class SherpaTtsProvider implements TtsProvider {
     private synchronized void ensureInitialized() {
         if (cachedTts != null) return;
 
-        File dir = SherpaTtsModelManager.getTtsModelDir(context);
         File onnx = SherpaTtsModelManager.findOnnxFile(context);
-        File tokens = new File(dir, "tokens.txt");
-        File espeak = new File(dir, "espeak-ng-data");
+        File tokens = SherpaTtsModelManager.findTokensFile(context);
+        File espeak = SherpaTtsModelManager.findEspeakDataDir(context);
 
-        if (onnx == null || !onnx.exists()) {
-            throw new IllegalStateException("فایل مدل صوتی (.onnx) یافت نشد.");
+        if (onnx == null || !onnx.exists() || onnx.length() < 100_000) {
+            throw new IllegalStateException("فایل مدل صوتی (.onnx) یافت نشد یا ناقص است.");
         }
-        if (!tokens.exists()) {
+        if (tokens == null || !tokens.exists() || tokens.length() == 0) {
             throw new IllegalStateException("فایل tokens.txt یافت نشد.");
         }
-        if (!espeak.exists() || !espeak.isDirectory()) {
-            throw new IllegalStateException("پوشه espeak-ng-data یافت نشد.");
+        if (espeak == null || !espeak.exists() || !new File(espeak, "phontab").exists()) {
+            throw new IllegalStateException("پوشه espeak-ng-data (شامل phontab) یافت نشد.");
         }
 
         OfflineTtsVitsModelConfig vitsConfig = new OfflineTtsVitsModelConfig();
         vitsConfig.setModel(onnx.getAbsolutePath());
         vitsConfig.setTokens(tokens.getAbsolutePath());
         vitsConfig.setDataDir(espeak.getAbsolutePath());
+        vitsConfig.setLexicon("");
+        vitsConfig.setDictDir("");
+        vitsConfig.setNoiseScale(0.667f);
+        vitsConfig.setNoiseScaleW(0.8f);
+        vitsConfig.setLengthScale(1.0f);
 
         OfflineTtsModelConfig modelConfig = new OfflineTtsModelConfig();
         modelConfig.setVits(vitsConfig);
         modelConfig.setNumThreads(2);
         modelConfig.setDebug(false);
+        modelConfig.setProvider("cpu");
 
         OfflineTtsConfig config = new OfflineTtsConfig();
         config.setModel(modelConfig);
+        config.setMaxNumSentences(1);
 
         cachedTts = new OfflineTts(null, config);
+        lastSampleRate = cachedTts.sampleRate();
+    }
+
+    public static String sanitizePersianForTts(String raw) {
+        if (raw == null) return "";
+        String normalized = raw
+            .replace('ي', 'ی')
+            .replace('ك', 'ک')
+            .replace('ة', 'ه')
+            .replace('أ', 'ا')
+            .replace('إ', 'ا')
+            .replace('\u200c', ' ');
+
+        StringBuilder sb = new StringBuilder(normalized.length());
+        for (int i = 0; i < normalized.length(); i++) {
+            char c = normalized.charAt(i);
+            if (c >= '۰' && c <= '۹') {
+                sb.append((char) ('0' + (c - '۰')));
+            } else if (c >= '٠' && c <= '٩') {
+                sb.append((char) ('0' + (c - '٠')));
+            } else if (
+                (c >= '\u0600' && c <= '\u06FF') ||
+                (c >= 'a' && c <= 'z') ||
+                (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') ||
+                c == ' ' || c == '.' || c == ',' || c == '،' ||
+                c == '!' || c == '?' || c == '؟' || c == ':'
+            ) {
+                sb.append(c);
+            } else if (c == '\n' || c == '\r' || c == '\t') {
+                sb.append(' ');
+            }
+        }
+        String clean = sb.toString().replaceAll("\\s+", " ").trim();
+        return clean.isEmpty() ? "سلام" : clean;
     }
 
     @Override
@@ -75,15 +121,18 @@ public class SherpaTtsProvider implements TtsProvider {
         stop();
         stopped = false;
 
+        final String sanitized = sanitizePersianForTts(text);
+
         executor.execute(() -> {
             AudioTrack track = null;
             try {
+                lastError = "";
                 ensureInitialized();
                 if (cachedTts == null || stopped) return;
 
                 if (playbackListener != null) playbackListener.onStart();
 
-                GeneratedAudio audio = cachedTts.generate(text, 0, 1.0f);
+                GeneratedAudio audio = cachedTts.generate(sanitized, 0, 1.0f);
                 if (audio == null || stopped) {
                     if (playbackListener != null) playbackListener.onComplete();
                     return;
@@ -92,9 +141,12 @@ public class SherpaTtsProvider implements TtsProvider {
                 float[] samples = audio.getSamples();
                 int sampleRate = audio.getSampleRate() > 0 ? audio.getSampleRate() : cachedTts.sampleRate();
                 if (sampleRate <= 0) sampleRate = 22050;
+                lastSampleRate = sampleRate;
+                lastSampleCount = samples != null ? samples.length : 0;
 
                 if (samples == null || samples.length == 0) {
-                    if (playbackListener != null) playbackListener.onError("خروجی صوتی خالی تولید شد.");
+                    lastError = "خروجی صوتی خالی تولید شد (samples=0).";
+                    if (playbackListener != null) playbackListener.onError(lastError);
                     return;
                 }
 
@@ -138,18 +190,24 @@ public class SherpaTtsProvider implements TtsProvider {
                 }
 
                 if (!stopped) {
-                    // Wait briefly for trailing audio buffer to flush out of hardware
-                    long durationMs = (long) ((pcm.length * 1000.0) / sampleRate);
-                    long waitMs = Math.min(800, Math.max(120, durationMs / 8));
-                    try {
-                        Thread.sleep(waitMs);
-                    } catch (InterruptedException ignored) {}
+                    // صبر دقیق تا اتمام پخش واقعی AudioTrack پیش از ارسال ttsFinished
+                    long maxWaitMs = (long) ((pcm.length * 1000.0) / sampleRate) + 600L;
+                    long startWait = System.currentTimeMillis();
+                    while (!stopped && track.getPlaybackHeadPosition() < pcm.length) {
+                        if (System.currentTimeMillis() - startWait > maxWaitMs) break;
+                        try {
+                            Thread.sleep(40);
+                        } catch (InterruptedException ignored) {
+                            break;
+                        }
+                    }
                 }
 
                 if (playbackListener != null) playbackListener.onComplete();
             } catch (Throwable t) {
+                lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
                 if (playbackListener != null) {
-                    playbackListener.onError("خطا در پخش صدای فارسی: " + t.getMessage());
+                    playbackListener.onError("خطا در پخش صدای فارسی: " + lastError);
                 }
             } finally {
                 if (track != null) {
@@ -163,6 +221,27 @@ public class SherpaTtsProvider implements TtsProvider {
                 }
             }
         });
+    }
+
+    public JSObject getDiagnostics() {
+        File onnx = SherpaTtsModelManager.findOnnxFile(context);
+        File tokens = SherpaTtsModelManager.findTokensFile(context);
+        File espeak = SherpaTtsModelManager.findEspeakDataDir(context);
+        File phontab = espeak != null ? new File(espeak, "phontab") : null;
+
+        JSObject diag = new JSObject();
+        diag.put("installed", SherpaTtsModelManager.isInstalled(context));
+        diag.put("modelPath", onnx != null ? onnx.getAbsolutePath() : "missing");
+        diag.put("modelSizeBytes", onnx != null ? onnx.length() : 0);
+        diag.put("tokensPath", tokens != null ? tokens.getAbsolutePath() : "missing");
+        diag.put("tokensSizeBytes", tokens != null ? tokens.length() : 0);
+        diag.put("dataDir", espeak != null ? espeak.getAbsolutePath() : "missing");
+        diag.put("phontabExists", phontab != null && phontab.exists());
+        diag.put("phontabSizeBytes", phontab != null ? phontab.length() : 0);
+        diag.put("sampleRate", lastSampleRate);
+        diag.put("lastSampleCount", lastSampleCount);
+        diag.put("lastError", lastError);
+        return diag;
     }
 
     @Override
