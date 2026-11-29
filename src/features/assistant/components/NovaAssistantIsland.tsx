@@ -17,13 +17,18 @@ import {
   executeBatteryTool,
   executeBrightnessTool,
   executeClipboardTool,
+  executeConnectivityTool,
   executeGlobalAccessibilityTool,
   executeNotificationsTool,
+  executeRecallMemoryTool,
   executeRingerTool,
+  executeRoutineTool,
   executeSaveContactTool,
+  executeSaveMemoryTool,
   executeSosAlertTool,
   executeSosCallTool,
 } from '../../../platform/mcp/novaMcpRegistry';
+import { runNovaAgentBrain } from '../../../platform/ai/novaBrain';
 import { formatJalaliDate, formatLocalTime, nowUtcIso } from '../../../core/utils/date';
 import { soundEngine } from '../../../platform/audio/soundEngine';
 import { haptics } from '../../../platform/haptics/haptics';
@@ -75,6 +80,7 @@ export function NovaAssistantIsland({
   const [replyText, setReplyText] = useState('');
   const [fallbackRaw, setFallbackRaw] = useState<string | null>(null);
   const [richCard, setRichCard] = useState<LiveRichResult | null>(null);
+  const [agentSteps, setAgentSteps] = useState<string[]>([]);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
   const [manualInput, setManualInput] = useState('');
   const recognizerRef = useRef<PersianRecognizerHandle | null>(null);
@@ -147,6 +153,7 @@ export function NovaAssistantIsland({
 
     setFallbackRaw(null);
     setRichCard(null);
+    setAgentSteps([]);
     setPendingConfirm(null);
     setPhase('thinking');
     const intent = parsePersianCommand(spokenText);
@@ -399,8 +406,19 @@ export function NovaAssistantIsland({
       }
 
       case 'SEND_APP_MESSAGE': {
-        const appLabel =
-          intent.app === 'whatsapp' ? 'واتساپ' : intent.app === 'telegram' ? 'تلگرام' : 'ایتا';
+        const LABELS: Record<string, string> = {
+          whatsapp: 'واتساپ',
+          telegram: 'تلگرام',
+          eitaa: 'ایتا',
+          bale: 'بله',
+          soroush: 'سروش+',
+          rubika: 'روبیکا',
+          shad: 'شاد',
+          gap: 'گپ',
+          igap: 'آیگپ',
+          instagram: 'اینستاگرام',
+        };
+        const appLabel = LABELS[intent.app] || intent.app;
         if (novaNative.isAvailable()) {
           const lookup = intent.recipient
             ? await novaNative.lookupContact(intent.recipient)
@@ -507,6 +525,30 @@ export function NovaAssistantIsland({
         break;
       }
 
+      case 'TOGGLE_CONNECTIVITY': {
+        const res = await executeConnectivityTool(intent.target, intent.enabled);
+        respond(res.reply, res.allowContinuous ?? true);
+        break;
+      }
+
+      case 'SAVE_MEMORY': {
+        const res = executeSaveMemoryTool(intent.key, intent.value, intent.raw);
+        respond(res.reply);
+        break;
+      }
+
+      case 'RECALL_MEMORY': {
+        const res = executeRecallMemoryTool(intent.query);
+        respond(res ? res.reply : 'چیزی در این مورد به خاطر ندارم.');
+        break;
+      }
+
+      case 'RUN_ROUTINE': {
+        const res = await executeRoutineTool(intent.routineId, () => setActivePage('FOCUS'));
+        respond(res.reply);
+        break;
+      }
+
       case 'VOLUME_CONTROL': {
         if (novaNative.isAvailable()) {
           const res = await novaNative.controlVolume(intent.action, intent.percent);
@@ -569,6 +611,32 @@ export function NovaAssistantIsland({
       }
 
       case 'FALLBACK': {
+        const memHit = executeRecallMemoryTool(intent.raw);
+        if (memHit) {
+          respond(memHit.reply);
+          break;
+        }
+        const { aiBrain } = getUserSettings();
+        if (aiBrain.provider !== 'none') {
+          try {
+            const reply = await runNovaAgentBrain(intent.raw, {
+              createTask,
+              listActiveTasks: () =>
+                activeTasks.map((t) => ({
+                  title: t.title,
+                  priority: t.priority,
+                  scheduledAt: t.scheduledAt ?? null,
+                })),
+              onStep: (label) => setAgentSteps((prev) => [...prev.slice(-3), label]),
+            });
+            respond(reply);
+            break;
+          } catch (err) {
+            setFallbackRaw(intent.raw);
+            respond(err instanceof Error ? err.message : 'خطا در اتصال به مغز هوش مصنوعی.');
+            break;
+          }
+        }
         setFallbackRaw(intent.raw);
         respond('دقیق متوجه نشدم چیکار کنم؛ تو گوگل بگردم یا به عنوان تسک ثبتش کنم؟');
         break;
@@ -822,6 +890,16 @@ export function NovaAssistantIsland({
                   <Volume2 size={14} color="var(--emerald-primary)" />
                   <span>{replyText}</span>
                 </motion.div>
+              )}
+
+              {agentSteps.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {agentSteps.map((st, idx) => (
+                    <span key={idx} className="assistant-state-badge" style={{ fontSize: '0.68rem' }}>
+                      {st}
+                    </span>
+                  ))}
+                </div>
               )}
 
               {/* کارت غنی اطلاعات زنده (آب‌وهوا، دانشنامه، قیمت‌ها) */}

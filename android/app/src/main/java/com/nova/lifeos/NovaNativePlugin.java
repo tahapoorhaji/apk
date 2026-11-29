@@ -2,6 +2,7 @@ package com.nova.lifeos;
 
 import android.Manifest;
 import android.app.NotificationManager;
+import android.bluetooth.BluetoothAdapter;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentProviderOperation;
@@ -17,6 +18,7 @@ import android.location.Location;
 import android.location.LocationManager;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.SystemClock;
@@ -589,63 +591,13 @@ public class NovaNativePlugin extends Plugin {
         String number = call.getString("number", "");
         String body = call.getString("body", "");
 
-        try {
-            String intlPhone = formatInternationalPhone(number);
-            if ("whatsapp".equals(app)) {
-                NovaAccessibilityService.armForPackage("com.whatsapp");
-                if (!intlPhone.isEmpty()) {
-                    Uri uri = Uri.parse("https://wa.me/" + intlPhone + "?text=" + Uri.encode(body != null ? body : ""));
-                    Intent intent = new Intent(Intent.ACTION_VIEW, uri);
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    getContext().startActivity(intent);
-                } else {
-                    launchShareToPackage("com.whatsapp", body);
-                }
-            } else if ("telegram".equals(app)) {
-                NovaAccessibilityService.armForPackage("org.telegram.messenger");
-                if (!intlPhone.isEmpty() && (body == null || body.trim().isEmpty())) {
-                    Uri uri = Uri.parse("https://t.me/+" + intlPhone);
-                    Intent intent = new Intent(Intent.ACTION_VIEW, uri);
-                    intent.setPackage("org.telegram.messenger");
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    getContext().startActivity(intent);
-                } else {
-                    launchShareToPackage("org.telegram.messenger", body);
-                }
-            } else if ("eitaa".equals(app)) {
-                NovaAccessibilityService.armForPackage("ir.eitaa.messenger");
-                launchShareToPackage("ir.eitaa.messenger", body);
-            }
-            JSObject ret = new JSObject();
-            ret.put("launched", true);
-            call.resolve(ret);
-        } catch (Exception e) {
-            NovaAccessibilityService.disarm();
-            JSObject ret = new JSObject();
-            ret.put("launched", false);
-            call.resolve(ret);
-        }
-    }
-
-    private String formatInternationalPhone(String number) {
-        if (number == null) return "";
-        String clean = number.replaceAll("[^0-9]", "");
-        if (clean.isEmpty()) return "";
-        if (clean.startsWith("00")) {
-            clean = clean.substring(2);
-        } else if (clean.startsWith("0")) {
-            clean = "98" + clean.substring(1);
-        }
-        return clean;
-    }
-
-    private void launchShareToPackage(String packageName, String body) {
-        Intent intent = new Intent(Intent.ACTION_SEND);
-        intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_TEXT, body != null ? body : "");
-        intent.setPackage(packageName);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        getContext().startActivity(intent);
+        NovaMessengerDispatcher.DispatchResult res =
+            NovaMessengerDispatcher.dispatch(getContext(), app, number, body);
+        JSObject ret = new JSObject();
+        ret.put("launched", res.launched);
+        ret.put("packageName", res.packageName);
+        ret.put("label", res.label);
+        call.resolve(ret);
     }
 
     // ==================== 5. Bilingual Phonetic Installed App Launcher ====================
@@ -922,33 +874,36 @@ public class NovaNativePlugin extends Plugin {
             return;
         }
         String action = call.getString("action", "up");
-        int maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-        int currVol = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        String streamName = call.getString("stream", "music");
+        int stream = "ring".equals(streamName) ? AudioManager.STREAM_RING : AudioManager.STREAM_MUSIC;
+        int maxVol = am.getStreamMaxVolume(stream);
+        int currVol = am.getStreamVolume(stream);
+        int step = Math.max(1, maxVol / 5); // گام ۲۰ درصدی
 
         switch (action) {
             case "up":
-                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                am.setStreamVolume(stream, Math.min(maxVol, currVol + step), AudioManager.FLAG_SHOW_UI);
                 break;
             case "down":
-                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                am.setStreamVolume(stream, Math.max(0, currVol - step), AudioManager.FLAG_SHOW_UI);
                 break;
             case "mute":
-                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI);
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI);
                 break;
             case "unmute":
-                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
+                am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
                 break;
             case "set": {
                 int pct = Math.max(0, Math.min(100, call.getInt("percent", 50)));
                 int target = Math.round((pct / 100.0f) * maxVol);
-                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI);
+                am.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
                 break;
             }
             default:
                 break;
         }
 
-        int updated = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int updated = am.getStreamVolume(stream);
         int updatedPct = maxVol > 0 ? Math.round((updated * 100.0f) / maxVol) : 0;
         JSObject ret = new JSObject();
         ret.put("percent", updatedPct);
@@ -958,28 +913,118 @@ public class NovaNativePlugin extends Plugin {
 
     @PluginMethod
     public void controlMedia(PluginCall call) {
-        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
-        if (am == null) {
-            call.reject("سرویس مدیا در دسترس نیست");
+        String action = call.getString("action", "play_pause");
+
+        // روش اول: کنترل مستقیم MediaSessionManager (پشتیبانی کامل از Spotify و همه پلیرها)
+        boolean handled = NovaNotificationListener.controlActiveMedia(getContext(), action);
+        if (handled) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("via", "media_session");
+            call.resolve(ret);
             return;
         }
-        String action = call.getString("action", "play_pause");
-        int keyCode;
-        switch (action) {
-            case "next":
-                keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
-                break;
-            case "previous":
-                keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
-                break;
-            default:
-                keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
-                break;
+
+        // روش پشتیبان: ارسال کلیدهای سخت‌افزاری مدیا
+        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) {
+            int keyCode;
+            switch (action) {
+                case "next":
+                    keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+                    break;
+                case "previous":
+                    keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                    break;
+                default:
+                    keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                    break;
+            }
+            long now = SystemClock.uptimeMillis();
+            am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+            am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
         }
-        long now = SystemClock.uptimeMillis();
-        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
-        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
-        call.resolve();
+
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("via", "key_event");
+        ret.put("needsNotificationAccess", !NovaNotificationListener.isConnected());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void toggleConnectivity(PluginCall call) {
+        String target = call.getString("target", "wifi");
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
+        JSObject ret = new JSObject();
+
+        if ("bluetooth".equals(target)) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                try {
+                    BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                    if (adapter != null) {
+                        boolean ok = enabled ? adapter.enable() : adapter.disable();
+                        if (ok) {
+                            ret.put("ok", true);
+                            ret.put("automated", true);
+                            call.resolve(ret);
+                            return;
+                        }
+                    }
+                } catch (SecurityException ignored) {}
+            }
+            if (NovaAccessibilityService.isServiceConnected()) {
+                NovaAccessibilityService.armToggleMacro(enabled, new String[]{"Bluetooth", "بلوتوث"});
+                ret.put("automated", true);
+            }
+            Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            ret.put("ok", true);
+            call.resolve(ret);
+            return;
+        }
+
+        if ("wifi".equals(target)) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                try {
+                    WifiManager wm = (WifiManager) getContext().getApplicationContext()
+                        .getSystemService(Context.WIFI_SERVICE);
+                    if (wm != null && wm.setWifiEnabled(enabled)) {
+                        ret.put("ok", true);
+                        ret.put("automated", true);
+                        call.resolve(ret);
+                        return;
+                    }
+                } catch (Exception ignored) {}
+            }
+            if (NovaAccessibilityService.isServiceConnected()) {
+                NovaAccessibilityService.armToggleMacro(enabled, new String[]{"Wi-Fi", "Wi‑Fi", "وای‌فای", "وایفای"});
+                ret.put("automated", true);
+            }
+            Intent intent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                ? new Intent(Settings.Panel.ACTION_WIFI)
+                : new Intent(Settings.ACTION_WIFI_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            ret.put("ok", true);
+            call.resolve(ret);
+            return;
+        }
+
+        // Mobile Data
+        if (NovaAccessibilityService.isServiceConnected()) {
+            NovaAccessibilityService.armToggleMacro(enabled,
+                new String[]{"Mobile data", "داده تلفن همراه", "اینترنت همراه", "داده"});
+            ret.put("automated", true);
+        }
+        Intent intent = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+            ? new Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+            : new Intent(Settings.ACTION_DATA_ROAMING_SETTINGS);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+        ret.put("ok", true);
+        call.resolve(ret);
     }
 
     @PluginMethod

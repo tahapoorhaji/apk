@@ -53,6 +53,10 @@ export type AssistantIntent =
   | { type: 'CLIPBOARD_ACTION'; action: 'read' | 'write'; text?: string }
   | { type: 'RINGER_MODE'; mode: RingerModeType }
   | { type: 'BRIGHTNESS_CONTROL'; action: 'up' | 'down' | 'set'; percent?: number }
+  | { type: 'TOGGLE_CONNECTIVITY'; target: 'wifi' | 'bluetooth' | 'data'; enabled: boolean }
+  | { type: 'SAVE_MEMORY'; key: string; value: string; raw: string }
+  | { type: 'RECALL_MEMORY'; query: string }
+  | { type: 'RUN_ROUTINE'; routineId: string }
   | { type: 'SEND_SMS'; recipient: string; body: string }
   | { type: 'SEND_APP_MESSAGE'; app: SocialAppType; recipient: string; body: string }
   | { type: 'OPEN_APP'; appName: string; url: string }
@@ -589,8 +593,24 @@ interface SkillMatch {
  * هیچ مهارتی بدون اطمینان بالا (حداقل 70) اجرا نمی‌شود؛
  * تسک‌سازی دیگر Fallback نیست!
  */
+/**
+ * نقشه اصلاح خطاهای رایج ASR/Vosk فارسی پیش از تحلیل دستور
+ */
+function fixPersianAsrSlips(normalized: string): string {
+  return normalized
+    .replace(/\bبلوتوس\b/g, 'بلوتوث')
+    .replace(/\bوایفا\b|\bوایفای\b/g, 'وای فای')
+    .replace(/\bاسکرین شاپ\b|\bاسکرینشات\b/g, 'اسکرین شات')
+    .replace(/\bتلگرام\s*ایکس\b/g, 'تلگرام')
+    .replace(/\bسروش\s*پلاس\b/g, 'سروش')
+    .replace(/\bای\s*گپ\b|\bآی\s*گپ\b/g, 'ایگپ')
+    .replace(/\bاستریگ\b/g, 'استریک')
+    .replace(/\bنوتیفیکشن\b|\bنوتیف\b/g, 'نوتیفیکیشن')
+    .replace(/\bکلیپ\s*برد\b/g, 'کلیپبورد');
+}
+
 export function parsePersianCommand(rawText: string): AssistantIntent {
-  const normalizedRaw = normalizePersian(rawText);
+  const normalizedRaw = fixPersianAsrSlips(normalizePersian(rawText));
   if (!normalizedRaw) return { type: 'FALLBACK', raw: rawText };
   const text = replacePersianWordNumbers(normalizedRaw);
 
@@ -665,19 +685,60 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     });
   }
 
-  // 5. Skill: تماس، پیامک و پیام‌رسان‌ها (واتساپ، تلگرام، ایتا)
-  const socialApp: SocialAppType | null = /واتساپ|whatsapp/.test(text)
-    ? 'whatsapp'
-    : /تلگرام|telegram/.test(text)
-      ? 'telegram'
-      : /ایتا|eitaa/.test(text)
-        ? 'eitaa'
-        : null;
+  // 4b. Skill: حافظه شخصی و روتین‌های آماده (فاز ۷)
+  if (/^یادت بمونه|^به خاطر بسپار|^حفظ کن/.test(text)) {
+    const cleanMem = rawText.replace(/^(یادت بمونه|به خاطر بسپار|حفظ کن)\s*(که)?\s*/i, '').trim();
+    if (cleanMem) {
+      const kv = cleanMem.match(/^(.+?)\s+(?:هست|است|میشه|شد)\s+(.+)$/);
+      const key = kv ? kv[1].trim() : cleanMem.split(/\s+/).slice(0, 3).join(' ');
+      const value = kv ? kv[2].trim() : cleanMem;
+      matches.push({ confidence: 97, intent: { type: 'SAVE_MEMORY', key, value, raw: cleanMem } });
+    }
+  }
+
+  if (/حالت شب بخیر|شب بخیر نوا/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'RUN_ROUTINE', routineId: 'good_night' } });
+  } else if (/حالت رانندگی/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'RUN_ROUTINE', routineId: 'driving' } });
+  } else if (/حالت مطالعه/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'RUN_ROUTINE', routineId: 'study' } });
+  }
+
+  // 5. Skill: تماس، پیامک و پیام‌رسان‌های همگانی (ایرانی و جهانی + پویا)
+  const MESSENGER_PATTERNS: { key: SocialAppType; pattern: RegExp }[] = [
+    { key: 'soroush', pattern: /سروش|soroush/ },
+    { key: 'bale', pattern: /\bبله\b|bale/ },
+    { key: 'rubika', pattern: /روبیکا|rubika/ },
+    { key: 'eitaa', pattern: /ایتا|eitaa/ },
+    { key: 'shad', pattern: /\bشاد\b|shad/ },
+    { key: 'gap', pattern: /\bگپ\b|gap/ },
+    { key: 'igap', pattern: /ایگپ|igap/ },
+    { key: 'telegram', pattern: /تلگرام|telegram/ },
+    { key: 'whatsapp', pattern: /واتساپ|whatsapp/ },
+    { key: 'instagram', pattern: /اینستاگرام|اینستا|instagram/ },
+  ];
+
+  let socialApp: SocialAppType | null = null;
+  for (const mp of MESSENGER_PATTERNS) {
+    if (mp.pattern.test(text)) {
+      socialApp = mp.key;
+      break;
+    }
+  }
+
+  // تشخیص پیام‌رسان پویا: "تو دیسکورد به علی پیام بده..."
+  if (!socialApp && /پیام بده|پیام بفرست/.test(text)) {
+    const dynApp = text.match(/^(?:تو|در|داخل|از طریق|با)\s+(\S+)\s+به\s+/);
+    if (dynApp?.[1] && !/^(پیامک|اس|گوشی)$/.test(dynApp[1])) {
+      socialApp = dynApp[1].trim();
+    }
+  }
 
   if (socialApp && /پیام|بگو|بفرست|بنویس/.test(text)) {
     const cleanSocial = text
       .replace(/تو|در|داخل|از طریق|با/g, ' ')
-      .replace(/واتساپ|whatsapp|تلگرام|telegram|ایتا|eitaa/g, ' ')
+      .replace(/سروش|بله|روبیکا|ایتا|شاد|گپ|ایگپ|تلگرام|واتساپ|اینستاگرام|اینستا/g, ' ')
+      .replace(new RegExp(`\\b${socialApp}\\b`, 'gi'), ' ')
       .replace(/\s+/g, ' ')
       .trim();
     const msgMatch = cleanSocial.match(/(?:به)\s+(.+?)\s+(?:پیام بده|پیام بفرست|پیام|بگو|بنویس)(?:\s+که)?\s*(.*)$/);
@@ -828,6 +889,15 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
   } else if (/چراغ قوه|فلاش/.test(text)) {
     const enabled = /روشن/.test(text) ? true : /خاموش/.test(text) ? false : undefined;
     matches.push({ confidence: 96, intent: { type: 'TOGGLE_FLASHLIGHT', enabled } });
+  } else if (/وای فای|وایفای/.test(text) && /روشن|خاموش|وصل|قطع/.test(text)) {
+    const enabled = /روشن|وصل/.test(text);
+    matches.push({ confidence: 97, intent: { type: 'TOGGLE_CONNECTIVITY', target: 'wifi', enabled } });
+  } else if (/بلوتوث/.test(text) && /روشن|خاموش|وصل|قطع/.test(text)) {
+    const enabled = /روشن|وصل/.test(text);
+    matches.push({ confidence: 97, intent: { type: 'TOGGLE_CONNECTIVITY', target: 'bluetooth', enabled } });
+  } else if (/اینترنت همراه|دیتا|داده/.test(text) && /روشن|خاموش|وصل|قطع/.test(text)) {
+    const enabled = /روشن|وصل/.test(text);
+    matches.push({ confidence: 96, intent: { type: 'TOGGLE_CONNECTIVITY', target: 'data', enabled } });
   } else if (/وای فای|وایفای/.test(text)) {
     matches.push({ confidence: 95, intent: { type: 'SYSTEM_PANEL', panel: 'wifi', label: 'وای‌فای' } });
   } else if (/اینترنت|دیتا/.test(text) && /باز کن|تنظیمات|پنل|روشن|خاموش/.test(text)) {

@@ -20,6 +20,8 @@ public final class SherpaTtsModelManager {
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-amir-medium.tar.bz2";
     public static final String GYRO_URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-gyro-medium.tar.bz2";
+    public static final String GANJI_URL =
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-ganji_adabi-medium.tar.bz2";
 
     public interface DownloadCallback {
         void onProgress(int percent, long downloadedBytes, long totalBytes, String status);
@@ -89,7 +91,11 @@ public final class SherpaTtsModelManager {
             File archiveFile = new File(modelsRoot, "tts-fa-tmp.tar.bz2");
             File tempExtract = new File(modelsRoot, "tts-fa-tmp");
             File targetDir = new File(modelsRoot, "tts-fa");
-            String downloadUrl = "gyro".equalsIgnoreCase(voice) ? GYRO_URL : AMIR_URL;
+            String downloadUrl = "gyro".equalsIgnoreCase(voice)
+                ? GYRO_URL
+                : "ganji".equalsIgnoreCase(voice)
+                    ? GANJI_URL
+                    : AMIR_URL;
 
             HttpURLConnection conn = null;
             try {

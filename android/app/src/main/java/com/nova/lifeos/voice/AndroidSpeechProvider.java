@@ -16,6 +16,8 @@ public class AndroidSpeechProvider implements SpeechRecognitionProvider {
     private final Context context;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private SpeechRecognizer speechRecognizer;
+    private String lastPartialText = "";
+    private Listener activeListener;
 
     public AndroidSpeechProvider(Context context) {
         this.context = context.getApplicationContext();
@@ -29,6 +31,8 @@ public class AndroidSpeechProvider implements SpeechRecognitionProvider {
     @Override
     public void start(boolean preferOffline, Listener listener) {
         mainHandler.post(() -> {
+            lastPartialText = "";
+            activeListener = listener;
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
                 listener.onError(-1, "سرویس تشخیص گفتار روی این دستگاه فعال نیست.");
                 listener.onState("ended");
@@ -65,7 +69,12 @@ public class AndroidSpeechProvider implements SpeechRecognitionProvider {
 
                 @Override
                 public void onError(int error) {
-                    listener.onError(error, mapSpeechError(error));
+                    if ((error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH)
+                        && !lastPartialText.isEmpty()) {
+                        listener.onResult(lastPartialText);
+                    } else {
+                        listener.onError(error, mapSpeechError(error));
+                    }
                     listener.onState("ended");
                 }
 
@@ -74,6 +83,8 @@ public class AndroidSpeechProvider implements SpeechRecognitionProvider {
                     ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (matches != null && !matches.isEmpty()) {
                         listener.onResult(matches.get(0));
+                    } else if (!lastPartialText.isEmpty()) {
+                        listener.onResult(lastPartialText);
                     }
                     listener.onState("ended");
                 }
@@ -82,7 +93,8 @@ public class AndroidSpeechProvider implements SpeechRecognitionProvider {
                 public void onPartialResults(Bundle partialResults) {
                     ArrayList<String> partial = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (partial != null && !partial.isEmpty()) {
-                        listener.onPartial(partial.get(0));
+                        lastPartialText = partial.get(0);
+                        listener.onPartial(lastPartialText);
                     }
                 }
 
@@ -112,6 +124,11 @@ public class AndroidSpeechProvider implements SpeechRecognitionProvider {
         mainHandler.post(() -> {
             if (speechRecognizer != null) {
                 speechRecognizer.stopListening();
+            }
+            if (activeListener != null && !lastPartialText.isEmpty()) {
+                activeListener.onResult(lastPartialText);
+                lastPartialText = "";
+                activeListener.onState("ended");
             }
         });
     }

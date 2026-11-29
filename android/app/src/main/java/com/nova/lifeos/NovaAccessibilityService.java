@@ -26,6 +26,18 @@ public class NovaAccessibilityService extends AccessibilityService {
     private static volatile String armedPackage = null;
     private static volatile long armedUntilMs = 0L;
 
+    private static volatile boolean toggleMacroArmed = false;
+    private static volatile boolean toggleMacroTargetState = true;
+    private static volatile String[] toggleMacroLabels = null;
+    private static volatile long toggleMacroUntilMs = 0L;
+
+    public static void armToggleMacro(boolean targetState, String[] labels) {
+        toggleMacroTargetState = targetState;
+        toggleMacroLabels = labels;
+        toggleMacroUntilMs = System.currentTimeMillis() + 8_000L;
+        toggleMacroArmed = true;
+    }
+
     public static boolean isServiceConnected() {
         return instance != null;
     }
@@ -62,7 +74,29 @@ public class NovaAccessibilityService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event == null || armedPackage == null) return;
+        if (event == null) return;
+
+        // 1. اجرای ماکروی خودکار تغییر وضعیت وای‌فای / بلوتوث / دیتا
+        if (toggleMacroArmed) {
+            if (System.currentTimeMillis() > toggleMacroUntilMs) {
+                toggleMacroArmed = false;
+            } else {
+                AccessibilityNodeInfo root = getRootInActiveWindow();
+                if (root != null) {
+                    try {
+                        if (tryExecuteToggleMacro(root)) {
+                            toggleMacroArmed = false;
+                            performGlobalAction(GLOBAL_ACTION_BACK);
+                            return;
+                        }
+                    } finally {
+                        root.recycle();
+                    }
+                }
+            }
+        }
+
+        if (armedPackage == null) return;
         if (System.currentTimeMillis() > armedUntilMs) {
             disarm();
             return;
@@ -187,6 +221,37 @@ public class NovaAccessibilityService extends AccessibilityService {
         } finally {
             root.recycle();
         }
+    }
+
+    private static boolean tryExecuteToggleMacro(AccessibilityNodeInfo root) {
+        if (toggleMacroLabels == null) return false;
+        for (String label : toggleMacroLabels) {
+            List<AccessibilityNodeInfo> matches = root.findAccessibilityNodeInfosByText(label);
+            if (matches == null) continue;
+            for (AccessibilityNodeInfo node : matches) {
+                if (node == null) continue;
+                AccessibilityNodeInfo row = node.isClickable() ? node : findClickableParent(node);
+                if (row == null) continue;
+                AccessibilityNodeInfo switchNode = findCheckableNode(row);
+                if (switchNode != null) {
+                    if (switchNode.isChecked() != toggleMacroTargetState) {
+                        row.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                    }
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static AccessibilityNodeInfo findCheckableNode(AccessibilityNodeInfo node) {
+        if (node == null) return null;
+        if (node.isCheckable()) return node;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo found = findCheckableNode(node.getChild(i));
+            if (found != null) return found;
+        }
+        return null;
     }
 
     private static void collectNodes(AccessibilityNodeInfo node, JSONArray out, int depth) {

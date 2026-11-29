@@ -1,8 +1,13 @@
 package com.nova.lifeos;
 
 import android.app.Notification;
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -11,6 +16,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.LinkedList;
+import java.util.List;
 
 public class NovaNotificationListener extends NotificationListenerService {
 
@@ -112,6 +118,54 @@ public class NovaNotificationListener extends NotificationListenerService {
             try {
                 svc.cancelAllNotifications();
             } catch (Exception ignored) {}
+        }
+    }
+
+    public static boolean controlActiveMedia(Context context, String action) {
+        if (!isConnected()) return false;
+        try {
+            MediaSessionManager msm =
+                (MediaSessionManager) context.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (msm == null) return false;
+            List<MediaController> controllers =
+                msm.getActiveSessions(new ComponentName(context, NovaNotificationListener.class));
+            if (controllers == null || controllers.isEmpty()) return false;
+
+            MediaController target = controllers.get(0);
+            for (MediaController mc : controllers) {
+                PlaybackState st = mc.getPlaybackState();
+                if (st != null && st.getState() == PlaybackState.STATE_PLAYING) {
+                    target = mc;
+                    break;
+                }
+            }
+
+            MediaController.TransportControls tc = target.getTransportControls();
+            switch (action) {
+                case "next":
+                    tc.skipToNext();
+                    return true;
+                case "previous":
+                    tc.skipToPrevious();
+                    return true;
+                case "pause":
+                    tc.pause();
+                    return true;
+                case "play":
+                    tc.play();
+                    return true;
+                default: {
+                    PlaybackState st = target.getPlaybackState();
+                    if (st != null && st.getState() == PlaybackState.STATE_PLAYING) {
+                        tc.pause();
+                    } else {
+                        tc.play();
+                    }
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            return false;
         }
     }
 }

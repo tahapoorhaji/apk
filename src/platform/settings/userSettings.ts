@@ -7,6 +7,13 @@ export interface EmergencyContact {
   number: string;
 }
 
+export interface AiBrainConfig {
+  provider: 'none' | 'gemini' | 'openai_compat';
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+}
+
 export interface UserSettings {
   hapticsEnabled: boolean;
   reducedAnimations: boolean;
@@ -18,6 +25,7 @@ export interface UserSettings {
   emergencyContacts: EmergencyContact[];
   sosMessage: string;
   contactAliases: Record<string, string>;
+  aiBrain: AiBrainConfig;
 }
 
 const DEFAULT_SETTINGS: UserSettings = {
@@ -31,6 +39,12 @@ const DEFAULT_SETTINGS: UserSettings = {
   emergencyContacts: [],
   sosMessage: 'وضعیت اضطراری! لطفاً فوری با من تماس بگیرید.',
   contactAliases: {},
+  aiBrain: {
+    provider: 'none',
+    apiKey: '',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gemini-2.5-flash',
+  },
 };
 
 type Listener = (settings: UserSettings) => void;

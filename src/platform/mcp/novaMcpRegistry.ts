@@ -1,5 +1,6 @@
 import { novaNative, type RingerModeType } from '../android/novaNative';
 import { getUserSettings, updateUserSettings } from '../settings/userSettings';
+import { memoryRoutineStore } from '../../data/repositories/MemoryRoutineStore';
 
 export type McpToolResult = {
   reply: string;
@@ -218,4 +219,52 @@ export async function executeBrightnessTool(
     return { reply: 'لطفاً اجازه تغییر تنظیمات سیستم را برای نور صفحه به NOVA بده.', allowContinuous: false };
   }
   return { reply: `نور صفحه روی ${res.percent ?? 50} درصد تنظیم شد.` };
+}
+
+export async function executeConnectivityTool(
+  target: 'wifi' | 'bluetooth' | 'data',
+  enabled: boolean
+): Promise<McpToolResult> {
+  const labels = { wifi: 'وای‌فای', bluetooth: 'بلوتوث', data: 'دیتای موبایل' };
+  if (!novaNative.isAvailable()) {
+    return { reply: `تغییر وضعیت ${labels[target]} فقط در نسخه اندروید فعال است.` };
+  }
+  const res = await novaNative.toggleConnectivity(target, enabled);
+  if (res.automated) {
+    return { reply: `${labels[target]} ${enabled ? 'روشن' : 'خاموش'} شد.` };
+  }
+  return {
+    reply: `پنل ${labels[target]} باز شد. برای تغییر خودکار، دسترسی‌پذیری NOVA را فعال کن.`,
+    allowContinuous: false,
+  };
+}
+
+export function executeSaveMemoryTool(key: string, value: string, raw: string): McpToolResult {
+  memoryRoutineStore.saveMemory(key, value, raw);
+  return { reply: `یادم موند! «${key}»: ${value}` };
+}
+
+export function executeRecallMemoryTool(query: string): McpToolResult | null {
+  const found = memoryRoutineStore.searchMemory(query);
+  if (!found) return null;
+  return { reply: `یادم هست: ${found.rawText}` };
+}
+
+export async function executeRoutineTool(
+  routineId: string,
+  onStartFocus: (minutes: number) => void
+): Promise<McpToolResult> {
+  const routine = memoryRoutineStore.getRoutines().find((r) => r.id === routineId);
+  if (!routine) return { reply: 'روتین پیدا نشد.' };
+
+  for (const act of routine.actions) {
+    if (act === 'DND_ON') await novaNative.setRingerMode('dnd_on');
+    else if (act === 'BRIGHTNESS_10') await novaNative.setBrightness('set', 10);
+    else if (act === 'MEDIA_PAUSE') await novaNative.controlMedia('pause');
+    else if (act === 'MEDIA_PLAY') await novaNative.controlMedia('play');
+    else if (act === 'ALARM_0730') await novaNative.setAlarm(7, 30, 'بیدارباش NOVA');
+    else if (act === 'INSTANT_ON') updateUserSettings({ instantMode: true });
+    else if (act === 'FOCUS_25') onStartFocus(25);
+  }
+  return { reply: `${routine.label} اجرا شد!` };
 }

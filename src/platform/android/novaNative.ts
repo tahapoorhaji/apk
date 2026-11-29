@@ -72,10 +72,11 @@ export interface ContactEntry {
 }
 
 export type VolumeAction = 'up' | 'down' | 'mute' | 'unmute' | 'set';
-export type MediaAction = 'next' | 'previous' | 'play_pause';
+export type MediaAction = 'next' | 'previous' | 'play_pause' | 'play' | 'pause';
 export type RingerModeType = 'silent' | 'vibrate' | 'normal' | 'dnd_on' | 'dnd_off';
 
 export interface TtsDiagnostics {
+  aarVersion?: string;
   installed?: boolean;
   modelPath?: string;
   modelSizeBytes?: number;
@@ -98,7 +99,8 @@ export type SystemPanelType =
   | 'tts'
   | 'accessibility'
   | 'notifications';
-export type SocialAppType = 'whatsapp' | 'telegram' | 'eitaa';
+export type SocialAppType = string;
+export type PersianTtsVoice = 'amir' | 'gyro' | 'ganji';
 
 export interface NovaNativePlugin {
   startListening(options?: { preferOffline?: boolean; sttMode?: 'auto' | 'vosk' }): Promise<{ provider?: string }>;
@@ -106,7 +108,7 @@ export interface NovaNativePlugin {
   getOfflineModelStatus(): Promise<OfflineModelStatus>;
   downloadVoskPersianModel(): Promise<{ success: boolean; message: string }>;
   deleteOfflineModels(): Promise<{ deleted: boolean }>;
-  downloadPersianTtsModel(options?: { voice?: 'amir' | 'gyro' }): Promise<{ success: boolean; message: string }>;
+  downloadPersianTtsModel(options?: { voice?: PersianTtsVoice }): Promise<{ success: boolean; message: string }>;
   deletePersianTtsModel(): Promise<{ deleted: boolean }>;
   speak(options: { text: string }): Promise<void>;
   stopSpeaking(): Promise<void>;
@@ -144,8 +146,12 @@ export interface NovaNativePlugin {
     body?: string;
   }): Promise<{ launched: boolean }>;
   launchApp(options: { appName: string }): Promise<LaunchAppResult>;
-  controlVolume(options: { action: VolumeAction; percent?: number }): Promise<{ percent: number }>;
-  controlMedia(options: { action: MediaAction }): Promise<void>;
+  controlVolume(options: { action: VolumeAction; percent?: number; stream?: 'music' | 'ring' }): Promise<{ percent: number }>;
+  controlMedia(options: { action: MediaAction }): Promise<{ ok?: boolean; via?: string; needsNotificationAccess?: boolean }>;
+  toggleConnectivity(options: {
+    target: 'wifi' | 'bluetooth' | 'data';
+    enabled: boolean;
+  }): Promise<{ ok?: boolean; automated?: boolean }>;
   accessibilityAction(options: {
     action: 'status' | 'dump' | 'click' | 'input' | 'global' | 'scroll';
     text?: string;
@@ -239,7 +245,7 @@ export const novaNative = {
     return Boolean(res?.deleted);
   },
 
-  async downloadPersianTtsModel(voice: 'amir' | 'gyro' = 'amir'): Promise<{ success: boolean; message: string }> {
+  async downloadPersianTtsModel(voice: PersianTtsVoice = 'amir'): Promise<{ success: boolean; message: string }> {
     if (!isAndroidNative()) {
       return { success: false, message: 'فقط روی اندروید در دسترس است.' };
     }
@@ -325,14 +331,23 @@ export const novaNative = {
     await NovaNative.clearNotifications();
   },
 
-  async controlVolume(action: VolumeAction, percent?: number): Promise<{ percent: number }> {
+  async controlVolume(
+    action: VolumeAction,
+    percent?: number,
+    stream: 'music' | 'ring' = 'music'
+  ): Promise<{ percent: number }> {
     if (!isAndroidNative()) return { percent: 50 };
-    return NovaNative.controlVolume(percent === undefined ? { action } : { action, percent });
+    return NovaNative.controlVolume(percent === undefined ? { action, stream } : { action, percent, stream });
   },
 
-  async controlMedia(action: MediaAction): Promise<void> {
-    if (!isAndroidNative()) return;
-    await NovaNative.controlMedia({ action });
+  async controlMedia(action: MediaAction) {
+    if (!isAndroidNative()) return { ok: false };
+    return NovaNative.controlMedia({ action });
+  },
+
+  async toggleConnectivity(target: 'wifi' | 'bluetooth' | 'data', enabled: boolean) {
+    if (!isAndroidNative()) return { ok: false };
+    return NovaNative.toggleConnectivity({ target, enabled });
   },
 
   async accessibilityAction(options: {

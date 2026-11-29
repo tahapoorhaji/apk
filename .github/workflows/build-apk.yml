@@ -30,10 +30,11 @@ jobs:
           npm run build
           npx cap sync android
 
-      - name: Download Sherpa-ONNX Android AAR
+      - name: Download Sherpa-ONNX 1.12.21 Android AAR
         run: |
           mkdir -p android/app/libs
-          curl -fSL -o android/app/libs/sherpa-onnx.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar
+          rm -f android/app/libs/*.aar
+          curl -fSL -o android/app/libs/sherpa-onnx-1.12.21.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.21/sherpa-onnx-1.12.21.aar"
 
       - name: Build Debug APK
         working-directory: android

@@ -112,7 +112,74 @@ public class SherpaTtsProvider implements TtsProvider {
             }
         }
         String clean = sb.toString().replaceAll("\\s+", " ").trim();
+        clean = replaceAsciiDigitsWithPersianWords(clean);
         return clean.isEmpty() ? "سلام" : clean;
+    }
+
+    private static String replaceAsciiDigitsWithPersianWords(String input) {
+        StringBuilder out = new StringBuilder();
+        int i = 0;
+        while (i < input.length()) {
+            char c = input.charAt(i);
+            if (c >= '0' && c <= '9') {
+                int j = i;
+                while (j < input.length() && input.charAt(j) >= '0' && input.charAt(j) <= '9') {
+                    j++;
+                }
+                String numStr = input.substring(i, j);
+                if (numStr.length() <= 6) {
+                    try {
+                        out.append(numberToPersianWords(Integer.parseInt(numStr)));
+                    } catch (Exception e) {
+                        out.append(numStr);
+                    }
+                } else {
+                    for (int k = 0; k < numStr.length(); k++) {
+                        out.append(digitWord(numStr.charAt(k) - '0')).append(' ');
+                    }
+                }
+                i = j;
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString().replaceAll("\\s+", " ").trim();
+    }
+
+    private static String digitWord(int d) {
+        String[] w = {"صفر", "یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت", "نه"};
+        return (d >= 0 && d <= 9) ? w[d] : "";
+    }
+
+    private static String numberToPersianWords(int n) {
+        if (n == 0) return "صفر";
+        String[] units = {"", "یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت", "نه",
+            "ده", "یازده", "دوازده", "سیزده", "چهارده", "پانزده", "شانزده", "هفده", "هجده", "نوزده"};
+        String[] tens = {"", "", "بیست", "سی", "چهل", "پنجاه", "شصت", "هفتاد", "هشتاد", "نود"};
+        String[] hundreds = {"", "صد", "دویست", "سیصد", "چهارصد", "پانصد", "ششصد", "هفتصد", "هشتصد", "نهصد"};
+
+        StringBuilder sb = new StringBuilder();
+        if (n >= 1000) {
+            int th = n / 1000;
+            sb.append(th == 1 ? "هزار" : numberToPersianWords(th) + " هزار");
+            n %= 1000;
+            if (n > 0) sb.append(" و ");
+        }
+        if (n >= 100) {
+            sb.append(hundreds[n / 100]);
+            n %= 100;
+            if (n > 0) sb.append(" و ");
+        }
+        if (n >= 20) {
+            sb.append(tens[n / 10]);
+            n %= 10;
+            if (n > 0) sb.append(" و ");
+        }
+        if (n > 0) {
+            sb.append(units[n]);
+        }
+        return sb.toString();
     }
 
     @Override
@@ -230,6 +297,7 @@ public class SherpaTtsProvider implements TtsProvider {
         File phontab = espeak != null ? new File(espeak, "phontab") : null;
 
         JSObject diag = new JSObject();
+        diag.put("aarVersion", "1.12.21");
         diag.put("installed", SherpaTtsModelManager.isInstalled(context));
         diag.put("modelPath", onnx != null ? onnx.getAbsolutePath() : "missing");
         diag.put("modelSizeBytes", onnx != null ? onnx.length() : 0);

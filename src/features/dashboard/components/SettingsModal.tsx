@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Download, Mic, Settings, ShieldAlert, Trash2, Volume2, X, Zap } from 'lucide-react';
+import { Brain, Download, Mic, Settings, ShieldAlert, Trash2, Volume2, X, Zap } from 'lucide-react';
 import {
   novaNative,
   type OfflineModelStatus,
+  type PersianTtsVoice,
   type TtsDiagnostics,
 } from '../../../platform/android/novaNative';
 import { speakPersian } from '../../../platform/speech/voiceAssistant';
@@ -29,7 +30,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   const [downloadingTts, setDownloadingTts] = useState(false);
   const [ttsProgress, setTtsProgress] = useState(0);
   const [ttsMessage, setTtsMessage] = useState('');
-  const [ttsVoice, setTtsVoice] = useState<'amir' | 'gyro'>('amir');
+  const [ttsVoice, setTtsVoice] = useState<PersianTtsVoice>('amir');
   const [ttsDiag, setTtsDiag] = useState<TtsDiagnostics | null>(null);
 
   const refreshStatus = async () => {
@@ -258,14 +259,21 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
               style={{ flex: 1 }}
               onClick={() => setTtsVoice('amir')}
             >
-              صدای امیر (Amir)
+              امیر
             </button>
             <button
               className={`prio-pill ${ttsVoice === 'gyro' ? 'active' : ''}`}
               style={{ flex: 1 }}
               onClick={() => setTtsVoice('gyro')}
             >
-              صدای جایرو (Gyro)
+              جایرو
+            </button>
+            <button
+              className={`prio-pill ${ttsVoice === 'ganji' ? 'active' : ''}`}
+              style={{ flex: 1 }}
+              onClick={() => setTtsVoice('ganji')}
+            >
+              گنجی ادبی
             </button>
           </div>
 
@@ -330,7 +338,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                 lineHeight: 1.5,
               }}
             >
-              <div>installed: {String(ttsDiag.installed)} | sr: {ttsDiag.sampleRate}Hz | samples: {ttsDiag.lastSampleCount}</div>
+              <div>aar: {ttsDiag.aarVersion || '1.12.21'} | installed: {String(ttsDiag.installed)} | sr: {ttsDiag.sampleRate}Hz | samples: {ttsDiag.lastSampleCount}</div>
               <div>onnx: {ttsDiag.modelSizeBytes ?? 0}B | phontab: {String(ttsDiag.phontabExists)} ({ttsDiag.phontabSizeBytes ?? 0}B)</div>
               {ttsDiag.lastError && <div style={{ color: 'var(--danger)' }}>err: {ttsDiag.lastError}</div>}
             </div>
@@ -372,6 +380,91 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
               >
                 دسترسی اعلان‌ها
               </button>
+            </div>
+          )}
+        </div>
+
+        {/* 2c. Phase 7 Hybrid AI Brain */}
+        <div className="surface-card" style={{ padding: 14, gap: 10 }}>
+          <strong style={{ fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Brain size={15} color="var(--emerald-primary)" />
+            مغز هوش مصنوعی (AI Brain — فاز ۷)
+          </strong>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {(['none', 'gemini', 'openai_compat'] as const).map((prov) => (
+              <button
+                key={prov}
+                className={`prio-pill ${settings.aiBrain.provider === prov ? 'active' : ''}`}
+                style={{ flex: 1 }}
+                onClick={() =>
+                  setSettings(
+                    updateUserSettings({
+                      aiBrain: {
+                        ...settings.aiBrain,
+                        provider: prov,
+                        model:
+                          prov === 'gemini'
+                            ? 'gemini-2.5-flash'
+                            : prov === 'openai_compat'
+                              ? 'gpt-4o-mini'
+                              : settings.aiBrain.model,
+                      },
+                    })
+                  )
+                }
+              >
+                {prov === 'none' ? 'خاموش' : prov === 'gemini' ? 'Gemini' : 'OpenAI / Ollama'}
+              </button>
+            ))}
+          </div>
+
+          {settings.aiBrain.provider !== 'none' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {settings.aiBrain.provider === 'openai_compat' && (
+                <input
+                  className="modal-field"
+                  dir="ltr"
+                  style={{ fontSize: '0.78rem', padding: '7px 10px' }}
+                  placeholder="Base URL (e.g. https://api.openai.com/v1 or http://localhost:11434/v1)"
+                  value={settings.aiBrain.baseUrl}
+                  onChange={(e) =>
+                    setSettings(
+                      updateUserSettings({
+                        aiBrain: { ...settings.aiBrain, baseUrl: e.target.value },
+                      })
+                    )
+                  }
+                />
+              )}
+              <input
+                className="modal-field"
+                dir="ltr"
+                type="password"
+                style={{ fontSize: '0.78rem', padding: '7px 10px' }}
+                placeholder="API Key..."
+                value={settings.aiBrain.apiKey}
+                onChange={(e) =>
+                  setSettings(
+                    updateUserSettings({
+                      aiBrain: { ...settings.aiBrain, apiKey: e.target.value },
+                    })
+                  )
+                }
+              />
+              <input
+                className="modal-field"
+                dir="ltr"
+                style={{ fontSize: '0.78rem', padding: '7px 10px' }}
+                placeholder="Model name (e.g. gemini-2.5-flash)"
+                value={settings.aiBrain.model}
+                onChange={(e) =>
+                  setSettings(
+                    updateUserSettings({
+                      aiBrain: { ...settings.aiBrain, model: e.target.value },
+                    })
+                  )
+                }
+              />
             </div>
           )}
         </div>
