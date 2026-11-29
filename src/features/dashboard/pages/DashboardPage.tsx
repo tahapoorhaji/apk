@@ -176,9 +176,10 @@ export function DashboardPage() {
           <div className="nova-progress-track">
             <motion.div
               className="nova-progress-fill"
+              style={{ width: '100%', transformOrigin: 'right center', willChange: 'transform' }}
               initial={false}
-              animate={{ width: `${xpPercent}%` }}
-              transition={{ type: 'spring', stiffness: 220, damping: 16 }}
+              animate={{ scaleX: Math.max(0, Math.min(1, xpPercent / 100)) }}
+              transition={{ type: 'spring', stiffness: 280, damping: 26 }}
             />
           </div>
           <span className="xp-numbers">
@@ -205,7 +206,7 @@ export function DashboardPage() {
         />
       </motion.div>
 
-      <motion.nav variants={cascadeItem} className="nova-tabs liquid-glass-refract">
+      <motion.nav variants={cascadeItem} className="nova-tabs">
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
           return (

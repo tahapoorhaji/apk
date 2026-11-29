@@ -1,5 +1,6 @@
 import type { Task, TaskPriority } from '../../domain/entities/Task';
 import type { NovaPage } from '../../app/store';
+import { novaNative, type SystemPanelType } from '../android/novaNative';
 
 export type AssistantIntent =
   | { type: 'CHITCHAT'; reply: string }
@@ -12,7 +13,10 @@ export type AssistantIntent =
   | { type: 'READ_TODAY' }
   | { type: 'READ_STATS' }
   | { type: 'NAVIGATE'; page: NovaPage }
-  | { type: 'START_TIMER'; minutes: number }
+  | { type: 'START_TIMER'; minutes: number; native?: boolean; seconds?: number }
+  | { type: 'SET_ALARM'; hour: number; minute: number; message: string }
+  | { type: 'TOGGLE_FLASHLIGHT'; enabled?: boolean }
+  | { type: 'SYSTEM_PANEL'; panel: SystemPanelType; label: string }
   | { type: 'CALL_CONTACT'; name: string }
   | { type: 'SEND_SMS'; recipient: string; body: string }
   | { type: 'OPEN_APP'; appName: string; url: string }
@@ -138,7 +142,13 @@ export function findBestMatchingTask(tasks: Task[], query: string): Task | null 
   return bestScore >= 28 ? bestTask : null;
 }
 
+export interface PersianRecognizerHandle {
+  start: () => void;
+  stop: () => void;
+}
+
 export function isSpeechSupported(): boolean {
+  if (novaNative.isAvailable()) return true;
   if (typeof window === 'undefined') return false;
   const w = window as unknown as Record<string, unknown>;
   return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
@@ -149,7 +159,53 @@ export function createPersianRecognizer(callbacks: {
   onFinal: (text: string) => void;
   onError: (msg: string) => void;
   onEnd: () => void;
-}): SpeechRecognitionLike | null {
+}): PersianRecognizerHandle | null {
+  // 1. مسیر نیتیو اندروید (SpeechRecognizer واقعی بدون محدودیت WebView)
+  if (novaNative.isAvailable()) {
+    let cleanup: (() => void) | null = null;
+    let finished = false;
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      cleanup?.();
+      cleanup = null;
+      callbacks.onEnd();
+    };
+
+    return {
+      start: () => {
+        finished = false;
+        cleanup?.();
+        cleanup = novaNative.addSpeechListeners({
+          onPartial: (txt) => callbacks.onInterim(txt.trim()),
+          onResult: (txt) => {
+            callbacks.onFinal(txt.trim());
+            finish();
+          },
+          onError: (msg) => {
+            callbacks.onError(msg);
+            finish();
+          },
+          onState: (state) => {
+            if (state === 'ended') finish();
+          },
+        });
+
+        void novaNative.startListening(false).catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : 'دسترسی میکروفون داده نشده';
+          callbacks.onError(msg);
+          finish();
+        });
+      },
+      stop: () => {
+        void novaNative.stopListening();
+        finish();
+      },
+    };
+  }
+
+  // 2. مسیر وب (برای تست دسکتاپ)
   if (!isSpeechSupported()) return null;
   const w = window as unknown as {
     SpeechRecognition?: new () => SpeechRecognitionLike;
@@ -185,6 +241,11 @@ export function createPersianRecognizer(callbacks: {
 }
 
 export function speakPersian(text: string): void {
+  if (!text) return;
+  if (novaNative.isAvailable()) {
+    void novaNative.speak(text);
+    return;
+  }
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();
@@ -332,12 +393,38 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     matches.push({ confidence: 95, intent: { type: 'TIME_DATE' } });
   }
 
-  // 4. Skill: تایمر (مثلاً «تایمر ۱۰ دقیقه‌ای بذار»)
+  // 4. Skill: آلارم و تایمر
+  if (/الارم|زنگ ساعت|زنگ بیدارباش|ساعت .* بیدارم کن/.test(text)) {
+    const alarmMatch = text.match(/(?:ساعت\s*)?(\d{1,2})(?::(\d{2}))?/);
+    let hour = alarmMatch ? Math.min(23, Number(alarmMatch[1])) : 8;
+    const minute = alarmMatch?.[2] ? Math.min(59, Number(alarmMatch[2])) : 0;
+    if (/عصر|شب|بعدازظهر|بعد از ظهر/.test(text) && hour < 12) hour += 12;
+    matches.push({
+      confidence: 96,
+      intent: { type: 'SET_ALARM', hour, minute, message: 'آلارم NOVA' },
+    });
+  }
+
+  const timerSecMatch = text.match(/تایمر\s*(\d+)\s*(ثانیه)/);
+  if (timerSecMatch) {
+    matches.push({
+      confidence: 96,
+      intent: {
+        type: 'START_TIMER',
+        minutes: 1,
+        native: true,
+        seconds: Math.max(1, Number(timerSecMatch[1])),
+      },
+    });
+  }
+
   const timerMatch = text.match(/تایمر\s*(\d+)\s*(دقیقه|دقه)/);
   if (timerMatch) {
+    const mins = Math.max(1, Number(timerMatch[1]));
+    const isNative = /گوشی|اندروید|سیستم/.test(text);
     matches.push({
       confidence: 95,
-      intent: { type: 'START_TIMER', minutes: Math.max(1, Number(timerMatch[1])) },
+      intent: { type: 'START_TIMER', minutes: mins, native: isNative, seconds: mins * 60 },
     });
   }
 
@@ -361,8 +448,21 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     });
   }
 
-  // 6. Skill: دستورات سیستمی گوشی (وای‌فای، بلوتوث، چراغ قوه، تنظیمات)
-  if (/وای فای|وایفای|بلوتوث|چراغ قوه|تنظیمات گوشی|حالت سکوت|سایلنت/.test(text)) {
+  // 6. Skill: دستورات سیستمی گوشی (چراغ قوه، وای‌فای، بلوتوث، صدا، تنظیمات)
+  if (/چراغ قوه|فلاش/.test(text)) {
+    const enabled = /روشن/.test(text) ? true : /خاموش/.test(text) ? false : undefined;
+    matches.push({ confidence: 96, intent: { type: 'TOGGLE_FLASHLIGHT', enabled } });
+  } else if (/وای فای|وایفای/.test(text)) {
+    matches.push({ confidence: 95, intent: { type: 'SYSTEM_PANEL', panel: 'wifi', label: 'وای‌فای' } });
+  } else if (/اینترنت|دیتا/.test(text) && /باز کن|تنظیمات|پنل|روشن|خاموش/.test(text)) {
+    matches.push({ confidence: 93, intent: { type: 'SYSTEM_PANEL', panel: 'internet', label: 'اینترنت' } });
+  } else if (/بلوتوث/.test(text)) {
+    matches.push({ confidence: 95, intent: { type: 'SYSTEM_PANEL', panel: 'bluetooth', label: 'بلوتوث' } });
+  } else if (/صدای گوشی|ولوم|صدا رو/.test(text)) {
+    matches.push({ confidence: 94, intent: { type: 'SYSTEM_PANEL', panel: 'volume', label: 'صدا' } });
+  } else if (/تنظیمات گوشی|تنظیمات سیستم/.test(text)) {
+    matches.push({ confidence: 94, intent: { type: 'SYSTEM_PANEL', panel: 'settings', label: 'تنظیمات' } });
+  } else if (/حالت سکوت|سایلنت/.test(text)) {
     matches.push({ confidence: 92, intent: { type: 'SYSTEM_ACTION', actionName: rawText.trim() } });
   }
 
@@ -387,9 +487,19 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     }
   }
   if (/باز کن|اجرا کن|برو تو/.test(text)) {
+    let matchedKnown = false;
     for (const [key, app] of Object.entries(APP_SCHEMES)) {
       if (text.includes(key)) {
         matches.push({ confidence: 94, intent: { type: 'OPEN_APP', appName: app.label, url: app.url } });
+        matchedKnown = true;
+      }
+    }
+    if (!matchedKnown) {
+      const appQuery = text
+        .replace(/اپلیکیشن|اپ|برنامه|رو|را|باز کن|اجرا کن|برو تو/g, '')
+        .trim();
+      if (appQuery && appQuery.length >= 2) {
+        matches.push({ confidence: 91, intent: { type: 'OPEN_APP', appName: appQuery, url: '' } });
       }
     }
   }

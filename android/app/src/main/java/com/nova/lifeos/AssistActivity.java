@@ -1,5 +1,6 @@
 package com.nova.lifeos;
 
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
@@ -9,6 +10,7 @@ public class AssistActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(NovaNativePlugin.class);
         super.onCreate(savedInstanceState);
 
         // شفاف کردن پنجره و پس‌زمینه WebView برای حالت Overlay روی بقیه اپ‌ها
@@ -16,6 +18,14 @@ public class AssistActivity extends BridgeActivity {
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().setBackgroundColor(Color.TRANSPARENT);
         }
+        NovaActivityHelper.configureWebView(this);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        triggerAssistOverlay();
     }
 
     @Override
@@ -23,7 +33,15 @@ public class AssistActivity extends BridgeActivity {
         super.onResume();
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().setBackgroundColor(Color.TRANSPARENT);
-            this.bridge.triggerWindowJSEvent("novaAssistMode", "{ \"overlay\": true }");
+            triggerAssistOverlay();
+        }
+    }
+
+    private void triggerAssistOverlay() {
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().post(() ->
+                this.bridge.triggerWindowJSEvent("novaAssistMode", "{ \"overlay\": true }")
+            );
         }
     }
 }

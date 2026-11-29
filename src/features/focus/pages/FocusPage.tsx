@@ -88,7 +88,7 @@ export function FocusPage() {
       <motion.section
         variants={itemVars}
         animate={{ scale: running ? 1.02 : 1 }}
-        className="focus-stage liquid-glass-refract"
+        className="focus-stage surface-card"
       >
         <div className="focus-ring-wrap">
           <svg width="216" height="216" viewBox="0 0 216 216">

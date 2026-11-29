@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useNovaStore } from './store';
-import { LiquidGlassFilter } from '../design-system/components/LiquidGlassFilter';
 import { LiquidBottomNav } from '../design-system/components/LiquidBottomNav';
 import { NovaAssistantIsland } from '../features/assistant/components/NovaAssistantIsland';
 import { DashboardPage } from '../features/dashboard/pages/DashboardPage';
 import { FocusPage } from '../features/focus/pages/FocusPage';
 import { ProjectsPage } from '../features/projects/pages/ProjectsPage';
 import { CalendarPage } from '../features/calendar/pages/CalendarPage';
+import { novaNative } from '../platform/android/novaNative';
 import '../design-system/dashboard.css';
 
 export function App() {
@@ -23,6 +23,12 @@ export function App() {
 
   // گوش دادن به رویداد احضار از بیرون (دکمه پاور / دستیار پیش‌فرض اندروید)
   useEffect(() => {
+    void novaNative.isAssistMode().then((isAssist) => {
+      if (isAssist) {
+        setIsOverlayMode(true);
+        setAssistantOpen(true);
+      }
+    });
     const onAssist = () => {
       setIsOverlayMode(true);
       setAssistantOpen(true);
@@ -68,14 +74,15 @@ export function App() {
     return (
       <MotionConfig
         reducedMotion="user"
-        transition={{ type: 'spring', stiffness: 360, damping: 24, mass: 0.85 }}
+        transition={{ type: 'spring', stiffness: 400, damping: 30, mass: 0.8 }}
       >
-        <LiquidGlassFilter />
         <NovaAssistantIsland
           isOpen={assistantOpen}
+          isOverlayMode
           onClose={() => {
             setAssistantOpen(false);
             setIsOverlayMode(false);
+            void novaNative.closeAssistOverlay();
           }}
         />
       </MotionConfig>
@@ -85,9 +92,8 @@ export function App() {
   return (
     <MotionConfig
       reducedMotion="user"
-      transition={{ type: 'spring', stiffness: 340, damping: 22, mass: 0.85 }}
+      transition={{ type: 'spring', stiffness: 400, damping: 30, mass: 0.8 }}
     >
-      <LiquidGlassFilter />
       <div className="ambient-stage" />
 
       <NovaAssistantIsland

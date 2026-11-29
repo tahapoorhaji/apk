@@ -106,7 +106,7 @@ export function CalendarPage() {
         <span className="nova-date">{getJalaliMonthYear(selectedDate)}</span>
       </motion.header>
 
-      <motion.section variants={itemVars} className="surface-card liquid-glass-refract">
+      <motion.section variants={itemVars} className="surface-card">
         <div className="cal-nav-row">
           <div style={{ display: 'flex', gap: 5 }}>
             <button className="icon-btn" onClick={() => shiftDays(-365)} title="سال قبل">

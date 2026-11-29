@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Globe, Keyboard, Mic, PlusCircle, Send, Sparkles, Volume2, X } from 'lucide-react';
 import { useNovaStore } from '../../../app/store';
@@ -8,17 +8,20 @@ import {
   isSpeechSupported,
   parsePersianCommand,
   speakPersian,
+  type PersianRecognizerHandle,
 } from '../../../platform/speech/voiceAssistant';
 import { formatJalaliDate, formatLocalTime, nowUtcIso } from '../../../core/utils/date';
 import { soundEngine } from '../../../platform/audio/soundEngine';
 import { haptics } from '../../../platform/haptics/haptics';
+import { novaNative } from '../../../platform/android/novaNative';
 
 interface NovaAssistantIslandProps {
   isOpen: boolean;
+  isOverlayMode?: boolean;
   onClose: () => void;
 }
 
-export function NovaAssistantIsland({ isOpen, onClose }: NovaAssistantIslandProps) {
+export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: NovaAssistantIslandProps) {
   const {
     tasks,
     gamification,
@@ -39,7 +42,8 @@ export function NovaAssistantIsland({ isOpen, onClose }: NovaAssistantIslandProp
   const [replyText, setReplyText] = useState('');
   const [fallbackRaw, setFallbackRaw] = useState<string | null>(null);
   const [manualInput, setManualInput] = useState('');
-  const recognizerRef = useRef<ReturnType<typeof createPersianRecognizer>>(null);
+  const recognizerRef = useRef<PersianRecognizerHandle | null>(null);
+  const autoStartedRef = useRef(false);
 
   const respond = (msg: string) => {
     setReplyText(msg);
@@ -132,8 +136,50 @@ export function NovaAssistantIsland({ isOpen, onClose }: NovaAssistantIslandProp
       }
 
       case 'START_TIMER': {
-        setActivePage('FOCUS');
-        respond(`رفتیم اتاق فوکوس برای ${intent.minutes} دقیقه تمرکز.`);
+        if (novaNative.isAvailable() && (intent.native || isOverlayMode)) {
+          const secs = intent.seconds ?? intent.minutes * 60;
+          await novaNative.setTimer(secs, 'تایمر NOVA');
+          respond(`تایمر ${intent.seconds ? `${intent.seconds} ثانیه` : `${intent.minutes} دقیقه`} روی گوشی تنظیم شد.`);
+        } else {
+          setActivePage('FOCUS');
+          respond(`رفتیم اتاق فوکوس برای ${intent.minutes} دقیقه تمرکز.`);
+        }
+        break;
+      }
+
+      case 'SET_ALARM': {
+        if (novaNative.isAvailable()) {
+          await novaNative.setAlarm(intent.hour, intent.minute, intent.message);
+          const hh = String(intent.hour).padStart(2, '0');
+          const mm = String(intent.minute).padStart(2, '0');
+          respond(`آلارم برای ساعت ${hh}:${mm} تنظیم شد.`);
+        } else {
+          respond('تنظیم آلارم گوشی فقط در نسخه اندروید فعال است.');
+        }
+        break;
+      }
+
+      case 'TOGGLE_FLASHLIGHT': {
+        if (novaNative.isAvailable()) {
+          try {
+            const res = await novaNative.toggleFlashlight(intent.enabled);
+            respond(res.enabled ? 'چراغ قوه روشن شد.' : 'چراغ قوه خاموش شد.');
+          } catch {
+            respond('امکان تغییر وضعیت چراغ قوه وجود ندارد.');
+          }
+        } else {
+          respond('کنترل چراغ قوه فقط در نسخه اندروید فعال است.');
+        }
+        break;
+      }
+
+      case 'SYSTEM_PANEL': {
+        if (novaNative.isAvailable()) {
+          await novaNative.openSystemPanel(intent.panel);
+          respond(`پنل ${intent.label} باز شد.`);
+        } else {
+          respond(`پنل ${intent.label} فقط در نسخه اندروید باز می‌شود.`);
+        }
         break;
       }
 
@@ -162,22 +208,56 @@ export function NovaAssistantIsland({ isOpen, onClose }: NovaAssistantIslandProp
       }
 
       case 'CALL_CONTACT': {
-        respond(`در حال آماده‌سازی تماس با «${intent.name}»...`);
-        showIsland(`تماس با ${intent.name}`);
-        window.location.href = 'tel:';
+        if (novaNative.isAvailable()) {
+          try {
+            const res = await novaNative.callContact(intent.name);
+            if (res.matched) {
+              respond(`در حال تماس با ${res.name}...`);
+              showIsland(`تماس با ${res.name}`);
+            } else {
+              respond(`مخاطبی به اسم «${intent.name}» پیدا نکردم.`);
+            }
+          } catch {
+            respond('دسترسی مخاطبین یا تماس داده نشد.');
+          }
+        } else {
+          respond(`در حال آماده‌سازی تماس با «${intent.name}»...`);
+          showIsland(`تماس با ${intent.name}`);
+          window.location.href = 'tel:';
+        }
         break;
       }
 
       case 'SEND_SMS': {
-        respond(`در حال باز کردن پیامک برای ${intent.recipient || 'مخاطب'}...`);
-        const bodyParam = intent.body ? `?body=${encodeURIComponent(intent.body)}` : '';
-        window.location.href = `sms:${bodyParam}`;
+        if (novaNative.isAvailable()) {
+          try {
+            const res = await novaNative.sendSms(intent.recipient, intent.body);
+            respond(`صفحه پیامک برای ${res.name || intent.recipient || 'مخاطب'} باز شد.`);
+          } catch {
+            respond('امکان باز کردن پیامک وجود ندارد.');
+          }
+        } else {
+          respond(`در حال باز کردن پیامک برای ${intent.recipient || 'مخاطب'}...`);
+          const bodyParam = intent.body ? `?body=${encodeURIComponent(intent.body)}` : '';
+          window.location.href = `sms:${bodyParam}`;
+        }
         break;
       }
 
       case 'OPEN_APP': {
-        respond(`در حال باز کردن ${intent.appName}...`);
-        window.location.href = intent.url;
+        if (novaNative.isAvailable()) {
+          const res = await novaNative.launchApp(intent.appName);
+          if (res.launched) {
+            respond(`${res.appLabel || intent.appName} باز شد.`);
+          } else {
+            respond(`اپلیکیشن «${intent.appName}» روی گوشی پیدا نشد.`);
+          }
+        } else if (intent.url) {
+          respond(`در حال باز کردن ${intent.appName}...`);
+          window.location.href = intent.url;
+        } else {
+          respond(`باز کردن مستقیم اپ «${intent.appName}» فقط در نسخه اندروید ممکن است.`);
+        }
         break;
       }
 
@@ -222,13 +302,7 @@ export function NovaAssistantIsland({ isOpen, onClose }: NovaAssistantIslandProp
     }
   };
 
-  const toggleListening = () => {
-    if (isListening) {
-      recognizerRef.current?.stop();
-      setIsListening(false);
-      return;
-    }
-
+  const startListeningFlow = useCallback(() => {
     if (!isSpeechSupported()) {
       setMode('TEXT');
       setReplyText('مرورگر این دستگاه از میکروفون وب پشتیبانی نمی‌کند؛ اینجا تایپ کن.');
@@ -260,7 +334,30 @@ export function NovaAssistantIsland({ isOpen, onClose }: NovaAssistantIslandProp
       setIsListening(true);
       rec.start();
     }
+  }, [tasks, gamification, isOverlayMode]);
+
+  const toggleListening = () => {
+    if (isListening) {
+      recognizerRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+    startListeningFlow();
   };
+
+  // شروع خودکار گوش دادن هنگام احضار به عنوان دستیار پیش‌فرض اندروید (Overlay Mode)
+  useEffect(() => {
+    if (isOpen && isOverlayMode && !autoStartedRef.current) {
+      autoStartedRef.current = true;
+      const t = window.setTimeout(() => {
+        startListeningFlow();
+      }, 180);
+      return () => window.clearTimeout(t);
+    }
+    if (!isOpen) {
+      autoStartedRef.current = false;
+    }
+  }, [isOpen, isOverlayMode, startListeningFlow]);
 
   const handleManualSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -277,12 +374,11 @@ export function NovaAssistantIsland({ isOpen, onClose }: NovaAssistantIslandProp
         {isOpen ? (
           <motion.div
             key="assistant-expanded"
-            layoutId="nova-dynamic-island"
             className="assistant-island-expanded liquid-glass-refract"
-            initial={{ opacity: 0, scale: 0.72, y: -24 }}
+            initial={{ opacity: 0, scale: 0.88, y: -16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.75, y: -20 }}
-            transition={{ type: 'spring', stiffness: 360, damping: 22 }}
+            exit={{ opacity: 0, scale: 0.9, y: -12 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.8 }}
           >
             <div className="assistant-top-row">
               <div className="nova-brand-row">
@@ -415,11 +511,10 @@ export function NovaAssistantIsland({ isOpen, onClose }: NovaAssistantIslandProp
         ) : islandMessage ? (
           <motion.div
             key="island-toast"
-            layoutId="nova-dynamic-island"
-            initial={{ opacity: 0, y: -22, scale: 0.75 }}
+            initial={{ opacity: 0, y: -16, scale: 0.88 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -16, scale: 0.8 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+            exit={{ opacity: 0, y: -12, scale: 0.9 }}
+            transition={{ type: 'spring', stiffness: 440, damping: 28, mass: 0.75 }}
             className="dynamic-island liquid-glass-refract"
           >
             <Sparkles size={15} color="var(--emerald-primary)" />

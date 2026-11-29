@@ -46,7 +46,7 @@ export function ProjectsPage() {
         <span className="nova-date">دسته‌بندی اهداف بزرگ و پیگیری پیشرفت</span>
       </motion.header>
 
-      <motion.form variants={itemVars} className="surface-card liquid-glass-refract" onSubmit={handleCreate}>
+      <motion.form variants={itemVars} className="surface-card" onSubmit={handleCreate}>
         <div className="quick-add-row">
           <input
             className="quick-input"
