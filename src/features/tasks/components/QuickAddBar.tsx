@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Plus, X } from 'lucide-react';
 import type { TaskPriority } from '../../../domain/entities/Task';
@@ -23,6 +23,22 @@ export function QuickAddBar({ onAdd }: QuickAddBarProps) {
   const [title, setTitle] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('MEDIUM');
   const [time, setTime] = useState('');
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const updateOffset = () => {
+      const offset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKeyboardOffset(offset > 80 ? offset : 0);
+    };
+    vv.addEventListener('resize', updateOffset);
+    vv.addEventListener('scroll', updateOffset);
+    return () => {
+      vv.removeEventListener('resize', updateOffset);
+      vv.removeEventListener('scroll', updateOffset);
+    };
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -46,7 +62,14 @@ export function QuickAddBar({ onAdd }: QuickAddBarProps) {
   };
 
   return (
-    <div className="quick-add-dock">
+    <div
+      className="quick-add-dock"
+      style={
+        keyboardOffset > 0
+          ? { transform: `translate3d(-50%, -${keyboardOffset}px, 0)` }
+          : undefined
+      }
+    >
       <AnimatePresence mode="wait">
         {!isOpen ? (
           <motion.button

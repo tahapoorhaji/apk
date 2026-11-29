@@ -14,10 +14,12 @@ import { formatJalaliDate, formatLocalTime, nowUtcIso } from '../../../core/util
 import { soundEngine } from '../../../platform/audio/soundEngine';
 import { haptics } from '../../../platform/haptics/haptics';
 import { novaNative, type SocialAppType } from '../../../platform/android/novaNative';
+import { getUserSettings } from '../../../platform/settings/userSettings';
 
 interface NovaAssistantIslandProps {
   isOpen: boolean;
   isOverlayMode?: boolean;
+  autoListen?: boolean;
   onClose: () => void;
 }
 
@@ -32,7 +34,12 @@ interface PendingConfirmation {
   editing?: boolean;
 }
 
-export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: NovaAssistantIslandProps) {
+export function NovaAssistantIsland({
+  isOpen,
+  isOverlayMode = false,
+  autoListen = false,
+  onClose,
+}: NovaAssistantIslandProps) {
   const {
     tasks,
     gamification,
@@ -57,6 +64,14 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
   const [manualInput, setManualInput] = useState('');
   const recognizerRef = useRef<PersianRecognizerHandle | null>(null);
   const autoStartedRef = useRef(false);
+  const instantTimerRef = useRef<number | null>(null);
+
+  const clearInstantTimer = () => {
+    if (instantTimerRef.current !== null) {
+      window.clearTimeout(instantTimerRef.current);
+      instantTimerRef.current = null;
+    }
+  };
 
   const respond = (msg: string) => {
     setPhase('speaking');
@@ -230,26 +245,47 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
       case 'CALL_CONTACT': {
         if (novaNative.isAvailable()) {
           try {
-            const lookup = await novaNative.lookupContact(intent.name);
-            if (!lookup.matched || !lookup.number) {
-              respond(`مخاطبی به اسم «${intent.name}» پیدا نکردم.`);
-              return;
+            let contactName = intent.name;
+            let phoneNumber = intent.phoneNumber || '';
+
+            if (!phoneNumber) {
+              const lookup = await novaNative.lookupContact(intent.name);
+              if (!lookup.matched || !lookup.number) {
+                respond(`مخاطبی به اسم «${intent.name}» پیدا نکردم.`);
+                return;
+              }
+              contactName = lookup.name || intent.name;
+              phoneNumber = lookup.number;
             }
-            setPendingConfirm({
+
+            const action: PendingConfirmation = {
               kind: 'CALL',
-              contactName: lookup.name || intent.name,
-              phoneNumber: lookup.number,
+              contactName,
+              phoneNumber,
               body: '',
-            });
+            };
+            setPendingConfirm(action);
             setPhase('confirm');
-            respond(`آیا با ${lookup.name || intent.name} تماس بگیرم؟`);
+
+            if (getUserSettings().instantMode) {
+              respond(`در حال تماس با ${contactName}...`);
+              clearInstantTimer();
+              instantTimerRef.current = window.setTimeout(() => {
+                setPendingConfirm(null);
+                void novaNative.callContact(contactName, phoneNumber).then((res) => {
+                  if (res.matched) showIsland(`تماس با ${res.name || contactName}`);
+                });
+              }, 1500);
+            } else {
+              respond(`آیا با ${contactName} تماس بگیرم؟`);
+            }
           } catch {
             respond('دسترسی مخاطبین داده نشد.');
           }
         } else {
           respond(`در حال آماده‌سازی تماس با «${intent.name}»...`);
           showIsland(`تماس با ${intent.name}`);
-          window.location.href = 'tel:';
+          window.location.href = intent.phoneNumber ? `tel:${intent.phoneNumber}` : 'tel:';
         }
         break;
       }
@@ -262,14 +298,29 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
               : { matched: false };
             const contactName = lookup.name || intent.recipient || 'مخاطب';
             const phoneNumber = lookup.number || '';
-            setPendingConfirm({
+            const action: PendingConfirmation = {
               kind: 'SMS',
               contactName,
               phoneNumber,
               body: intent.body,
-            });
+            };
+            setPendingConfirm(action);
             setPhase('confirm');
-            respond(`پیامک برای ${contactName} آماده است. تأیید می‌کنی؟`);
+
+            if (getUserSettings().instantMode && phoneNumber && intent.body) {
+              respond(`در حال ارسال پیامک به ${contactName}...`);
+              clearInstantTimer();
+              instantTimerRef.current = window.setTimeout(() => {
+                setPendingConfirm(null);
+                void novaNative
+                  .sendSms(contactName, intent.body, { number: phoneNumber, sendDirect: true })
+                  .then((res) => {
+                    if (res.sentDirect) showIsland(`پیامک به ${contactName} ارسال شد`);
+                  });
+              }, 1500);
+            } else {
+              respond(`پیامک برای ${contactName} آماده است. تأیید می‌کنی؟`);
+            }
           } catch {
             respond('امکان دسترسی به مخاطبین وجود ندارد.');
           }
@@ -409,9 +460,9 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
     startListeningFlow();
   };
 
-  // شروع خودکار گوش دادن هنگام احضار به عنوان دستیار پیش‌فرض اندروید (Overlay Mode)
+  // شروع خودکار گوش دادن هنگام احضار به عنوان دستیار پیش‌فرض یا بیدارباش صوتی «نوا»
   useEffect(() => {
-    if (isOpen && isOverlayMode && !autoStartedRef.current) {
+    if (isOpen && (isOverlayMode || autoListen) && !autoStartedRef.current) {
       autoStartedRef.current = true;
       const t = window.setTimeout(() => {
         startListeningFlow();
@@ -420,8 +471,9 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
     }
     if (!isOpen) {
       autoStartedRef.current = false;
+      clearInstantTimer();
     }
-  }, [isOpen, isOverlayMode, startListeningFlow]);
+  }, [isOpen, isOverlayMode, autoListen, startListeningFlow]);
 
   const handleManualSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -433,6 +485,7 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
   };
 
   const confirmPendingAction = async () => {
+    clearInstantTimer();
     if (!pendingConfirm) return;
     const action = pendingConfirm;
     setPendingConfirm(null);
@@ -616,6 +669,7 @@ export function NovaAssistantIsland({ isOpen, isOverlayMode = false, onClose }: 
                       className="btn-ghost"
                       style={{ padding: '8px 10px', fontSize: '0.78rem' }}
                       onClick={() => {
+                        clearInstantTimer();
                         setPendingConfirm(null);
                         setPhase('idle');
                         respond('لغو شد.');

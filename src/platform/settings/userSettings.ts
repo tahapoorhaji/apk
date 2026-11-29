@@ -1,15 +1,23 @@
 const SETTINGS_KEY = 'nova_user_settings_v1';
 
+export type SttMode = 'auto' | 'vosk';
+
 export interface UserSettings {
   hapticsEnabled: boolean;
   reducedAnimations: boolean;
   preferOfflineStt: boolean;
+  sttMode: SttMode;
+  instantMode: boolean;
+  wakeWordEnabled: boolean;
 }
 
 const DEFAULT_SETTINGS: UserSettings = {
   hapticsEnabled: true,
   reducedAnimations: false,
-  preferOfflineStt: true,
+  preferOfflineStt: false,
+  sttMode: 'auto',
+  instantMode: false,
+  wakeWordEnabled: false,
 };
 
 type Listener = (settings: UserSettings) => void;

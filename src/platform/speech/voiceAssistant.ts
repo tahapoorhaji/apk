@@ -1,6 +1,7 @@
 import type { Task, TaskPriority } from '../../domain/entities/Task';
 import type { NovaPage } from '../../app/store';
 import { novaNative, type SocialAppType, type SystemPanelType } from '../android/novaNative';
+import { getUserSettings } from '../settings/userSettings';
 import { replacePersianWordNumbers } from './persianNumbers';
 
 export type AssistantIntent =
@@ -18,7 +19,7 @@ export type AssistantIntent =
   | { type: 'SET_ALARM'; hour: number; minute: number; message: string }
   | { type: 'TOGGLE_FLASHLIGHT'; enabled?: boolean }
   | { type: 'SYSTEM_PANEL'; panel: SystemPanelType; label: string }
-  | { type: 'CALL_CONTACT'; name: string }
+  | { type: 'CALL_CONTACT'; name: string; phoneNumber?: string }
   | { type: 'SEND_SMS'; recipient: string; body: string }
   | { type: 'SEND_APP_MESSAGE'; app: SocialAppType; recipient: string; body: string }
   | { type: 'OPEN_APP'; appName: string; url: string }
@@ -194,7 +195,8 @@ export function createPersianRecognizer(callbacks: {
           },
         });
 
-        void novaNative.startListening(false).catch((err: unknown) => {
+        const { sttMode } = getUserSettings();
+        void novaNative.startListening({ preferOffline: sttMode === 'vosk', sttMode }).catch((err: unknown) => {
           const msg = err instanceof Error ? err.message : 'دسترسی میکروفون داده نشده';
           callbacks.onError(msg);
           finish();
@@ -351,21 +353,93 @@ function extractPersianDateTime(rawText: string, normalized: string): {
   };
 }
 
+function evaluateSafeArithmetic(tokens: string[]): number | null {
+  const nums: number[] = [];
+  const ops: string[] = [];
+  const prec: Record<string, number> = { '+': 1, '-': 1, '*': 2, '/': 2, '^': 3 };
+
+  const applyOp = (): boolean => {
+    const op = ops.pop();
+    const b = nums.pop();
+    const a = nums.pop();
+    if (!op || a === undefined || b === undefined) return false;
+    if (op === '+') nums.push(a + b);
+    else if (op === '-') nums.push(a - b);
+    else if (op === '*') nums.push(a * b);
+    else if (op === '/') {
+      if (b === 0) return false;
+      nums.push(a / b);
+    } else if (op === '^') {
+      nums.push(Math.pow(a, b));
+    }
+    return true;
+  };
+
+  for (const tok of tokens) {
+    if (/^\d+(?:\.\d+)?$/.test(tok)) {
+      nums.push(Number(tok));
+    } else if (tok in prec) {
+      while (
+        ops.length > 0 &&
+        ops[ops.length - 1] !== '^' &&
+        prec[ops[ops.length - 1]] >= prec[tok]
+      ) {
+        if (!applyOp()) return null;
+      }
+      ops.push(tok);
+    } else {
+      return null;
+    }
+  }
+
+  while (ops.length > 0) {
+    if (!applyOp()) return null;
+  }
+
+  if (nums.length !== 1 || !Number.isFinite(nums[0])) return null;
+  return Number(nums[0].toFixed(4).replace(/\.?0+$/, ''));
+}
+
 function tryCalculate(normalized: string): { expression: string; result: number } | null {
-  const m = normalized.match(
-    /(\d+(?:\.\d+)?)\s*(به اضافه|بعلاوه|\+|منهای|-|ضربدر|ضرب در|\*|تقسیم بر|\/)\s*(\d+(?:\.\d+)?)/
-  );
-  if (!m) return null;
-  const a = Number(m[1]);
-  const op = m[2];
-  const b = Number(m[3]);
-  let result = 0;
-  if (op === '+' || op.includes('اضافه') || op.includes('علاوه')) result = a + b;
-  else if (op === '-' || op.includes('منها')) result = a - b;
-  else if (op === '*' || op.includes('ضرب')) result = a * b;
-  else if ((op === '/' || op.includes('تقسیم')) && b !== 0) result = Number((a / b).toFixed(2));
-  else return null;
-  return { expression: `${a} ${op} ${b}`, result };
+  // 1. جذر / رادیکال (مثلاً: جذر ۱۶، رادیکال ۲۵)
+  const sqrtMatch = normalized.match(/(?:جذر|رادیکال)\s*(\d+(?:\.\d+)?)/);
+  if (sqrtMatch) {
+    const n = Number(sqrtMatch[1]);
+    if (n >= 0) {
+      const res = Number(Math.sqrt(n).toFixed(4).replace(/\.?0+$/, ''));
+      return { expression: `√${n}`, result: res };
+    }
+  }
+
+  // 2. درصد (مثلاً: ۲۰ درصد ۵۰۰، 15 درصد از 200)
+  const pctMatch = normalized.match(/(\d+(?:\.\d+)?)\s*درصد(?:\s*از)?\s*(\d+(?:\.\d+)?)/);
+  if (pctMatch) {
+    const p = Number(pctMatch[1]);
+    const base = Number(pctMatch[2]);
+    const res = Number(((p / 100) * base).toFixed(4).replace(/\.?0+$/, ''));
+    return { expression: `${p}% * ${base}`, result: res };
+  }
+
+  // 3. عبارت‌های چندمرحله‌ای (+، -، *، /، به توان)
+  let expr = normalized
+    .replace(/به اضافه|بعلاوه/g, ' + ')
+    .replace(/منهای/g, ' - ')
+    .replace(/ضربدر|ضرب در|ضرب/g, ' * ')
+    .replace(/تقسیم بر|تقسیم/g, ' / ')
+    .replace(/به توان|توان/g, ' ^ ')
+    .replace(/([+\-*/^])/g, ' $1 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const rawTokens = expr.split(' ').filter((t) => /^(\d+(?:\.\d+)?|[+\-*/^])$/.test(t));
+  if (rawTokens.length >= 3 && rawTokens.some((t) => t in { '+': 1, '-': 1, '*': 1, '/': 1, '^': 1 })) {
+    const result = evaluateSafeArithmetic(rawTokens);
+    if (result !== null) {
+      return { expression: rawTokens.join(' '), result };
+    }
+  }
+
+  return null;
 }
 
 interface SkillMatch {
@@ -493,9 +567,16 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
 
   if (/زنگ بزن|یه زنگ|تماس بگیر|شماره .* بگیر|^call\s+/.test(text)) {
     const callMatch = text.match(/(?:زنگ بزن به|تماس بگیر با|یه زنگ به|شماره|call|به)\s+(.+?)(?:\s+زنگ بزن|\s+تماس بگیر|\s+رو بگیر|\s+بگیر|\s+بزن)?$/);
+    const target = callMatch?.[1]?.trim() || 'مخاطب';
+    const digitsOnly = target.replace(/[\s-]/g, '');
+    const isDirectNumber = /^\+?\d{7,15}$/.test(digitsOnly);
     matches.push({
       confidence: 95,
-      intent: { type: 'CALL_CONTACT', name: callMatch?.[1]?.trim() || 'مخاطب' },
+      intent: {
+        type: 'CALL_CONTACT',
+        name: target,
+        phoneNumber: isDirectNumber ? digitsOnly : undefined,
+      },
     });
   }
 

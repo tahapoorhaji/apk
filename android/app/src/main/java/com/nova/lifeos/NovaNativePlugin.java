@@ -28,6 +28,8 @@ import com.getcapacitor.annotation.PermissionCallback;
 
 import com.nova.lifeos.voice.AndroidSpeechProvider;
 import com.nova.lifeos.voice.AndroidTtsProvider;
+import com.nova.lifeos.voice.SherpaTtsModelManager;
+import com.nova.lifeos.voice.SherpaTtsProvider;
 import com.nova.lifeos.voice.SpeechRecognitionProvider;
 import com.nova.lifeos.voice.TtsProvider;
 import com.nova.lifeos.voice.VoskModelManager;
@@ -55,7 +57,9 @@ public class NovaNativePlugin extends Plugin {
     private SpeechRecognitionProvider activeSpeechProvider;
     private VoskSpeechProvider voskProvider;
     private AndroidSpeechProvider androidSpeechProvider;
-    private TtsProvider ttsProvider;
+    private SherpaTtsProvider sherpaTtsProvider;
+    private AndroidTtsProvider androidTtsProvider;
+    private boolean wakeWordActive = false;
     private boolean torchEnabled = false;
 
     private static final Map<String, String[]> APP_ALIASES = new HashMap<>();
@@ -91,17 +95,24 @@ public class NovaNativePlugin extends Plugin {
     @Override
     public void load() {
         super.load();
-        ttsProvider = new AndroidTtsProvider(getContext());
+        androidTtsProvider = new AndroidTtsProvider(getContext());
+        sherpaTtsProvider = new SherpaTtsProvider(getContext());
         voskProvider = new VoskSpeechProvider(getContext());
         androidSpeechProvider = new AndroidSpeechProvider(getContext());
     }
 
     @Override
     protected void handleOnDestroy() {
+        wakeWordActive = false;
         if (voskProvider != null) voskProvider.destroy();
         if (androidSpeechProvider != null) androidSpeechProvider.destroy();
-        if (ttsProvider != null) ttsProvider.shutdown();
+        if (sherpaTtsProvider != null) sherpaTtsProvider.shutdown();
+        if (androidTtsProvider != null) androidTtsProvider.shutdown();
         super.handleOnDestroy();
+    }
+
+    private TtsProvider getActiveTts() {
+        return SherpaTtsModelManager.isInstalled(getContext()) ? sherpaTtsProvider : androidTtsProvider;
     }
 
     // ==================== 1. Decoupled Offline/Online Speech Recognition ====================
@@ -125,9 +136,12 @@ public class NovaNativePlugin extends Plugin {
     }
 
     private void startSpeechInternal(PluginCall call) {
-        boolean preferOffline = call.getBoolean("preferOffline", true);
+        wakeWordActive = false;
+        String sttMode = call.getString("sttMode", "auto");
+        boolean preferOffline = call.getBoolean("preferOffline", false);
         boolean voskReady = VoskModelManager.isModelInstalled(getContext());
-        activeSpeechProvider = voskReady ? voskProvider : androidSpeechProvider;
+        boolean useVosk = "vosk".equalsIgnoreCase(sttMode) && voskReady;
+        activeSpeechProvider = useVosk ? voskProvider : androidSpeechProvider;
 
         activeSpeechProvider.start(preferOffline, new SpeechRecognitionProvider.Listener() {
             @Override
@@ -177,15 +191,129 @@ public class NovaNativePlugin extends Plugin {
         call.resolve();
     }
 
+    // ==================== 1b. Offline Wake Word ("نوا") ====================
+
+    @PluginMethod
+    public void startWakeWord(PluginCall call) {
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            call.resolve();
+            return;
+        }
+        if (!VoskModelManager.isModelInstalled(getContext())) {
+            call.resolve();
+            return;
+        }
+        wakeWordActive = true;
+        runWakeWordLoop();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void stopWakeWord(PluginCall call) {
+        wakeWordActive = false;
+        if (voskProvider != null && activeSpeechProvider == voskProvider) {
+            voskProvider.stop();
+        }
+        call.resolve();
+    }
+
+    private void runWakeWordLoop() {
+        if (!wakeWordActive || voskProvider == null) return;
+        voskProvider.start(true, new SpeechRecognitionProvider.Listener() {
+            @Override
+            public void onState(String state) {
+                if ("ended".equals(state) && wakeWordActive) {
+                    runWakeWordLoop();
+                }
+            }
+
+            @Override
+            public void onPartial(String text) {
+                checkWakePhrase(text);
+            }
+
+            @Override
+            public void onResult(String text) {
+                if (!checkWakePhrase(text) && wakeWordActive) {
+                    runWakeWordLoop();
+                }
+            }
+
+            @Override
+            public void onError(int code, String message) {
+                // Ignore idle timeouts during wake word listening
+            }
+        });
+    }
+
+    private boolean checkWakePhrase(String raw) {
+        if (!wakeWordActive || raw == null) return false;
+        String norm = normalizeText(raw);
+        if (norm.contains("نوا") || norm.contains("هی نوا") || norm.contains("nova")) {
+            wakeWordActive = false;
+            voskProvider.stop();
+            JSObject ev = new JSObject();
+            ev.put("phrase", raw);
+            notifyListeners("wakeWordDetected", ev);
+            return true;
+        }
+        return false;
+    }
+
     // ==================== 2. Offline Model Manager ====================
 
     @PluginMethod
     public void getOfflineModelStatus(PluginCall call) {
+        TtsProvider tts = getActiveTts();
         JSObject ret = new JSObject();
         ret.put("voskInstalled", VoskModelManager.isModelInstalled(getContext()));
         ret.put("voskSizeMb", VoskModelManager.getInstalledSizeMb(getContext()));
-        ret.put("hasPersianTts", ttsProvider != null && ttsProvider.hasPersianVoice());
-        ret.put("ttsEngine", ttsProvider != null ? ttsProvider.getActiveEngineName() : "unknown");
+        ret.put("sherpaTtsInstalled", SherpaTtsModelManager.isInstalled(getContext()));
+        ret.put("sherpaTtsSizeMb", SherpaTtsModelManager.getInstalledSizeMb(getContext()));
+        ret.put("hasPersianTts", tts != null && tts.hasPersianVoice());
+        ret.put("ttsEngine", tts != null ? tts.getActiveEngineName() : "unknown");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void downloadPersianTtsModel(PluginCall call) {
+        String voice = call.getString("voice", "amir");
+        SherpaTtsModelManager.downloadAndInstall(getContext(), voice, new SherpaTtsModelManager.DownloadCallback() {
+            @Override
+            public void onProgress(int percent, long downloadedBytes, long totalBytes, String status) {
+                JSObject ev = new JSObject();
+                ev.put("progress", percent);
+                ev.put("downloadedBytes", downloadedBytes);
+                ev.put("totalBytes", totalBytes);
+                ev.put("status", status);
+                notifyListeners("ttsDownloadProgress", ev);
+            }
+
+            @Override
+            public void onComplete(boolean success, String message) {
+                if (success && sherpaTtsProvider != null) {
+                    sherpaTtsProvider.resetModel();
+                }
+                JSObject ret = new JSObject();
+                ret.put("success", success);
+                ret.put("message", message);
+                if (success) {
+                    call.resolve(ret);
+                } else {
+                    call.reject(message);
+                }
+            }
+        });
+    }
+
+    @PluginMethod
+    public void deletePersianTtsModel(PluginCall call) {
+        if (sherpaTtsProvider != null) {
+            sherpaTtsProvider.resetModel();
+        }
+        boolean deleted = SherpaTtsModelManager.deleteModel(getContext());
+        JSObject ret = new JSObject();
+        ret.put("deleted", deleted);
         call.resolve(ret);
     }
 
@@ -233,17 +361,17 @@ public class NovaNativePlugin extends Plugin {
     @PluginMethod
     public void speak(PluginCall call) {
         String text = call.getString("text", "");
-        if (ttsProvider != null && text != null && !text.trim().isEmpty()) {
-            ttsProvider.speak(text);
+        TtsProvider tts = getActiveTts();
+        if (tts != null && text != null && !text.trim().isEmpty()) {
+            tts.speak(text);
         }
         call.resolve();
     }
 
     @PluginMethod
     public void stopSpeaking(PluginCall call) {
-        if (ttsProvider != null) {
-            ttsProvider.stop();
-        }
+        if (sherpaTtsProvider != null) sherpaTtsProvider.stop();
+        if (androidTtsProvider != null) androidTtsProvider.stop();
         call.resolve();
     }
 
@@ -458,14 +586,11 @@ public class NovaNativePlugin extends Plugin {
         String body = call.getString("body", "");
 
         try {
+            String intlPhone = formatInternationalPhone(number);
             if ("whatsapp".equals(app)) {
                 NovaAccessibilityService.armForPackage("com.whatsapp");
-                String cleanPhone = number != null ? number.replaceAll("[^0-9]", "") : "";
-                if (cleanPhone.startsWith("0")) {
-                    cleanPhone = "98" + cleanPhone.substring(1);
-                }
-                if (!cleanPhone.isEmpty()) {
-                    Uri uri = Uri.parse("https://wa.me/" + cleanPhone + "?text=" + Uri.encode(body != null ? body : ""));
+                if (!intlPhone.isEmpty()) {
+                    Uri uri = Uri.parse("https://wa.me/" + intlPhone + "?text=" + Uri.encode(body != null ? body : ""));
                     Intent intent = new Intent(Intent.ACTION_VIEW, uri);
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     getContext().startActivity(intent);
@@ -474,7 +599,15 @@ public class NovaNativePlugin extends Plugin {
                 }
             } else if ("telegram".equals(app)) {
                 NovaAccessibilityService.armForPackage("org.telegram.messenger");
-                launchShareToPackage("org.telegram.messenger", body);
+                if (!intlPhone.isEmpty() && (body == null || body.trim().isEmpty())) {
+                    Uri uri = Uri.parse("https://t.me/+" + intlPhone);
+                    Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                    intent.setPackage("org.telegram.messenger");
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    getContext().startActivity(intent);
+                } else {
+                    launchShareToPackage("org.telegram.messenger", body);
+                }
             } else if ("eitaa".equals(app)) {
                 NovaAccessibilityService.armForPackage("ir.eitaa.messenger");
                 launchShareToPackage("ir.eitaa.messenger", body);
@@ -488,6 +621,18 @@ public class NovaNativePlugin extends Plugin {
             ret.put("launched", false);
             call.resolve(ret);
         }
+    }
+
+    private String formatInternationalPhone(String number) {
+        if (number == null) return "";
+        String clean = number.replaceAll("[^0-9]", "");
+        if (clean.isEmpty()) return "";
+        if (clean.startsWith("00")) {
+            clean = clean.substring(2);
+        } else if (clean.startsWith("0")) {
+            clean = "98" + clean.substring(1);
+        }
+        return clean;
     }
 
     private void launchShareToPackage(String packageName, String body) {
@@ -828,8 +973,18 @@ public class NovaNativePlugin extends Plugin {
         if (query.equals(target)) return 1.0;
         if (target.contains(query) || query.contains(target)) return 0.9;
 
+        // جبران افتادن مصوت/حرف اول در Vosk (مثلاً «سی» -> «اسی» / «آسی»)
+        String qNoLead = stripLeadingVowel(query);
+        String tNoLead = stripLeadingVowel(target);
+        if (!qNoLead.isEmpty() && qNoLead.equals(tNoLead)) return 0.88;
+
         double dice = diceSimilarity(query, target);
         double lev = levenshteinSimilarity(query.replace(" ", ""), target.replace(" ", ""));
+        double levNoLead = levenshteinSimilarity(qNoLead.replace(" ", ""), tNoLead.replace(" ", ""));
+
+        // برای نام‌های کوتاه (۲ تا ۴ حرفی) فاصله لوناشتاین <= ۱ امتیاز بالا می‌گیرد
+        int rawDist = levenshteinDistance(query.replace(" ", ""), target.replace(" ", ""));
+        double shortBonus = (query.length() >= 2 && query.length() <= 4 && rawDist <= 1) ? 0.82 : 0;
 
         String[] tokens = query.split(" ");
         int tokenHits = 0;
@@ -837,13 +992,23 @@ public class NovaNativePlugin extends Plugin {
             if (t.length() > 1 && target.contains(t)) tokenHits++;
         }
         double tokenScore = tokens.length > 0 ? (double) tokenHits / tokens.length : 0;
-        return Math.max(Math.max(dice, lev), tokenScore * 0.85);
+        return Math.max(Math.max(Math.max(dice, lev), Math.max(levNoLead * 0.92, shortBonus)), tokenScore * 0.85);
     }
 
-    private double levenshteinSimilarity(String a, String b) {
+    private String stripLeadingVowel(String s) {
+        if (s == null || s.isEmpty()) return "";
+        char c = s.charAt(0);
+        if (c == 'ا' || c == 'آ' || c == 'ع' || c == 'a' || c == 'e' || c == 'o') {
+            return s.substring(1).trim();
+        }
+        return s;
+    }
+
+    private int levenshteinDistance(String a, String b) {
         int n = a.length();
         int m = b.length();
-        if (n == 0 || m == 0) return 0;
+        if (n == 0) return m;
+        if (m == 0) return n;
         int[] prev = new int[m + 1];
         int[] curr = new int[m + 1];
         for (int j = 0; j <= m; j++) prev[j] = j;
@@ -857,7 +1022,14 @@ public class NovaNativePlugin extends Plugin {
             prev = curr;
             curr = tmp;
         }
-        int dist = prev[m];
+        return prev[m];
+    }
+
+    private double levenshteinSimilarity(String a, String b) {
+        int n = a.length();
+        int m = b.length();
+        if (n == 0 || m == 0) return 0;
+        int dist = levenshteinDistance(a, b);
         return 1.0 - ((double) dist / Math.max(n, m));
     }
 

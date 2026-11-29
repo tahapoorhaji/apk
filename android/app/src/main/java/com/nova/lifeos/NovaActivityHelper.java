@@ -94,4 +94,12 @@ final class NovaActivityHelper {
 
         ViewCompat.requestApplyInsets(webView);
     }
+
+    static void refreshInsets(BridgeActivity activity) {
+        if (activity.getBridge() == null || activity.getBridge().getWebView() == null) {
+            return;
+        }
+        final WebView webView = activity.getBridge().getWebView();
+        webView.post(() -> ViewCompat.requestApplyInsets(webView));
+    }
 }

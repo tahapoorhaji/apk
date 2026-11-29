@@ -16,9 +16,13 @@ const ALL_PAGES: NovaPage[] = ['DASHBOARD', 'FOCUS', 'PROJECTS', 'CALENDAR'];
 export function App() {
   const { isReady, isLoading, error, activePage, init } = useNovaStore();
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantAutoListen, setAssistantAutoListen] = useState(false);
   const [mountedPages, setMountedPages] = useState<Set<NovaPage>>(() => new Set(['DASHBOARD']));
   const [reducedAnimations, setReducedAnimations] = useState<boolean>(
     () => getUserSettings().reducedAnimations
+  );
+  const [wakeWordEnabled, setWakeWordEnabled] = useState<boolean>(
+    () => getUserSettings().wakeWordEnabled
   );
   const [isOverlayMode, setIsOverlayMode] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.location.search.includes('mode=assist')
@@ -29,8 +33,28 @@ export function App() {
   }, [init]);
 
   useEffect(() => {
-    return subscribeUserSettings((s) => setReducedAnimations(s.reducedAnimations));
+    return subscribeUserSettings((s) => {
+      setReducedAnimations(s.reducedAnimations);
+      setWakeWordEnabled(s.wakeWordEnabled);
+    });
   }, []);
+
+  // بیدارباش صوتی آفلاین («هی نوا»)
+  useEffect(() => {
+    if (!wakeWordEnabled || isOverlayMode || assistantOpen) {
+      void novaNative.stopWakeWord();
+      return;
+    }
+    void novaNative.startWakeWord();
+    const unsub = novaNative.addWakeWordListener(() => {
+      setAssistantAutoListen(true);
+      setAssistantOpen(true);
+    });
+    return () => {
+      unsub();
+      void novaNative.stopWakeWord();
+    };
+  }, [wakeWordEnabled, isOverlayMode, assistantOpen]);
 
   // Lazy-mount each tab once on first visit, then keep alive for 60fps switching
   useEffect(() => {
@@ -121,7 +145,11 @@ export function App() {
 
       <NovaAssistantIsland
         isOpen={assistantOpen}
-        onClose={() => setAssistantOpen(false)}
+        autoListen={assistantAutoListen}
+        onClose={() => {
+          setAssistantOpen(false);
+          setAssistantAutoListen(false);
+        }}
       />
 
       {ALL_PAGES.map((page) => {

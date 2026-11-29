@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Download, Settings, Trash2, Volume2, X } from 'lucide-react';
+import { Download, Mic, Settings, Trash2, Volume2, X, Zap } from 'lucide-react';
 import { novaNative, type OfflineModelStatus } from '../../../platform/android/novaNative';
 import { speakPersian } from '../../../platform/speech/voiceAssistant';
 import {
   getUserSettings,
   updateUserSettings,
+  type SttMode,
   type UserSettings,
 } from '../../../platform/settings/userSettings';
 
@@ -16,9 +17,15 @@ interface SettingsModalProps {
 export function SettingsModal({ onClose }: SettingsModalProps) {
   const [settings, setSettings] = useState<UserSettings>(() => getUserSettings());
   const [modelStatus, setModelStatus] = useState<OfflineModelStatus | null>(null);
-  const [downloading, setDownloading] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [statusMessage, setStatusMessage] = useState('');
+
+  const [downloadingStt, setDownloadingStt] = useState(false);
+  const [sttProgress, setSttProgress] = useState(0);
+  const [sttMessage, setSttMessage] = useState('');
+
+  const [downloadingTts, setDownloadingTts] = useState(false);
+  const [ttsProgress, setTtsProgress] = useState(0);
+  const [ttsMessage, setTtsMessage] = useState('');
+  const [ttsVoice, setTtsVoice] = useState<'amir' | 'gyro'>('amir');
 
   const refreshStatus = async () => {
     const s = await novaNative.getOfflineModelStatus();
@@ -27,46 +34,91 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
 
   useEffect(() => {
     void refreshStatus();
-    const unsub = novaNative.addModelProgressListener((ev) => {
-      setProgress(ev.progress);
-      if (ev.status === 'extracting') setStatusMessage('در حال استخراج فایل‌های مدل...');
-      else if (ev.status === 'downloading') setStatusMessage(`در حال دانلود (${ev.progress}%)...`);
+    const unsubStt = novaNative.addModelProgressListener((ev) => {
+      setSttProgress(ev.progress);
+      if (ev.status === 'extracting') setSttMessage('در حال استخراج مدل گفتار...');
+      else if (ev.status === 'downloading') setSttMessage(`در حال دانلود (${ev.progress}%)...`);
       else if (ev.status === 'ready') {
-        setStatusMessage('مدل آفلاین فارسی با موفقیت نصب شد.');
-        setDownloading(false);
+        setSttMessage('مدل آفلاین فارسی با موفقیت نصب شد.');
+        setDownloadingStt(false);
         void refreshStatus();
       }
     });
-    return unsub;
+    const unsubTts = novaNative.addTtsProgressListener((ev) => {
+      setTtsProgress(ev.progress);
+      if (ev.status === 'extracting') setTtsMessage('در حال استخراج صدای فارسی...');
+      else if (ev.status === 'downloading') setTtsMessage(`در حال دانلود صدا (${ev.progress}%)...`);
+      else if (ev.status === 'ready') {
+        setTtsMessage('صدای فارسی آفلاین آماده است!');
+        setDownloadingTts(false);
+        void refreshStatus();
+      }
+    });
+    return () => {
+      unsubStt();
+      unsubTts();
+    };
   }, []);
 
   const handleDownloadVosk = async () => {
     if (!novaNative.isAvailable()) {
-      setStatusMessage('دانلود مدل آفلاین فقط روی نسخه اندروید فعال است.');
+      setSttMessage('دانلود مدل آفلاین فقط روی نسخه اندروید فعال است.');
       return;
     }
-    setDownloading(true);
-    setProgress(0);
-    setStatusMessage('در حال اتصال به سرور...');
+    setDownloadingStt(true);
+    setSttProgress(0);
+    setSttMessage('در حال اتصال به سرور...');
     try {
       const res = await novaNative.downloadVoskPersianModel();
-      setStatusMessage(res.message);
+      setSttMessage(res.message);
     } catch (e) {
-      setStatusMessage(e instanceof Error ? e.message : 'خطا در دانلود مدل');
+      setSttMessage(e instanceof Error ? e.message : 'خطا در دانلود مدل');
     } finally {
-      setDownloading(false);
+      setDownloadingStt(false);
       void refreshStatus();
     }
   };
 
   const handleDeleteVosk = async () => {
     await novaNative.deleteOfflineModels();
-    setStatusMessage('مدل آفلاین حذف شد.');
+    setSttMessage('مدل Vosk حذف شد.');
     await refreshStatus();
   };
 
-  const toggleSetting = (key: keyof UserSettings) => {
+  const handleDownloadTts = async () => {
+    if (!novaNative.isAvailable()) {
+      setTtsMessage('دانلود صدای فارسی فقط روی نسخه اندروید فعال است.');
+      return;
+    }
+    setDownloadingTts(true);
+    setTtsProgress(0);
+    setTtsMessage('در حال اتصال به سرور...');
+    try {
+      const res = await novaNative.downloadPersianTtsModel(ttsVoice);
+      setTtsMessage(res.message);
+    } catch (e) {
+      setTtsMessage(e instanceof Error ? e.message : 'خطا در دانلود صدا');
+    } finally {
+      setDownloadingTts(false);
+      void refreshStatus();
+    }
+  };
+
+  const handleDeleteTts = async () => {
+    await novaNative.deletePersianTtsModel();
+    setTtsMessage('صدای آفلاین حذف شد.');
+    await refreshStatus();
+  };
+
+  const toggleSetting = (
+    key: 'hapticsEnabled' | 'reducedAnimations' | 'instantMode' | 'wakeWordEnabled'
+  ) => {
     const next = updateUserSettings({ [key]: !settings[key] });
+    setSettings(next);
+  };
+
+  const setSttMode = (sttMode: SttMode) => {
+    const next = updateUserSettings({ sttMode });
     setSettings(next);
   };
 
@@ -88,101 +140,191 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
       >
         <div className="modal-header">
           <div className="nova-brand-row">
-            <Settings size={18} color="var(--emerald-primary)" />
-            <span className="modal-title">تنظیمات و مدل‌های آفلاین</span>
+            <Settings size={18} color="var(--gold-metallic)" />
+            <span className="modal-title">تنظیمات و موتورهای هوشمند</span>
           </div>
           <button className="icon-btn" onClick={onClose}>
             <X size={16} />
           </button>
         </div>
 
-        {/* 1. Vosk Offline STT */}
+        {/* 1. Hybrid STT Mode & Vosk Offline STT */}
         <div className="surface-card" style={{ padding: 14, gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <strong style={{ fontSize: '0.88rem' }}>تشخیص گفتار ۱۰۰٪ آفلاین (Vosk فارسی)</strong>
+            <strong style={{ fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Mic size={15} color="var(--emerald-primary)" />
+              تشخیص گفتار (STT هیبریدی)
+            </strong>
             <span className="assistant-state-badge">
-              {modelStatus?.voskInstalled ? `نصب‌شده (${modelStatus.voskSizeMb} MB)` : 'نصب‌نشده'}
+              {modelStatus?.voskInstalled ? `Vosk (${modelStatus.voskSizeMb} MB)` : 'سیستمی'}
             </span>
           </div>
-          <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-            مدل سبک فارسی (~۵۳ مگابایت) برای کارکرد دستیار صوتی بدون نیاز به اینترنت.
-          </p>
 
-          {downloading && (
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              className={`prio-pill ${settings.sttMode === 'auto' ? 'active' : ''}`}
+              style={{ flex: 1 }}
+              onClick={() => setSttMode('auto')}
+            >
+              هوشمند (آنلاین/آفلاین گوشی)
+            </button>
+            <button
+              className={`prio-pill ${settings.sttMode === 'vosk' ? 'active' : ''}`}
+              style={{ flex: 1 }}
+              onClick={() => setSttMode('vosk')}
+            >
+              Vosk ۱۰۰٪ آفلاین
+            </button>
+          </div>
+
+          {downloadingStt && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div className="nova-progress-track">
                 <div
                   className="nova-progress-fill"
-                  style={{ width: `${Math.max(4, progress)}%`, transition: 'width 200ms ease' }}
+                  style={{ width: `${Math.max(4, sttProgress)}%`, transition: 'width 200ms ease' }}
                 />
               </div>
-              <span style={{ fontSize: '0.74rem', color: 'var(--emerald-primary)' }}>{statusMessage}</span>
+              <span style={{ fontSize: '0.74rem', color: 'var(--emerald-primary)' }}>{sttMessage}</span>
             </div>
           )}
 
-          {!downloading && statusMessage && (
-            <span style={{ fontSize: '0.75rem', color: 'var(--gold-metallic)' }}>{statusMessage}</span>
+          {!downloadingStt && sttMessage && (
+            <span style={{ fontSize: '0.75rem', color: 'var(--gold-metallic)' }}>{sttMessage}</span>
           )}
 
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               className="btn-emerald"
-              style={{ padding: '9px 12px', fontSize: '0.82rem' }}
-              disabled={downloading}
+              style={{ padding: '9px 12px', fontSize: '0.8rem' }}
+              disabled={downloadingStt}
               onClick={() => void handleDownloadVosk()}
             >
               <Download size={15} />
-              <span>{modelStatus?.voskInstalled ? 'بروزرسانی مدل' : 'دانلود مدل فارسی (~53MB)'}</span>
+              <span>{modelStatus?.voskInstalled ? 'بروزرسانی Vosk' : 'دانلود مدل Vosk فارسی (~53MB)'}</span>
             </button>
             {modelStatus?.voskInstalled && (
               <button
                 className="icon-btn danger"
-                style={{ width: 40, height: 40 }}
+                style={{ width: 38, height: 38 }}
                 onClick={() => void handleDeleteVosk()}
-                title="حذف مدل"
+                title="حذف مدل Vosk"
               >
-                <Trash2 size={16} />
+                <Trash2 size={15} />
               </button>
             )}
           </div>
         </div>
 
-        {/* 2. Offline Persian TTS */}
+        {/* 2. Built-in Offline Persian TTS (Sherpa-ONNX Piper) */}
         <div className="surface-card" style={{ padding: 14, gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <strong style={{ fontSize: '0.88rem' }}>موتور گفتار فارسی (TTS)</strong>
+            <strong style={{ fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Volume2 size={15} color="var(--gold-metallic)" />
+              صدای فارسی داخلی آفلاین
+            </strong>
             <span className="assistant-state-badge">
-              {modelStatus?.hasPersianTts ? 'صدای فارسی فعال' : 'پیش‌فرض سیستم'}
+              {modelStatus?.sherpaTtsInstalled
+                ? `نصب‌شده (${modelStatus.sherpaTtsSizeMb} MB)`
+                : modelStatus?.hasPersianTts
+                  ? 'TTS گوشی'
+                  : 'نیاز به دانلود'}
             </span>
           </div>
-          <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-            موتور فعلی: {modelStatus?.ttsEngine || 'پیش‌فرض اندروید'} — برای صدای فارسی آفلاین با کیفیت بالا می‌توانید موتورهای Sherpa-ONNX (مدل‌های fa_IR-amir / fa_IR-gyro) یا eSpeak-NG را در تنظیمات TTS گوشی فعال کنید.
-          </p>
+
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              className={`prio-pill ${ttsVoice === 'amir' ? 'active' : ''}`}
+              style={{ flex: 1 }}
+              onClick={() => setTtsVoice('amir')}
+            >
+              صدای امیر (Amir)
+            </button>
+            <button
+              className={`prio-pill ${ttsVoice === 'gyro' ? 'active' : ''}`}
+              style={{ flex: 1 }}
+              onClick={() => setTtsVoice('gyro')}
+            >
+              صدای جایرو (Gyro)
+            </button>
+          </div>
+
+          {downloadingTts && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="nova-progress-track">
+                <div
+                  className="nova-progress-fill"
+                  style={{ width: `${Math.max(4, ttsProgress)}%`, transition: 'width 200ms ease' }}
+                />
+              </div>
+              <span style={{ fontSize: '0.74rem', color: 'var(--gold-metallic)' }}>{ttsMessage}</span>
+            </div>
+          )}
+
+          {!downloadingTts && ttsMessage && (
+            <span style={{ fontSize: '0.75rem', color: 'var(--gold-metallic)' }}>{ttsMessage}</span>
+          )}
+
           <div style={{ display: 'flex', gap: 8 }}>
             <button
-              className="btn-gold-outline"
-              style={{ flex: 1, padding: '9px 12px', fontSize: '0.82rem' }}
-              onClick={() => speakPersian('سلام! من دستیار هوشمند نوا هستم و آماده‌ام.')}
+              className="btn-emerald"
+              style={{ padding: '9px 12px', fontSize: '0.8rem' }}
+              disabled={downloadingTts}
+              onClick={() => void handleDownloadTts()}
             >
-              <Volume2 size={15} />
-              <span>تست صدای فارسی</span>
+              <Download size={15} />
+              <span>
+                {modelStatus?.sherpaTtsInstalled
+                  ? 'تغییر / بروزرسانی صدا'
+                  : 'دانلود صدای فارسی آفلاین'}
+              </span>
             </button>
-            {novaNative.isAvailable() && (
+            <button
+              className="btn-gold-outline"
+              style={{ padding: '9px 12px', fontSize: '0.8rem' }}
+              onClick={() => speakPersian('سلام! من دستیار هوشمند نوا هستم و صدای فارسی من فعال است.')}
+            >
+              تست صدا
+            </button>
+            {modelStatus?.sherpaTtsInstalled && (
               <button
-                className="btn-ghost"
-                style={{ fontSize: '0.8rem' }}
-                onClick={() => void novaNative.openSystemPanel('tts')}
+                className="icon-btn danger"
+                style={{ width: 38, height: 38 }}
+                onClick={() => void handleDeleteTts()}
+                title="حذف صدای آفلاین"
               >
-                تنظیمات TTS
+                <Trash2 size={15} />
               </button>
             )}
           </div>
         </div>
 
-        {/* 3. UX & Performance Toggles */}
+        {/* 3. Instant Mode, Wake Word & UX */}
         <div className="surface-card" style={{ padding: 14, gap: 10 }}>
-          <strong style={{ fontSize: '0.88rem' }}>تجربه کاربری و عملکرد</strong>
-          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.84rem', cursor: 'pointer' }}>
+          <strong style={{ fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Zap size={15} color="var(--gold-metallic)" />
+            هوشمندی بدون دخالت دست و عملکرد
+          </strong>
+
+          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.83rem', cursor: 'pointer' }}>
+            <span>حالت اجرای فوری (تماس و پیامک بی‌درنگ)</span>
+            <input
+              type="checkbox"
+              checked={settings.instantMode}
+              onChange={() => toggleSetting('instantMode')}
+            />
+          </label>
+
+          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.83rem', cursor: 'pointer' }}>
+            <span>بیدارباش صوتی («هی نوا» با مدل آفلاین)</span>
+            <input
+              type="checkbox"
+              checked={settings.wakeWordEnabled}
+              onChange={() => toggleSetting('wakeWordEnabled')}
+            />
+          </label>
+
+          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.83rem', cursor: 'pointer' }}>
             <span>لرزش لمسی (Haptics)</span>
             <input
               type="checkbox"
@@ -190,7 +332,8 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
               onChange={() => toggleSetting('hapticsEnabled')}
             />
           </label>
-          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.84rem', cursor: 'pointer' }}>
+
+          <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.83rem', cursor: 'pointer' }}>
             <span>کاهش انیمیشن‌ها (Reduced Motion)</span>
             <input
               type="checkbox"

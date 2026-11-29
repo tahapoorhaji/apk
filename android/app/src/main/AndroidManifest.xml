@@ -36,6 +36,7 @@
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
             android:exported="true">
 
             <intent-filter>
@@ -49,8 +50,11 @@
             android:name=".AssistActivity"
             android:label="دستیار NOVA"
             android:theme="@style/AppTheme.Translucent"
-            android:launchMode="singleTop"
+            android:taskAffinity="com.nova.lifeos.assist"
+            android:launchMode="singleInstance"
             android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:windowSoftInputMode="adjustResize"
             android:exported="true">
 
             <intent-filter>

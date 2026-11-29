@@ -10,4 +10,18 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         NovaActivityHelper.configureWebView(this);
     }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        NovaActivityHelper.refreshInsets(this);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            NovaActivityHelper.refreshInsets(this);
+        }
+    }
 }

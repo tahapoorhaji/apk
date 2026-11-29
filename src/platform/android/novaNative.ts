@@ -24,6 +24,8 @@ export interface ModelDownloadProgressEvent {
 export interface OfflineModelStatus {
   voskInstalled: boolean;
   voskSizeMb: number;
+  sherpaTtsInstalled: boolean;
+  sherpaTtsSizeMb: number;
   hasPersianTts: boolean;
   ttsEngine: string;
 }
@@ -68,11 +70,15 @@ export type SystemPanelType = 'wifi' | 'internet' | 'volume' | 'bluetooth' | 'se
 export type SocialAppType = 'whatsapp' | 'telegram' | 'eitaa';
 
 export interface NovaNativePlugin {
-  startListening(options?: { preferOffline?: boolean }): Promise<{ provider?: string }>;
+  startListening(options?: { preferOffline?: boolean; sttMode?: 'auto' | 'vosk' }): Promise<{ provider?: string }>;
   stopListening(): Promise<void>;
+  startWakeWord(): Promise<void>;
+  stopWakeWord(): Promise<void>;
   getOfflineModelStatus(): Promise<OfflineModelStatus>;
   downloadVoskPersianModel(): Promise<{ success: boolean; message: string }>;
   deleteOfflineModels(): Promise<{ deleted: boolean }>;
+  downloadPersianTtsModel(options?: { voice?: 'amir' | 'gyro' }): Promise<{ success: boolean; message: string }>;
+  deletePersianTtsModel(): Promise<{ deleted: boolean }>;
   speak(options: { text: string }): Promise<void>;
   stopSpeaking(): Promise<void>;
   lookupContact(options: { name: string }): Promise<ContactLookupResult>;
@@ -116,6 +122,14 @@ export interface NovaNativePlugin {
     eventName: 'modelDownloadProgress',
     listenerFunc: (event: ModelDownloadProgressEvent) => void
   ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'ttsDownloadProgress',
+    listenerFunc: (event: ModelDownloadProgressEvent) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'wakeWordDetected',
+    listenerFunc: (event: { phrase: string }) => void
+  ): Promise<PluginListenerHandle>;
 }
 
 const NovaNative = registerPlugin<NovaNativePlugin>('NovaNative');
@@ -126,9 +140,9 @@ export const isAndroidNative = (): boolean =>
 export const novaNative = {
   isAvailable: isAndroidNative,
 
-  async startListening(preferOffline = true): Promise<void> {
+  async startListening(options?: { preferOffline?: boolean; sttMode?: 'auto' | 'vosk' }): Promise<void> {
     if (!isAndroidNative()) return;
-    await NovaNative.startListening({ preferOffline });
+    await NovaNative.startListening(options ?? { preferOffline: false, sttMode: 'auto' });
   },
 
   async stopListening(): Promise<void> {
@@ -136,11 +150,23 @@ export const novaNative = {
     await NovaNative.stopListening();
   },
 
+  async startWakeWord(): Promise<void> {
+    if (!isAndroidNative()) return;
+    await NovaNative.startWakeWord();
+  },
+
+  async stopWakeWord(): Promise<void> {
+    if (!isAndroidNative()) return;
+    await NovaNative.stopWakeWord();
+  },
+
   async getOfflineModelStatus(): Promise<OfflineModelStatus> {
     if (!isAndroidNative()) {
       return {
         voskInstalled: false,
         voskSizeMb: 0,
+        sherpaTtsInstalled: false,
+        sherpaTtsSizeMb: 0,
         hasPersianTts: false,
         ttsEngine: 'web-speech',
       };
@@ -158,6 +184,19 @@ export const novaNative = {
   async deleteOfflineModels(): Promise<boolean> {
     if (!isAndroidNative()) return false;
     const res = await NovaNative.deleteOfflineModels();
+    return Boolean(res?.deleted);
+  },
+
+  async downloadPersianTtsModel(voice: 'amir' | 'gyro' = 'amir'): Promise<{ success: boolean; message: string }> {
+    if (!isAndroidNative()) {
+      return { success: false, message: 'فقط روی اندروید در دسترس است.' };
+    }
+    return NovaNative.downloadPersianTtsModel({ voice });
+  },
+
+  async deletePersianTtsModel(): Promise<boolean> {
+    if (!isAndroidNative()) return false;
+    const res = await NovaNative.deletePersianTtsModel();
     return Boolean(res?.deleted);
   },
 
@@ -247,6 +286,38 @@ export const novaNative = {
     let handle: PluginListenerHandle | null = null;
     void NovaNative.addListener('modelDownloadProgress', (ev) => {
       if (active) handler(ev);
+    }).then((h) => {
+      if (active) handle = h;
+      else void h.remove();
+    });
+    return () => {
+      active = false;
+      void handle?.remove();
+    };
+  },
+
+  addTtsProgressListener(handler: (ev: ModelDownloadProgressEvent) => void): () => void {
+    if (!isAndroidNative()) return () => {};
+    let active = true;
+    let handle: PluginListenerHandle | null = null;
+    void NovaNative.addListener('ttsDownloadProgress', (ev) => {
+      if (active) handler(ev);
+    }).then((h) => {
+      if (active) handle = h;
+      else void h.remove();
+    });
+    return () => {
+      active = false;
+      void handle?.remove();
+    };
+  },
+
+  addWakeWordListener(handler: (phrase: string) => void): () => void {
+    if (!isAndroidNative()) return () => {};
+    let active = true;
+    let handle: PluginListenerHandle | null = null;
+    void NovaNative.addListener('wakeWordDetected', (ev) => {
+      if (active) handler(ev?.phrase || 'نوا');
     }).then((h) => {
       if (active) handle = h;
       else void h.remove();

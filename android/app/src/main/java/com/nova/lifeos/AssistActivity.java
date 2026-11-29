@@ -33,7 +33,16 @@ public class AssistActivity extends BridgeActivity {
         super.onResume();
         if (this.bridge != null && this.bridge.getWebView() != null) {
             this.bridge.getWebView().setBackgroundColor(Color.TRANSPARENT);
+            NovaActivityHelper.refreshInsets(this);
             triggerAssistOverlay();
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            NovaActivityHelper.refreshInsets(this);
         }
     }
 
