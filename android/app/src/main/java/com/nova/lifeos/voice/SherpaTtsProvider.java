@@ -38,23 +38,20 @@ public class SherpaTtsProvider implements TtsProvider {
         File espeak = new File(dir, "espeak-ng-data");
         if (onnx == null) return;
 
-        OfflineTtsVitsModelConfig vitsConfig = OfflineTtsVitsModelConfig.builder()
-            .setModel(onnx.getAbsolutePath())
-            .setTokens(tokens.getAbsolutePath())
-            .setDataDir(espeak.getAbsolutePath())
-            .build();
+        OfflineTtsVitsModelConfig vitsConfig = new OfflineTtsVitsModelConfig();
+        vitsConfig.setModel(onnx.getAbsolutePath());
+        vitsConfig.setTokens(tokens.getAbsolutePath());
+        vitsConfig.setDataDir(espeak.getAbsolutePath());
 
-        OfflineTtsModelConfig modelConfig = OfflineTtsModelConfig.builder()
-            .setVits(vitsConfig)
-            .setNumThreads(2)
-            .setDebug(false)
-            .build();
+        OfflineTtsModelConfig modelConfig = new OfflineTtsModelConfig();
+        modelConfig.setVits(vitsConfig);
+        modelConfig.setNumThreads(2);
+        modelConfig.setDebug(false);
 
-        OfflineTtsConfig config = OfflineTtsConfig.builder()
-            .setModel(modelConfig)
-            .build();
+        OfflineTtsConfig config = new OfflineTtsConfig();
+        config.setModel(modelConfig);
 
-        offlineTts = new OfflineTts(config);
+        offlineTts = new OfflineTts(null, config);
     }
 
     @Override
