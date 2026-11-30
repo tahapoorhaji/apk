@@ -941,3 +941,145 @@
   overflow: hidden;
   visibility: hidden;
 }
+
+/* --- NOVA OS v8.0: AI Hub, Drawer & Live Island Music Pill --- */
+.hub-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 2px 10px;
+}
+
+.hub-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--emerald-primary);
+  box-shadow: 0 0 10px var(--emerald-primary);
+}
+
+.hub-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 20px;
+}
+
+.hub-bubble {
+  max-width: 88%;
+  padding: 12px 14px;
+  border-radius: 18px;
+  contain: layout style paint;
+}
+
+.hub-bubble.user {
+  align-self: flex-start;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(6, 95, 70, 0.28));
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  border-bottom-right-radius: 6px;
+}
+
+.hub-bubble.nova {
+  align-self: flex-end;
+  background: rgba(15, 20, 30, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-top: 1px solid rgba(212, 175, 55, 0.32);
+  border-bottom-left-radius: 6px;
+}
+
+.hub-command-dock {
+  position: fixed;
+  bottom: calc(var(--safe-bottom) + 12px);
+  left: 50%;
+  transform: translate3d(-50%, 0, 0);
+  width: calc(100% - 28px);
+  max-width: 492px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 65;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.hub-chips-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.hub-chips-row::-webkit-scrollbar { display: none; }
+
+.hub-command-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 999px;
+}
+
+.drawer-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.62);
+  z-index: 140;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.nova-drawer {
+  width: 82%;
+  max-width: 320px;
+  height: 100%;
+  padding: calc(var(--safe-top) + 16px) 16px calc(var(--safe-bottom) + 16px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-radius: 0 24px 24px 0;
+  will-change: transform;
+}
+
+.drawer-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  text-align: right;
+}
+
+.drawer-item.active {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.32);
+}
+
+.music-island-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: var(--radius-full);
+  background: rgba(10, 14, 22, 0.92);
+  cursor: pointer;
+  max-width: 280px;
+  will-change: transform, opacity;
+}
+
+.music-eq {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+
+.music-eq-bar {
+  width: 3px;
+  height: 12px;
+  border-radius: 99px;
+  background: var(--emerald-primary);
+}

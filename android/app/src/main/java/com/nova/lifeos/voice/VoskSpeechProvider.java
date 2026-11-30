@@ -1,14 +1,18 @@
 package com.nova.lifeos.voice;
 
 import android.content.Context;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.AutomaticGainControl;
+import android.media.audiofx.NoiseSuppressor;
 import android.os.Handler;
 import android.os.Looper;
 
 import org.json.JSONObject;
 import org.vosk.Model;
 import org.vosk.Recognizer;
-import org.vosk.android.RecognitionListener;
-import org.vosk.android.SpeechService;
 
 import java.io.File;
 import java.util.concurrent.ExecutorService;
@@ -16,6 +20,7 @@ import java.util.concurrent.Executors;
 
 public class VoskSpeechProvider implements SpeechRecognitionProvider {
 
+    private static final int SAMPLE_RATE = 16000;
     private static final long AUTO_FINALIZE_SILENCE_MS = 1500L;
     private static final long NO_SPEECH_TIMEOUT_MS = 6500L;
 
@@ -26,13 +31,12 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
     private static volatile Model cachedModel;
     private static final Object MODEL_LOCK = new Object();
 
-    private SpeechService speechService;
-    private Recognizer activeRecognizer;
     private volatile boolean active = false;
     private volatile boolean hasDetectedSpeech = false;
     private volatile long sessionStartMs = 0L;
     private volatile long lastPartialChangeMs = 0L;
     private volatile String lastPartialText = "";
+    private Recognizer activeRecognizer;
     private Listener activeListener;
 
     private final Runnable endpointWatchdog = new Runnable() {
@@ -56,7 +60,7 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                     return;
                 }
             }
-            mainHandler.postDelayed(this, 220L);
+            mainHandler.postDelayed(this, 200L);
         }
     };
 
@@ -113,6 +117,11 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
         }
 
         executor.execute(() -> {
+            AudioRecord record = null;
+            NoiseSuppressor ns = null;
+            AutomaticGainControl agc = null;
+            AcousticEchoCanceler aec = null;
+
             try {
                 synchronized (MODEL_LOCK) {
                     if (cachedModel == null) {
@@ -121,29 +130,69 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                 }
                 if (!active || cachedModel == null) return;
 
-                activeRecognizer = new Recognizer(cachedModel, 16000.0f);
-                speechService = new SpeechService(activeRecognizer, 16000.0f);
-                speechService.startListening(new RecognitionListener() {
-                    @Override
-                    public void onPartialResult(String hypothesis) {
-                        if (!active) return;
-                        String txt = extractField(hypothesis, "partial");
-                        if (!txt.isEmpty()) {
-                            hasDetectedSpeech = true;
-                            if (!txt.equals(lastPartialText)) {
-                                lastPartialText = txt;
-                                lastPartialChangeMs = System.currentTimeMillis();
-                            }
-                            mainHandler.post(() -> {
-                                if (active && activeListener != null) activeListener.onPartial(txt);
-                            });
+                activeRecognizer = new Recognizer(cachedModel, (float) SAMPLE_RATE);
+
+                int minBuf = AudioRecord.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                );
+                int bufSize = Math.max(minBuf * 2, 4096);
+
+                record = createAudioRecord(bufSize);
+                if (record == null || record.getState() != AudioRecord.STATE_INITIALIZED) {
+                    throw new IllegalStateException("میکروفون آماده نشد.");
+                }
+
+                int sessionId = record.getAudioSessionId();
+                if (NoiseSuppressor.isAvailable()) {
+                    ns = NoiseSuppressor.create(sessionId);
+                    if (ns != null) ns.setEnabled(true);
+                }
+                if (AutomaticGainControl.isAvailable()) {
+                    agc = AutomaticGainControl.create(sessionId);
+                    if (agc != null) agc.setEnabled(true);
+                }
+                if (AcousticEchoCanceler.isAvailable()) {
+                    aec = AcousticEchoCanceler.create(sessionId);
+                    if (aec != null) aec.setEnabled(true);
+                }
+
+                record.startRecording();
+                mainHandler.post(() -> {
+                    if (active && activeListener != null) {
+                        activeListener.onState("listening");
+                        mainHandler.removeCallbacks(endpointWatchdog);
+                        mainHandler.postDelayed(endpointWatchdog, 220L);
+                    }
+                });
+
+                short[] buffer = new short[1600]; // 100ms chunks at 16kHz
+                double ambientRmsSum = 0;
+                int ambientChunks = 0;
+                double adaptiveThreshold = 350.0;
+
+                while (active) {
+                    int read = record.read(buffer, 0, buffer.length);
+                    if (read <= 0) continue;
+
+                    double rms = computeRms(buffer, read);
+                    if (ambientChunks < 3) {
+                        ambientRmsSum += rms;
+                        ambientChunks++;
+                        if (ambientChunks == 3) {
+                            double floor = ambientRmsSum / 3.0;
+                            adaptiveThreshold = Math.max(floor * 2.1, 300.0);
                         }
+                    } else if (rms > adaptiveThreshold) {
+                        hasDetectedSpeech = true;
+                        lastPartialChangeMs = System.currentTimeMillis();
                     }
 
-                    @Override
-                    public void onResult(String hypothesis) {
-                        if (!active) return;
-                        String txt = extractField(hypothesis, "text");
+                    if (activeRecognizer == null) break;
+                    boolean isFinal = activeRecognizer.acceptWaveForm(buffer, read);
+                    if (isFinal) {
+                        String txt = extractField(activeRecognizer.getResult(), "text");
                         if (!txt.isEmpty()) {
                             Listener l = activeListener;
                             stopInternal();
@@ -153,67 +202,80 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                                     l.onState("ended");
                                 }
                             });
+                            break;
+                        }
+                    } else {
+                        String partial = extractField(activeRecognizer.getPartialResult(), "partial");
+                        if (!partial.isEmpty()) {
+                            hasDetectedSpeech = true;
+                            if (!partial.equals(lastPartialText)) {
+                                lastPartialText = partial;
+                                lastPartialChangeMs = System.currentTimeMillis();
+                            }
+                            mainHandler.post(() -> {
+                                if (active && activeListener != null) activeListener.onPartial(partial);
+                            });
                         }
                     }
-
-                    @Override
-                    public void onFinalResult(String hypothesis) {
-                        if (!active) return;
-                        String txt = extractField(hypothesis, "text");
-                        if (txt.isEmpty()) txt = lastPartialText;
-                        final String resolved = txt;
-                        Listener l = activeListener;
-                        stopInternal();
-                        mainHandler.post(() -> {
-                            if (l != null) {
-                                if (!resolved.isEmpty()) {
-                                    l.onResult(resolved);
-                                } else {
-                                    l.onError(-2, "صدایی شنیده نشد، دوباره امتحان کن");
-                                }
-                                l.onState("ended");
-                            }
-                        });
-                    }
-
-                    @Override
-                    public void onError(Exception exception) {
-                        if (!active) return;
-                        Listener l = activeListener;
-                        stopInternal();
-                        mainHandler.post(() -> {
-                            if (l != null) {
-                                l.onError(-3, "خطا در تشخیص گفتار آفلاین");
-                                l.onState("ended");
-                            }
-                        });
-                    }
-
-                    @Override
-                    public void onTimeout() {
-                        if (!active) return;
-                        finalizeNow();
-                    }
-                });
-
-                mainHandler.post(() -> {
-                    if (active && activeListener != null) {
-                        activeListener.onState("listening");
-                        mainHandler.removeCallbacks(endpointWatchdog);
-                        mainHandler.postDelayed(endpointWatchdog, 250L);
-                    }
-                });
-            } catch (Exception e) {
-                Listener l = activeListener;
-                stopInternal();
-                mainHandler.post(() -> {
-                    if (l != null) {
-                        l.onError(-5, "خطا در بارگذاری مدل آفلاین فارسی");
-                        l.onState("ended");
-                    }
-                });
+                }
+            } catch (Throwable t) {
+                if (active) {
+                    Listener l = activeListener;
+                    stopInternal();
+                    mainHandler.post(() -> {
+                        if (l != null) {
+                            l.onError(-5, "خطا در تشخیص گفتار آفلاین");
+                            l.onState("ended");
+                        }
+                    });
+                }
+            } finally {
+                if (ns != null) try { ns.release(); } catch (Exception ignored) {}
+                if (agc != null) try { agc.release(); } catch (Exception ignored) {}
+                if (aec != null) try { aec.release(); } catch (Exception ignored) {}
+                if (record != null) {
+                    try {
+                        record.stop();
+                        record.release();
+                    } catch (Exception ignored) {}
+                }
             }
         });
+    }
+
+    private AudioRecord createAudioRecord(int bufSize) {
+        int[] sources = {
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.MIC
+        };
+        for (int src : sources) {
+            try {
+                AudioRecord rec = new AudioRecord(
+                    src,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufSize
+                );
+                if (rec.getState() == AudioRecord.STATE_INITIALIZED) {
+                    return rec;
+                }
+                rec.release();
+            } catch (SecurityException se) {
+                throw se;
+            } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
+    private double computeRms(short[] buf, int len) {
+        long sum = 0;
+        for (int i = 0; i < len; i++) {
+            long s = buf[i];
+            sum += s * s;
+        }
+        return Math.sqrt(sum / (double) Math.max(1, len));
     }
 
     private void finalizeNow() {
@@ -256,14 +318,12 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
     private void stopInternal() {
         active = false;
         mainHandler.removeCallbacks(endpointWatchdog);
-        if (speechService != null) {
+        if (activeRecognizer != null) {
             try {
-                speechService.stop();
-                speechService.shutdown();
+                activeRecognizer.reset();
             } catch (Exception ignored) {}
-            speechService = null;
+            activeRecognizer = null;
         }
-        activeRecognizer = null;
         activeListener = null;
     }
 

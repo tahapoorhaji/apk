@@ -10,6 +10,7 @@ import {
 } from '../android/novaNative';
 import { getUserSettings } from '../settings/userSettings';
 import { replacePersianWordNumbers } from './persianNumbers';
+import { vowelizePersianForTts } from './persianDiacritics';
 
 export type AssistantIntent =
   | { type: 'CHITCHAT'; reply: string }
@@ -197,12 +198,12 @@ export function parseConfirmationReply(rawText: string): ConfirmationReply | nul
     return { action: 'modify', newBody: modMatch[1].trim() };
   }
 
-  if (/^(اره|آره|بله|باشه|بفرست|انجام بده|تایید|تاييد|زنگ بزن|اوکی|ok|yes|confirm|بزن)$/.test(text)
+  if (/^(اره|آره|بله|باشه|بفرست|انجام بده|تایید|تاييد|زنگ بزن|اوکی|ok|yes|confirm|بزن|بخون|کاملش رو بگو|کاملشو بگو|بگو)$/.test(text)
     || /^(اره|آره|بله|باشه|اوکی)\s+/.test(text)) {
     return { action: 'confirm' };
   }
 
-  if (/^(نه|نخیر|لغو|کنسل|نفرست|ولش کن|بیخیال|no|cancel)$/.test(text)
+  if (/^(نه|نخیر|لغو|کنسل|نفرست|ولش کن|بیخیال|لازم نیست|no|cancel)$/.test(text)
     || /^(نه|نخیر|لغو|کنسل)\s+/.test(text)) {
     return { action: 'cancel' };
   }
@@ -309,10 +310,11 @@ export function createPersianRecognizer(callbacks: {
   return rec;
 }
 
-export function speakPersian(text: string, onEnd?: () => void): void {
+export function speakPersian(text: string, onEnd?: () => void, turnId?: number): void {
   if (!text) return;
+  const ttsReadyText = vowelizePersianForTts(text);
   if (novaNative.isAvailable()) {
-    void novaNative.speak(text);
+    void novaNative.speak(ttsReadyText, turnId);
     return;
   }
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -321,7 +323,7 @@ export function speakPersian(text: string, onEnd?: () => void): void {
   }
   try {
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
+    const utter = new SpeechSynthesisUtterance(ttsReadyText);
     utter.lang = 'fa-IR';
     utter.rate = 1.04;
     if (onEnd) {
@@ -337,6 +339,7 @@ export function speakPersian(text: string, onEnd?: () => void): void {
 export interface LiveRichResult {
   title: string;
   summary: string;
+  fullText?: string;
   source: string;
   url: string;
 }
@@ -381,9 +384,13 @@ export async function fetchLiveSummary(query: string): Promise<LiveRichResult | 
           content_urls?: { mobile?: { page?: string } };
         };
         if (wiki.extract) {
+          const full = wiki.extract.trim();
+          const firstSentence = full.split(/(?<=[.!؟])\s+/)[0] || full.slice(0, 145);
+          const concise = firstSentence.length > 150 ? `${firstSentence.slice(0, 145)}...` : firstSentence;
           return {
             title: wiki.title || cleanQ,
-            summary: wiki.extract.slice(0, 280) + (wiki.extract.length > 280 ? '...' : ''),
+            summary: concise,
+            fullText: full.length > concise.length + 20 ? full : undefined,
             source: 'ویکی‌پدیا فارسی',
             url:
               wiki.content_urls?.mobile?.page ||
@@ -867,25 +874,27 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     });
   }
 
-  // 6. Skill: کنترل صدا، مدیا و سخت‌افزار گوشی (Android MCP)
-  if (/صدا رو زیاد|ولوم بالا|بلندتر کن|صدا بیشتر/.test(text)) {
-    matches.push({ confidence: 96, intent: { type: 'VOLUME_CONTROL', action: 'up' } });
-  } else if (/صدا رو کم|ولوم پایین|آرومتر کن|صدا کمتر/.test(text)) {
-    matches.push({ confidence: 96, intent: { type: 'VOLUME_CONTROL', action: 'down' } });
-  } else if (/سایلنت کن|بی صدا کن|صدا رو قطع کن|میوت کن/.test(text)) {
-    matches.push({ confidence: 96, intent: { type: 'VOLUME_CONTROL', action: 'mute' } });
+  // 6. Skill: کنترل صدا، مدیا و سخت‌افزار گوشی (Android MCP — مستقیم بدون پنل)
+  if (/صدا رو زیاد|صدا رو ببر بالا|ولوم بالا|بلندتر کن|صدا بیشتر/.test(text)) {
+    matches.push({ confidence: 98, intent: { type: 'VOLUME_CONTROL', action: 'up' } });
+  } else if (/صدا رو کم|صدا رو بیار پایین|ولوم پایین|آرومتر کن|صدا کمتر/.test(text)) {
+    matches.push({ confidence: 98, intent: { type: 'VOLUME_CONTROL', action: 'down' } });
+  } else if (/میوت کن|بی صدا کن|صدا رو قطع کن/.test(text)) {
+    matches.push({ confidence: 98, intent: { type: 'VOLUME_CONTROL', action: 'mute' } });
   } else if (/صدا رو وصل کن|از سایلنت درار|آنمیوت/.test(text)) {
-    matches.push({ confidence: 96, intent: { type: 'VOLUME_CONTROL', action: 'unmute' } });
-  } else if (/صدا رو بذار روی|ولوم روی/.test(text)) {
+    matches.push({ confidence: 98, intent: { type: 'VOLUME_CONTROL', action: 'unmute' } });
+  } else if (/صدا رو بذار روی|ولوم روی|صدا رو تنظیم کن روی/.test(text)) {
     const pctMatch = text.match(/(\d{1,3})/);
     const percent = pctMatch ? Math.min(100, Math.max(0, Number(pctMatch[1]))) : 50;
-    matches.push({ confidence: 96, intent: { type: 'VOLUME_CONTROL', action: 'set', percent } });
+    matches.push({ confidence: 98, intent: { type: 'VOLUME_CONTROL', action: 'set', percent } });
   } else if (/آهنگ بعدی|ترک بعدی|موزیک بعدی|بعدی رو بزن/.test(text)) {
-    matches.push({ confidence: 96, intent: { type: 'MEDIA_CONTROL', action: 'next' } });
+    matches.push({ confidence: 97, intent: { type: 'MEDIA_CONTROL', action: 'next' } });
   } else if (/آهنگ قبلی|ترک قبلی|موزیک قبلی|قبلی رو بزن/.test(text)) {
-    matches.push({ confidence: 96, intent: { type: 'MEDIA_CONTROL', action: 'previous' } });
-  } else if (/پلی کن|پاز کن|موزیک رو قطع کن|آهنگ رو نگه دار|پخش کن/.test(text)) {
-    matches.push({ confidence: 95, intent: { type: 'MEDIA_CONTROL', action: 'play_pause' } });
+    matches.push({ confidence: 97, intent: { type: 'MEDIA_CONTROL', action: 'previous' } });
+  } else if (/موزیک پلی کن|آهنگ بذار|موزیک پخش کن|پلی کن/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'MEDIA_CONTROL', action: 'play' } });
+  } else if (/پاز کن|موزیک رو قطع کن|آهنگ رو نگه دار/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'MEDIA_CONTROL', action: 'pause' } });
   } else if (/چراغ قوه|فلاش/.test(text)) {
     const enabled = /روشن/.test(text) ? true : /خاموش/.test(text) ? false : undefined;
     matches.push({ confidence: 96, intent: { type: 'TOGGLE_FLASHLIGHT', enabled } });

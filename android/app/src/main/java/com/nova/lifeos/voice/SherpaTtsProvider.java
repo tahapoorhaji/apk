@@ -13,18 +13,26 @@ import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class SherpaTtsProvider implements TtsProvider {
 
+    private static final short[] END_OF_STREAM = new short[0];
+
     private final Context context;
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService synthExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService playExecutor = Executors.newSingleThreadExecutor();
     private static volatile OfflineTts cachedTts;
-    private AudioTrack activeTrack;
-    private volatile boolean stopped = false;
+    private volatile AudioTrack activeTrack;
+    private final AtomicLong activeTurnId = new AtomicLong(0L);
+    private volatile BlockingQueue<short[]> activeQueue;
     private PlaybackListener playbackListener;
 
     private volatile int lastSampleRate = 0;
@@ -38,6 +46,15 @@ public class SherpaTtsProvider implements TtsProvider {
     @Override
     public void setPlaybackListener(PlaybackListener listener) {
         this.playbackListener = listener;
+    }
+
+    public void warmUp() {
+        if (cachedTts != null || !SherpaTtsModelManager.isInstalled(context)) return;
+        synthExecutor.execute(() -> {
+            try {
+                ensureInitialized();
+            } catch (Throwable ignored) {}
+        });
     }
 
     private synchronized void ensureInitialized() {
@@ -67,9 +84,10 @@ public class SherpaTtsProvider implements TtsProvider {
         vitsConfig.setNoiseScaleW(0.8f);
         vitsConfig.setLengthScale(1.0f);
 
+        int threads = Math.min(4, Math.max(2, Runtime.getRuntime().availableProcessors() / 2));
         OfflineTtsModelConfig modelConfig = new OfflineTtsModelConfig();
         modelConfig.setVits(vitsConfig);
-        modelConfig.setNumThreads(2);
+        modelConfig.setNumThreads(threads);
         modelConfig.setDebug(false);
         modelConfig.setProvider("cpu");
 
@@ -104,16 +122,203 @@ public class SherpaTtsProvider implements TtsProvider {
                 (c >= 'A' && c <= 'Z') ||
                 (c >= '0' && c <= '9') ||
                 c == ' ' || c == '.' || c == ',' || c == '،' ||
-                c == '!' || c == '?' || c == '؟' || c == ':'
+                c == '!' || c == '?' || c == '؟' || c == ':' || c == '\n'
             ) {
                 sb.append(c);
-            } else if (c == '\n' || c == '\r' || c == '\t') {
+            } else if (c == '\r' || c == '\t') {
                 sb.append(' ');
             }
         }
-        String clean = sb.toString().replaceAll("\\s+", " ").trim();
+        String clean = sb.toString().replaceAll("[ \\t]+", " ").trim();
         clean = replaceAsciiDigitsWithPersianWords(clean);
         return clean.isEmpty() ? "سلام" : clean;
+    }
+
+    private static List<String> splitIntoClauses(String text) {
+        String[] rawParts = text.split("(?<=[.؟!،\\n])\\s*");
+        List<String> clauses = new ArrayList<>();
+        for (String p : rawParts) {
+            String trimmed = p.trim();
+            if (trimmed.isEmpty()) continue;
+            String[] words = trimmed.split("\\s+");
+            if (words.length <= 10) {
+                clauses.add(trimmed);
+            } else {
+                StringBuilder chunk = new StringBuilder();
+                for (int i = 0; i < words.length; i++) {
+                    if (chunk.length() > 0) chunk.append(' ');
+                    chunk.append(words[i]);
+                    if ((i + 1) % 8 == 0 || i == words.length - 1) {
+                        clauses.add(chunk.toString());
+                        chunk.setLength(0);
+                    }
+                }
+            }
+        }
+        if (clauses.isEmpty()) clauses.add(text);
+        return clauses;
+    }
+
+    @Override
+    public void speak(String text, long turnId) {
+        if (text == null || text.trim().isEmpty()) return;
+        stopInternal();
+        activeTurnId.set(turnId);
+
+        final String sanitized = sanitizePersianForTts(text);
+        final List<String> clauses = splitIntoClauses(sanitized);
+        final BlockingQueue<short[]> queue = new LinkedBlockingQueue<>();
+        activeQueue = queue;
+
+        // Producer: تولید موازی قطعات صوتی به ترتیب جمله
+        synthExecutor.execute(() -> {
+            try {
+                lastError = "";
+                ensureInitialized();
+                if (cachedTts == null || activeTurnId.get() != turnId) {
+                    queue.offer(END_OF_STREAM);
+                    return;
+                }
+
+                int totalSamples = 0;
+                for (String clause : clauses) {
+                    if (activeTurnId.get() != turnId) break;
+                    GeneratedAudio audio = cachedTts.generate(clause, 0, 1.0f);
+                    if (activeTurnId.get() != turnId) break;
+                    if (audio == null) continue;
+
+                    float[] samples = audio.getSamples();
+                    if (samples == null || samples.length == 0) continue;
+
+                    totalSamples += samples.length;
+                    short[] pcm = new short[samples.length];
+                    for (int i = 0; i < samples.length; i++) {
+                        float s = Math.max(-1.0f, Math.min(1.0f, samples[i]));
+                        pcm[i] = (short) (s * 32767.0f);
+                    }
+                    queue.offer(pcm);
+                }
+
+                lastSampleCount = totalSamples;
+                if (totalSamples == 0 && activeTurnId.get() == turnId) {
+                    lastError = "خروجی صوتی خالی تولید شد (samples=0).";
+                    if (playbackListener != null) playbackListener.onError(turnId, lastError);
+                }
+            } catch (Throwable t) {
+                lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+                if (playbackListener != null && activeTurnId.get() == turnId) {
+                    playbackListener.onError(turnId, "خطا در پخش صدای فارسی: " + lastError);
+                }
+            } finally {
+                queue.offer(END_OF_STREAM);
+            }
+        });
+
+        // Consumer: پخش فوری قطعه اول (<400ms) روی AudioTrack
+        playExecutor.execute(() -> {
+            AudioTrack track = null;
+            long totalFramesWritten = 0L;
+            int sampleRate = 22050;
+            boolean started = false;
+
+            try {
+                while (activeTurnId.get() == turnId) {
+                    short[] pcm = queue.take();
+                    if (pcm == END_OF_STREAM || activeTurnId.get() != turnId) break;
+
+                    if (track == null) {
+                        sampleRate = lastSampleRate > 0 ? lastSampleRate : 22050;
+                        int minBuf = AudioTrack.getMinBufferSize(
+                            sampleRate,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT
+                        );
+                        int bufSize = Math.max(minBuf * 2, 8192);
+                        track = new AudioTrack.Builder()
+                            .setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build())
+                            .setAudioFormat(new AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build())
+                            .setBufferSizeInBytes(bufSize)
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build();
+                        activeTrack = track;
+                        track.play();
+                        started = true;
+                        if (playbackListener != null && activeTurnId.get() == turnId) {
+                            playbackListener.onStart(turnId);
+                        }
+                    }
+
+                    int offset = 0;
+                    int chunkSize = 2048;
+                    while (offset < pcm.length && activeTurnId.get() == turnId) {
+                        int toWrite = Math.min(chunkSize, pcm.length - offset);
+                        int written = track.write(pcm, offset, toWrite);
+                        if (written <= 0) break;
+                        offset += written;
+                        totalFramesWritten += written;
+                    }
+                }
+
+                if (track != null && started && activeTurnId.get() == turnId) {
+                    long maxWaitMs = (long) ((totalFramesWritten * 1000.0) / sampleRate) + 500L;
+                    long waitStart = System.currentTimeMillis();
+                    while (activeTurnId.get() == turnId && track.getPlaybackHeadPosition() < totalFramesWritten) {
+                        if (System.currentTimeMillis() - waitStart > maxWaitMs) break;
+                        try {
+                            Thread.sleep(35);
+                        } catch (InterruptedException ignored) {
+                            break;
+                        }
+                    }
+                    if (playbackListener != null && activeTurnId.get() == turnId) {
+                        playbackListener.onComplete(turnId);
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (track != null) {
+                    try {
+                        track.stop();
+                        track.release();
+                    } catch (Exception ignored) {}
+                }
+                if (activeTrack == track) {
+                    activeTrack = null;
+                }
+            }
+        });
+    }
+
+    @Override
+    public void stop() {
+        activeTurnId.incrementAndGet();
+        stopInternal();
+    }
+
+    private void stopInternal() {
+        BlockingQueue<short[]> q = activeQueue;
+        if (q != null) {
+            q.clear();
+            q.offer(END_OF_STREAM);
+            activeQueue = null;
+        }
+        AudioTrack track = activeTrack;
+        if (track != null) {
+            try {
+                track.pause();
+                track.flush();
+                track.stop();
+                track.release();
+            } catch (Exception ignored) {}
+            activeTrack = null;
+        }
     }
 
     private static String replaceAsciiDigitsWithPersianWords(String input) {
@@ -182,114 +387,6 @@ public class SherpaTtsProvider implements TtsProvider {
         return sb.toString();
     }
 
-    @Override
-    public void speak(String text) {
-        if (text == null || text.trim().isEmpty()) return;
-        stop();
-        stopped = false;
-
-        final String sanitized = sanitizePersianForTts(text);
-
-        executor.execute(() -> {
-            AudioTrack track = null;
-            try {
-                lastError = "";
-                ensureInitialized();
-                if (cachedTts == null || stopped) return;
-
-                if (playbackListener != null) playbackListener.onStart();
-
-                GeneratedAudio audio = cachedTts.generate(sanitized, 0, 1.0f);
-                if (audio == null || stopped) {
-                    if (playbackListener != null) playbackListener.onComplete();
-                    return;
-                }
-
-                float[] samples = audio.getSamples();
-                int sampleRate = audio.getSampleRate() > 0 ? audio.getSampleRate() : cachedTts.sampleRate();
-                if (sampleRate <= 0) sampleRate = 22050;
-                lastSampleRate = sampleRate;
-                lastSampleCount = samples != null ? samples.length : 0;
-
-                if (samples == null || samples.length == 0) {
-                    lastError = "خروجی صوتی خالی تولید شد (samples=0).";
-                    if (playbackListener != null) playbackListener.onError(lastError);
-                    return;
-                }
-
-                short[] pcm = new short[samples.length];
-                for (int i = 0; i < samples.length; i++) {
-                    float s = Math.max(-1.0f, Math.min(1.0f, samples[i]));
-                    pcm[i] = (short) (s * 32767.0f);
-                }
-
-                int minBuf = AudioTrack.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                );
-                int bufSize = Math.max(minBuf * 2, 8192);
-
-                track = new AudioTrack.Builder()
-                    .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build())
-                    .setAudioFormat(new AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build())
-                    .setBufferSizeInBytes(bufSize)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build();
-
-                activeTrack = track;
-                track.play();
-
-                int offset = 0;
-                int chunkSize = 2048;
-                while (offset < pcm.length && !stopped) {
-                    int toWrite = Math.min(chunkSize, pcm.length - offset);
-                    int written = track.write(pcm, offset, toWrite);
-                    if (written <= 0) break;
-                    offset += written;
-                }
-
-                if (!stopped) {
-                    // صبر دقیق تا اتمام پخش واقعی AudioTrack پیش از ارسال ttsFinished
-                    long maxWaitMs = (long) ((pcm.length * 1000.0) / sampleRate) + 600L;
-                    long startWait = System.currentTimeMillis();
-                    while (!stopped && track.getPlaybackHeadPosition() < pcm.length) {
-                        if (System.currentTimeMillis() - startWait > maxWaitMs) break;
-                        try {
-                            Thread.sleep(40);
-                        } catch (InterruptedException ignored) {
-                            break;
-                        }
-                    }
-                }
-
-                if (playbackListener != null) playbackListener.onComplete();
-            } catch (Throwable t) {
-                lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
-                if (playbackListener != null) {
-                    playbackListener.onError("خطا در پخش صدای فارسی: " + lastError);
-                }
-            } finally {
-                if (track != null) {
-                    try {
-                        track.stop();
-                        track.release();
-                    } catch (Exception ignored) {}
-                }
-                if (activeTrack == track) {
-                    activeTrack = null;
-                }
-            }
-        });
-    }
-
     public JSObject getDiagnostics() {
         File onnx = SherpaTtsModelManager.findOnnxFile(context);
         File tokens = SherpaTtsModelManager.findTokensFile(context);
@@ -313,23 +410,10 @@ public class SherpaTtsProvider implements TtsProvider {
     }
 
     @Override
-    public void stop() {
-        stopped = true;
-        if (activeTrack != null) {
-            try {
-                activeTrack.pause();
-                activeTrack.flush();
-                activeTrack.stop();
-                activeTrack.release();
-            } catch (Exception ignored) {}
-            activeTrack = null;
-        }
-    }
-
-    @Override
     public void shutdown() {
         stop();
-        executor.shutdownNow();
+        synthExecutor.shutdownNow();
+        playExecutor.shutdownNow();
     }
 
     public synchronized void resetModel() {

@@ -4,13 +4,13 @@ import java.util.List;
 
 public interface TtsProvider {
     interface PlaybackListener {
-        void onStart();
-        void onComplete();
-        void onError(String message);
+        void onStart(long turnId);
+        void onComplete(long turnId);
+        void onError(long turnId, String message);
     }
 
     void setPlaybackListener(PlaybackListener listener);
-    void speak(String text);
+    void speak(String text, long turnId);
     void stop();
     void shutdown();
     boolean hasPersianVoice();

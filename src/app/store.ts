@@ -19,7 +19,37 @@ import {
 } from '../features/gamification/gamificationEngine';
 
 export type TaskFilterTab = 'ACTIVE' | 'WAITING' | 'COMPLETED';
-export type NovaPage = 'DASHBOARD' | 'FOCUS' | 'PROJECTS' | 'CALENDAR';
+export type NovaPage =
+  | 'HUB'
+  | 'DASHBOARD'
+  | 'FOCUS'
+  | 'PROJECTS'
+  | 'CALENDAR'
+  | 'COMMS'
+  | 'CAPABILITIES'
+  | 'SETTINGS';
+
+export interface PendingDialogState {
+  type: 'CONFIRM_ACTION' | 'READ_MORE';
+  payload: unknown;
+  prompt: string;
+  expiresAt: number;
+}
+
+export interface ChatMessageItem {
+  id: string;
+  role: 'user' | 'nova';
+  text: string;
+  timestamp: string;
+  card?: {
+    title: string;
+    summary: string;
+    fullText?: string;
+    source: string;
+    url: string;
+  };
+  steps?: string[];
+}
 
 interface NovaState {
   isReady: boolean;
@@ -31,9 +61,16 @@ interface NovaState {
   gamification: GamificationProfile;
   error: string | null;
   islandMessage: string | null;
+  activeTurnId: number;
+  pendingDialog: PendingDialogState | null;
+  chatMessages: ChatMessageItem[];
 
   init: () => Promise<void>;
   setActivePage: (page: NovaPage) => void;
+  nextTurn: () => number;
+  setPendingDialog: (dialog: PendingDialogState | null) => void;
+  clearPendingDialog: () => void;
+  addChatMessage: (msg: Omit<ChatMessageItem, 'id' | 'timestamp'>) => void;
   refreshAll: () => Promise<void>;
   setActiveTab: (tab: TaskFilterTab) => void;
   showIsland: (msg: string) => void;
@@ -71,13 +108,44 @@ interface NovaState {
 export const useNovaStore = create<NovaState>((set, get) => ({
   isReady: false,
   isLoading: true,
-  activePage: 'DASHBOARD',
+  activePage: 'HUB',
   tasks: [],
   projects: [],
   activeTab: 'ACTIVE',
   gamification: loadGamificationProfile(),
   error: null,
   islandMessage: null,
+  activeTurnId: 1,
+  pendingDialog: null,
+  chatMessages: [
+    {
+      id: 'welcome',
+      role: 'nova',
+      text: 'سلام! من NOVA هستم، سیستم‌عامل هوشمند شخصی تو. هر کاری داری بگو یا بنویس.',
+      timestamp: new Date().toISOString(),
+    },
+  ],
+
+  nextTurn: () => {
+    const next = get().activeTurnId + 1;
+    set({ activeTurnId: next });
+    return next;
+  },
+
+  setPendingDialog: (dialog) => set({ pendingDialog: dialog }),
+  clearPendingDialog: () => set({ pendingDialog: null }),
+
+  addChatMessage: (msg) =>
+    set((state) => ({
+      chatMessages: [
+        ...state.chatMessages.slice(-49),
+        {
+          ...msg,
+          id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: new Date().toISOString(),
+        },
+      ],
+    })),
 
   setActivePage: (page) => {
     if (get().activePage === page) return;

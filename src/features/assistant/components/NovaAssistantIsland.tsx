@@ -1,6 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Globe, Keyboard, Mic, PlusCircle, Send, Sparkles, Volume2, X } from 'lucide-react';
+import {
+  Globe,
+  Keyboard,
+  Mic,
+  Music,
+  Pause,
+  Play,
+  PlusCircle,
+  Send,
+  SkipBack,
+  SkipForward,
+  Sparkles,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { useNovaStore } from '../../../app/store';
 import {
   createPersianRecognizer,
@@ -32,13 +46,14 @@ import { runNovaAgentBrain } from '../../../platform/ai/novaBrain';
 import { formatJalaliDate, formatLocalTime, nowUtcIso } from '../../../core/utils/date';
 import { soundEngine } from '../../../platform/audio/soundEngine';
 import { haptics } from '../../../platform/haptics/haptics';
-import { novaNative, type SocialAppType } from '../../../platform/android/novaNative';
+import { novaNative, type MediaStatus, type SocialAppType } from '../../../platform/android/novaNative';
 import { getUserSettings } from '../../../platform/settings/userSettings';
 
 interface NovaAssistantIslandProps {
   isOpen: boolean;
   isOverlayMode?: boolean;
   autoListen?: boolean;
+  externalCommand?: { id: number; text: string } | null;
   onClose: () => void;
 }
 
@@ -57,6 +72,7 @@ export function NovaAssistantIsland({
   isOpen,
   isOverlayMode = false,
   autoListen = false,
+  externalCommand = null,
   onClose,
 }: NovaAssistantIslandProps) {
   const {
@@ -71,6 +87,10 @@ export function NovaAssistantIsland({
     setActivePage,
     exportBackup,
     showIsland,
+    nextTurn,
+    setPendingDialog,
+    clearPendingDialog,
+    addChatMessage,
   } = useNovaStore();
 
   const [mode, setMode] = useState<'VOICE' | 'TEXT'>('VOICE');
@@ -83,6 +103,8 @@ export function NovaAssistantIsland({
   const [agentSteps, setAgentSteps] = useState<string[]>([]);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
   const [manualInput, setManualInput] = useState('');
+  const [mediaStatus, setMediaStatus] = useState<MediaStatus>({ active: false });
+  const [musicExpanded, setMusicExpanded] = useState(false);
   const recognizerRef = useRef<PersianRecognizerHandle | null>(null);
   const autoStartedRef = useRef(false);
   const instantTimerRef = useRef<number | null>(null);
@@ -108,24 +130,92 @@ export function NovaAssistantIsland({
     }
   };
 
-  const respond = (msg: string, allowContinuous = true) => {
+  const respond = (
+    msg: string,
+    allowContinuous = true,
+    chatExtra?: { card?: LiveRichResult; steps?: string[] }
+  ) => {
+    const turnId = nextTurn();
     setPhase((prev) => (prev === 'confirm' ? 'confirm' : 'speaking'));
     setReplyText(msg);
-    continuousWaitingRef.current = allowContinuous && getUserSettings().continuousMode;
-    speakPersian(msg, () => {
-      if (continuousWaitingRef.current && isOpen && mode === 'VOICE') {
-        continuousWaitingRef.current = false;
-        clearRelistenTimer();
-        // ۴۵۰ میلی‌ثانیه تاخیر محافظ اکو پس از اتمام پخش صدا
-        relistenTimerRef.current = window.setTimeout(() => {
-          startListeningFlow(true);
-        }, 450);
-      }
+    addChatMessage({
+      role: 'nova',
+      text: msg,
+      card: chatExtra?.card,
+      steps: chatExtra?.steps,
     });
+    continuousWaitingRef.current = allowContinuous && getUserSettings().continuousMode;
+    speakPersian(
+      msg,
+      () => {
+        if (
+          useNovaStore.getState().activeTurnId === turnId &&
+          continuousWaitingRef.current &&
+          isOpen &&
+          mode === 'VOICE'
+        ) {
+          continuousWaitingRef.current = false;
+          clearRelistenTimer();
+          relistenTimerRef.current = window.setTimeout(() => {
+            startListeningFlow(true);
+          }, 450);
+        }
+      },
+      turnId
+    );
   };
 
   const executeIntent = async (spokenText: string) => {
-    // اگر در وضعیت انتظار تایید صوتی هستیم (AWAITING_CONFIRMATION)
+    addChatMessage({ role: 'user', text: spokenText });
+
+    // قانون شماره ۰: بررسی وضعیت انتظار مکالمه در Zustand (تایید صوتی یا خواندن متن کامل)
+    const pendingDlg = useNovaStore.getState().pendingDialog;
+    if (pendingDlg && Date.now() < pendingDlg.expiresAt) {
+      const reply = parseConfirmationReply(spokenText);
+      if (reply) {
+        if (pendingDlg.type === 'READ_MORE') {
+          clearPendingDialog();
+          if (reply.action === 'confirm') {
+            respond(String(pendingDlg.payload || ''), false);
+          } else {
+            setPhase('idle');
+            respond('باشه، هر وقت سوالی داشتی بپرس.', false);
+          }
+          return;
+        }
+        if (pendingDlg.type === 'CONFIRM_ACTION') {
+          const activeConfirm = pendingDlg.payload as PendingConfirmation;
+          if (reply.action === 'confirm') {
+            clearPendingDialog();
+            await confirmPendingAction(activeConfirm);
+            return;
+          }
+          if (reply.action === 'cancel') {
+            clearInstantTimer();
+            clearPendingDialog();
+            setPendingConfirm(null);
+            setPhase('idle');
+            respond('لغو شد.');
+            return;
+          }
+          if (reply.action === 'modify') {
+            const updated = { ...activeConfirm, body: reply.newBody };
+            setPendingConfirm(updated);
+            setPendingDialog({
+              type: 'CONFIRM_ACTION',
+              payload: updated,
+              prompt: `متن تغییر کرد به «${reply.newBody}». ارسال کنم؟`,
+              expiresAt: Date.now() + 60_000,
+            });
+            setPhase('confirm');
+            respond(`متن تغییر کرد به «${reply.newBody}». ارسال کنم؟`);
+            return;
+          }
+        }
+      }
+    }
+
+    // اگر در وضعیت انتظار تایید محلی هستیم
     const activeConfirm = pendingConfirmRef.current;
     if (activeConfirm) {
       const reply = parseConfirmationReply(spokenText);
@@ -350,7 +440,14 @@ export function NovaAssistantIsland({
                 });
               }, 1500);
             } else {
-              respond(`آیا با ${contactName} تماس بگیرم؟`);
+              const q = `آیا با ${contactName} تماس بگیرم؟`;
+              setPendingDialog({
+                type: 'CONFIRM_ACTION',
+                payload: action,
+                prompt: q,
+                expiresAt: Date.now() + 60_000,
+              });
+              respond(q);
             }
           } catch {
             respond('دسترسی مخاطبین داده نشد.');
@@ -392,7 +489,14 @@ export function NovaAssistantIsland({
                   });
               }, 1500);
             } else {
-              respond(`پیامک برای ${contactName} آماده است. تأیید می‌کنی؟`);
+              const q = `پیامک برای ${contactName} آماده است. تأیید می‌کنی؟`;
+              setPendingDialog({
+                type: 'CONFIRM_ACTION',
+                payload: action,
+                prompt: q,
+                expiresAt: Date.now() + 60_000,
+              });
+              respond(q);
             }
           } catch {
             respond('امکان دسترسی به مخاطبین وجود ندارد.');
@@ -423,15 +527,23 @@ export function NovaAssistantIsland({
           const lookup = intent.recipient
             ? await novaNative.lookupContact(intent.recipient)
             : { matched: false };
-          setPendingConfirm({
+          const appAction: PendingConfirmation = {
             kind: 'APP_MSG',
             app: intent.app,
             contactName: lookup.name || intent.recipient || 'مخاطب',
             phoneNumber: lookup.number || '',
             body: intent.body,
+          };
+          const q = `پیام ${appLabel} برای ${appAction.contactName} آماده است. ارسال کنم؟`;
+          setPendingConfirm(appAction);
+          setPendingDialog({
+            type: 'CONFIRM_ACTION',
+            payload: appAction,
+            prompt: q,
+            expiresAt: Date.now() + 60_000,
           });
           setPhase('confirm');
-          respond(`پیام ${appLabel} برای ${lookup.name || intent.recipient || 'مخاطب'} آماده است. ارسال کنم؟`);
+          respond(q);
         } else {
           respond(`ارسال پیام در ${appLabel} فقط در نسخه اندروید فعال است.`);
         }
@@ -585,7 +697,17 @@ export function NovaAssistantIsland({
         const card = await fetchLiveSummary(intent.query);
         if (card) {
           setRichCard(card);
-          respond(card.summary);
+          if (card.fullText) {
+            setPendingDialog({
+              type: 'READ_MORE',
+              payload: card.fullText,
+              prompt: 'توضیحش بلنده، می‌خوای کاملشو برات بخونم؟',
+              expiresAt: Date.now() + 45_000,
+            });
+            respond(`${card.summary} توضیحش بلنده، می‌خوای کاملشو برات بخونم؟`, true, { card });
+          } else {
+            respond(card.summary, true, { card });
+          }
         } else {
           respond(`دارم جواب «${intent.query}» رو تو گوگل برات میارم...`);
           window.open(`https://www.google.com/search?q=${encodeURIComponent(intent.query)}`, '_blank');
@@ -652,6 +774,9 @@ export function NovaAssistantIsland({
     }
 
     clearRelistenTimer();
+    clearInstantTimer();
+    nextTurn();
+    void novaNative.stopSpeaking();
     setLiveTranscript('');
     if (!isAutoRelisten) {
       setReplyText('');
@@ -716,11 +841,13 @@ export function NovaAssistantIsland({
     }
   }, [tasks, gamification, isOverlayMode]);
 
-  // گوش دادن به اتمام پخش TTS نیتیو اندروید برای مکالمه پیوسته (با محافظ ۴۵۰ms اکو)
+  // گوش دادن به اتمام پخش TTS نیتیو اندروید (فقط برای turnId فعال جهت جلوگیری از تداخل پاسخ قبلی)
   useEffect(() => {
     if (!novaNative.isAvailable()) return;
     return novaNative.addTtsPlaybackListeners({
-      onState: (st) => {
+      onState: (st, turnId) => {
+        const activeTurn = useNovaStore.getState().activeTurnId;
+        if (turnId !== undefined && turnId !== activeTurn) return;
         if (st === 'ended' && continuousWaitingRef.current && isOpen && mode === 'VOICE') {
           continuousWaitingRef.current = false;
           clearRelistenTimer();
@@ -731,6 +858,28 @@ export function NovaAssistantIsland({
       },
     });
   }, [isOpen, mode, startListeningFlow]);
+
+  // وضعیت پخش‌کننده زنده موزیک در Dynamic Island
+  useEffect(() => {
+    if (!novaNative.isAvailable()) return;
+    void novaNative.getMediaStatus().then(setMediaStatus);
+    const unsub = novaNative.addMediaStateListener(setMediaStatus);
+    const interval = window.setInterval(() => {
+      void novaNative.getMediaStatus().then(setMediaStatus);
+    }, 5000);
+    return () => {
+      unsub();
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  // اجرای دستورات ارسالی از صفحه چت یا کتابچه قابلیت‌ها
+  useEffect(() => {
+    if (externalCommand?.text) {
+      setLiveTranscript(externalCommand.text);
+      void executeIntent(externalCommand.text);
+    }
+  }, [externalCommand?.id]);
 
   const toggleListening = () => {
     if (isListening) {
@@ -1086,6 +1235,104 @@ export function NovaAssistantIsland({
           >
             <Sparkles size={15} color="var(--emerald-primary)" />
             <span>{islandMessage}</span>
+          </motion.div>
+        ) : mediaStatus.active ? (
+          <motion.div
+            key="island-music"
+            initial={{ opacity: 0, y: -14, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -12, scale: 0.9 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+            className={musicExpanded ? 'assistant-island-expanded liquid-glass-refract' : 'music-island-pill liquid-glass-refract'}
+            onClick={() => {
+              if (!musicExpanded) setMusicExpanded(true);
+            }}
+          >
+            {musicExpanded ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="assistant-top-row">
+                  <div className="nova-brand-row">
+                    <Music size={16} color="var(--emerald-primary)" />
+                    <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>در حال پخش</span>
+                  </div>
+                  <button
+                    className="icon-btn"
+                    style={{ width: 28, height: 28 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMusicExpanded(false);
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <strong style={{ fontSize: '0.9rem' }}>{mediaStatus.title || 'موزیک'}</strong>
+                  {mediaStatus.artist && (
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                      {mediaStatus.artist}
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: 14 }}>
+                  <button
+                    className="icon-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void novaNative.controlMedia('previous');
+                    }}
+                  >
+                    <SkipForward size={16} />
+                  </button>
+                  <button
+                    className="assistant-mic-orb"
+                    style={{ width: 42, height: 42 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void novaNative.controlMedia(mediaStatus.isPlaying ? 'pause' : 'play');
+                    }}
+                  >
+                    {mediaStatus.isPlaying ? <Pause size={18} /> : <Play size={18} />}
+                  </button>
+                  <button
+                    className="icon-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void novaNative.controlMedia('next');
+                    }}
+                  >
+                    <SkipBack size={16} />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <Music size={14} color="var(--emerald-primary)" />
+                <span
+                  style={{
+                    fontSize: '0.76rem',
+                    fontWeight: 600,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {mediaStatus.title || 'موزیک'}
+                </span>
+                {mediaStatus.isPlaying && (
+                  <div className="music-eq">
+                    {[0, 1, 2].map((i) => (
+                      <motion.span
+                        key={i}
+                        className="music-eq-bar"
+                        animate={{ scaleY: [0.35, 1, 0.45] }}
+                        transition={{ repeat: Infinity, duration: 0.6, delay: i * 0.14 }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
           </motion.div>
         ) : null}
       </AnimatePresence>

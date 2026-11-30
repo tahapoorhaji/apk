@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Brain, Download, Mic, Settings, ShieldAlert, Trash2, Volume2, X, Zap } from 'lucide-react';
+import { Brain, CheckCircle2, Download, Mic, Settings, ShieldAlert, Trash2, Volume2, X, XCircle, Zap } from 'lucide-react';
 import {
   novaNative,
   type OfflineModelStatus,
+  type PermissionsStatus,
   type PersianTtsVoice,
   type TtsDiagnostics,
 } from '../../../platform/android/novaNative';
@@ -32,10 +33,15 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   const [ttsMessage, setTtsMessage] = useState('');
   const [ttsVoice, setTtsVoice] = useState<PersianTtsVoice>('amir');
   const [ttsDiag, setTtsDiag] = useState<TtsDiagnostics | null>(null);
+  const [perms, setPerms] = useState<PermissionsStatus | null>(null);
 
   const refreshStatus = async () => {
-    const s = await novaNative.getOfflineModelStatus();
+    const [s, p] = await Promise.all([
+      novaNative.getOfflineModelStatus(),
+      novaNative.getPermissionsStatus(),
+    ]);
     setModelStatus(s);
+    setPerms(p);
   };
 
   useEffect(() => {
@@ -365,22 +371,53 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
             onChange={(e) => setSettings(updateUserSettings({ sosMessage: e.target.value }))}
           />
           {novaNative.isAvailable() && (
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                className="btn-ghost"
-                style={{ flex: 1, fontSize: '0.74rem', padding: '7px 8px' }}
-                onClick={() => void novaNative.openSystemPanel('accessibility')}
-              >
-                تنظیمات دسترسی‌پذیری
-              </button>
-              <button
-                className="btn-ghost"
-                style={{ flex: 1, fontSize: '0.74rem', padding: '7px 8px' }}
-                onClick={() => void novaNative.openSystemPanel('notifications')}
-              >
-                دسترسی اعلان‌ها
-              </button>
-            </div>
+            <>
+              {perms && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {(
+                    [
+                      ['میکروفون', perms.microphone],
+                      ['مخاطبین', perms.contacts],
+                      ['پیامک', perms.sms],
+                      ['موقعیت', perms.location],
+                      ['دسترسی‌پذیری', perms.accessibility],
+                      ['اعلان‌ها', perms.notifications],
+                    ] as const
+                  ).map(([label, ok]) => (
+                    <span
+                      key={label}
+                      className="meta-chip"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        borderColor: ok ? 'rgba(16,185,129,0.4)' : 'rgba(239,68,68,0.4)',
+                        color: ok ? 'var(--emerald-primary)' : '#fca5a5',
+                      }}
+                    >
+                      {ok ? <CheckCircle2 size={11} /> : <XCircle size={11} />}
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  className="btn-ghost"
+                  style={{ flex: 1, fontSize: '0.74rem', padding: '7px 8px' }}
+                  onClick={() => void novaNative.openSystemPanel('accessibility')}
+                >
+                  تنظیمات دسترسی‌پذیری
+                </button>
+                <button
+                  className="btn-ghost"
+                  style={{ flex: 1, fontSize: '0.74rem', padding: '7px 8px' }}
+                  onClick={() => void novaNative.openSystemPanel('notifications')}
+                >
+                  دسترسی اعلان‌ها
+                </button>
+              </div>
+            </>
           )}
         </div>
 

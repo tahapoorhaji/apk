@@ -127,7 +127,12 @@ export function DashboardPage() {
       <motion.header variants={cascadeItem} className="nova-header liquid-glass-refract">
         <div className="nova-header-top">
           <div className="nova-brand">
-            <div className="nova-brand-row">
+            <div
+              className="nova-brand-row"
+              style={{ cursor: 'pointer' }}
+              onClick={() => useNovaStore.getState().setActivePage('HUB')}
+              title="بازگشت به مرکز فرماندهی NOVA"
+            >
               <Sparkles size={19} color="var(--emerald-primary)" />
               <span className="nova-brand-title">NOVA</span>
             </div>

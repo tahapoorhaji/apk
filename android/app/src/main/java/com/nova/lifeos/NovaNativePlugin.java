@@ -43,6 +43,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 import com.nova.lifeos.voice.AndroidSpeechProvider;
 import com.nova.lifeos.voice.AndroidTtsProvider;
 import com.nova.lifeos.voice.NovaAudioRouter;
+import com.nova.lifeos.voice.NovaMusicPlayer;
 import com.nova.lifeos.voice.SherpaTtsModelManager;
 import com.nova.lifeos.voice.SherpaTtsProvider;
 import com.nova.lifeos.voice.SpeechRecognitionProvider;
@@ -76,6 +77,8 @@ public class NovaNativePlugin extends Plugin {
     private SherpaTtsProvider sherpaTtsProvider;
     private AndroidTtsProvider androidTtsProvider;
     private NovaAudioRouter audioRouter;
+    private NovaMusicPlayer musicPlayer;
+    private long latestTurnId = 0L;
     private boolean torchEnabled = false;
 
     private static final Map<String, String[]> APP_ALIASES = new HashMap<>();
@@ -113,27 +116,31 @@ public class NovaNativePlugin extends Plugin {
         super.load();
         TtsProvider.PlaybackListener ttsListener = new TtsProvider.PlaybackListener() {
             @Override
-            public void onStart() {
+            public void onStart(long turnId) {
                 JSObject ev = new JSObject();
                 ev.put("state", "speaking");
+                ev.put("turnId", turnId);
                 notifyListeners("ttsState", ev);
             }
 
             @Override
-            public void onComplete() {
+            public void onComplete(long turnId) {
                 JSObject ev = new JSObject();
                 ev.put("state", "ended");
+                ev.put("turnId", turnId);
                 notifyListeners("ttsState", ev);
             }
 
             @Override
-            public void onError(String message) {
+            public void onError(long turnId, String message) {
                 JSObject err = new JSObject();
                 err.put("message", message);
+                err.put("turnId", turnId);
                 notifyListeners("ttsError", err);
 
                 JSObject ev = new JSObject();
                 ev.put("state", "ended");
+                ev.put("turnId", turnId);
                 notifyListeners("ttsState", ev);
             }
         };
@@ -142,16 +149,20 @@ public class NovaNativePlugin extends Plugin {
         androidTtsProvider.setPlaybackListener(ttsListener);
         sherpaTtsProvider = new SherpaTtsProvider(getContext());
         sherpaTtsProvider.setPlaybackListener(ttsListener);
+        sherpaTtsProvider.warmUp();
 
         voskProvider = new VoskSpeechProvider(getContext());
         voskProvider.warmUpModel();
         androidSpeechProvider = new AndroidSpeechProvider(getContext());
         audioRouter = new NovaAudioRouter(getContext());
+        musicPlayer = new NovaMusicPlayer(getContext());
+        musicPlayer.setListener(info -> notifyListeners("mediaState", info));
     }
 
     @Override
     protected void handleOnDestroy() {
         if (audioRouter != null) audioRouter.releaseRouting();
+        if (musicPlayer != null) musicPlayer.releasePlayer();
         if (voskProvider != null) voskProvider.destroy();
         if (androidSpeechProvider != null) androidSpeechProvider.destroy();
         if (sherpaTtsProvider != null) sherpaTtsProvider.shutdown();
@@ -184,6 +195,11 @@ public class NovaNativePlugin extends Plugin {
     }
 
     private void startSpeechInternal(PluginCall call) {
+        // قطع فوری پخش قبلی هنگام Barge-in کاربر
+        latestTurnId++;
+        if (sherpaTtsProvider != null) sherpaTtsProvider.stop();
+        if (androidTtsProvider != null) androidTtsProvider.stop();
+
         if (audioRouter != null) {
             audioRouter.routeToHandsfreeIfConnected();
         }
@@ -347,18 +363,21 @@ public class NovaNativePlugin extends Plugin {
     @PluginMethod
     public void speak(PluginCall call) {
         String text = call.getString("text", "");
+        long turnId = call.getInt("turnId", (int) (++latestTurnId));
+        latestTurnId = turnId;
         if (audioRouter != null) {
             audioRouter.routeToHandsfreeIfConnected();
         }
         TtsProvider tts = getActiveTts();
         if (tts != null && text != null && !text.trim().isEmpty()) {
-            tts.speak(text);
+            tts.speak(text, turnId);
         }
         call.resolve();
     }
 
     @PluginMethod
     public void stopSpeaking(PluginCall call) {
+        latestTurnId++;
         if (sherpaTtsProvider != null) sherpaTtsProvider.stop();
         if (androidTtsProvider != null) androidTtsProvider.stop();
         call.resolve();
@@ -921,6 +940,16 @@ public class NovaNativePlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("ok", true);
             ret.put("via", "media_session");
+            notifyListeners("mediaState", NovaNotificationListener.getActiveMediaMetadata(getContext()));
+            call.resolve(ret);
+            return;
+        }
+
+        // روش دوم: پخش‌کننده داخلی NOVA روی فایل‌های صوتی گوشی
+        if (musicPlayer != null && musicPlayer.control(action)) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("via", "local_player");
             call.resolve(ret);
             return;
         }
@@ -949,6 +978,35 @@ public class NovaNativePlugin extends Plugin {
         ret.put("ok", true);
         ret.put("via", "key_event");
         ret.put("needsNotificationAccess", !NovaNotificationListener.isConnected());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getMediaStatus(PluginCall call) {
+        JSObject ext = NovaNotificationListener.getActiveMediaMetadata(getContext());
+        if (ext.optBoolean("active", false)) {
+            call.resolve(ext);
+            return;
+        }
+        if (musicPlayer != null) {
+            call.resolve(musicPlayer.getCurrentTrackInfo());
+            return;
+        }
+        JSObject empty = new JSObject();
+        empty.put("active", false);
+        call.resolve(empty);
+    }
+
+    @PluginMethod
+    public void getPermissionsStatus(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("microphone", getPermissionState("microphone") == PermissionState.GRANTED);
+        ret.put("contacts", getPermissionState("contacts") == PermissionState.GRANTED);
+        ret.put("sms", getPermissionState("sms") == PermissionState.GRANTED);
+        ret.put("phone", getPermissionState("phone") == PermissionState.GRANTED);
+        ret.put("location", getPermissionState("location") == PermissionState.GRANTED);
+        ret.put("accessibility", NovaAccessibilityService.isServiceConnected());
+        ret.put("notifications", NovaNotificationListener.isConnected());
         call.resolve(ret);
     }
 
@@ -1235,7 +1293,7 @@ public class NovaNativePlugin extends Plugin {
             .putExtra(AlarmClock.EXTRA_HOUR, Math.max(0, Math.min(23, hour)))
             .putExtra(AlarmClock.EXTRA_MINUTES, Math.max(0, Math.min(59, minute)))
             .putExtra(AlarmClock.EXTRA_MESSAGE, message)
-            .putExtra(AlarmClock.EXTRA_SKIP_UI, false);
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         getContext().startActivity(intent);
         call.resolve();
@@ -1345,7 +1403,7 @@ public class NovaNativePlugin extends Plugin {
     public void closeAssistOverlay(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             if (getActivity() instanceof AssistActivity) {
-                getActivity().finish();
+                getActivity().moveTaskToBack(true);
                 getActivity().overridePendingTransition(0, android.R.anim.fade_out);
             }
             call.resolve();

@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class AndroidTtsProvider implements TtsProvider {
 
@@ -16,9 +17,11 @@ public class AndroidTtsProvider implements TtsProvider {
     private TextToSpeech tts;
     private boolean ready = false;
     private String pendingText = null;
+    private long pendingTurnId = 0L;
     private boolean persianAvailable = false;
     private String activeEngine = "android-default";
     private PlaybackListener playbackListener;
+    private final AtomicLong activeTurnId = new AtomicLong(0L);
 
     public AndroidTtsProvider(Context context) {
         this.context = context.getApplicationContext();
@@ -38,17 +41,26 @@ public class AndroidTtsProvider implements TtsProvider {
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override
                     public void onStart(String utteranceId) {
-                        if (playbackListener != null) playbackListener.onStart();
+                        long tid = parseTurnId(utteranceId);
+                        if (playbackListener != null && tid == activeTurnId.get()) {
+                            playbackListener.onStart(tid);
+                        }
                     }
 
                     @Override
                     public void onDone(String utteranceId) {
-                        if (playbackListener != null) playbackListener.onComplete();
+                        long tid = parseTurnId(utteranceId);
+                        if (playbackListener != null && tid == activeTurnId.get()) {
+                            playbackListener.onComplete(tid);
+                        }
                     }
 
                     @Override
                     public void onError(String utteranceId) {
-                        if (playbackListener != null) playbackListener.onError("خطا در پخش صدای سیستم");
+                        long tid = parseTurnId(utteranceId);
+                        if (playbackListener != null && tid == activeTurnId.get()) {
+                            playbackListener.onError(tid, "خطا در پخش صدای سیستم");
+                        }
                     }
                 });
 
@@ -66,26 +78,42 @@ public class AndroidTtsProvider implements TtsProvider {
                 ready = true;
                 if (pendingText != null) {
                     String txt = pendingText;
+                    long tid = pendingTurnId;
                     pendingText = null;
-                    tts.speak(txt, TextToSpeech.QUEUE_FLUSH, null, "nova_tts_" + System.currentTimeMillis());
+                    if (tid == activeTurnId.get()) {
+                        tts.speak(txt, TextToSpeech.QUEUE_FLUSH, null, "nova_tts_" + tid);
+                    }
                 }
             }
         });
     }
 
+    private long parseTurnId(String utteranceId) {
+        if (utteranceId == null || !utteranceId.startsWith("nova_tts_")) return activeTurnId.get();
+        try {
+            return Long.parseLong(utteranceId.substring("nova_tts_".length()));
+        } catch (Exception e) {
+            return activeTurnId.get();
+        }
+    }
+
     @Override
-    public void speak(String text) {
+    public void speak(String text, long turnId) {
         if (text == null || text.trim().isEmpty()) return;
+        activeTurnId.set(turnId);
         if (tts == null) init();
         if (ready && tts != null) {
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nova_tts_" + System.currentTimeMillis());
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nova_tts_" + turnId);
         } else {
             pendingText = text;
+            pendingTurnId = turnId;
         }
     }
 
     @Override
     public void stop() {
+        activeTurnId.incrementAndGet();
+        pendingText = null;
         if (tts != null) {
             tts.stop();
         }
@@ -93,8 +121,8 @@ public class AndroidTtsProvider implements TtsProvider {
 
     @Override
     public void shutdown() {
+        stop();
         if (tts != null) {
-            tts.stop();
             tts.shutdown();
             tts = null;
             ready = false;

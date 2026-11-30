@@ -90,6 +90,25 @@ export interface TtsDiagnostics {
   lastError?: string;
 }
 
+export interface MediaStatus {
+  active: boolean;
+  title?: string;
+  artist?: string;
+  isPlaying?: boolean;
+  packageName?: string;
+  source?: 'external' | 'local';
+}
+
+export interface PermissionsStatus {
+  microphone: boolean;
+  contacts: boolean;
+  sms: boolean;
+  phone: boolean;
+  location: boolean;
+  accessibility: boolean;
+  notifications: boolean;
+}
+
 export type SystemPanelType =
   | 'wifi'
   | 'internet'
@@ -110,10 +129,12 @@ export interface NovaNativePlugin {
   deleteOfflineModels(): Promise<{ deleted: boolean }>;
   downloadPersianTtsModel(options?: { voice?: PersianTtsVoice }): Promise<{ success: boolean; message: string }>;
   deletePersianTtsModel(): Promise<{ deleted: boolean }>;
-  speak(options: { text: string }): Promise<void>;
+  speak(options: { text: string; turnId?: number }): Promise<void>;
   stopSpeaking(): Promise<void>;
   releaseAudioSession(): Promise<void>;
   getTtsDiagnostics(): Promise<TtsDiagnostics>;
+  getMediaStatus(): Promise<MediaStatus>;
+  getPermissionsStatus(): Promise<PermissionsStatus>;
   getContacts(): Promise<{ contacts: ContactEntry[]; permissionDenied?: boolean }>;
   saveContact(options: { name: string; number: string }): Promise<{
     saved: boolean;
@@ -192,11 +213,15 @@ export interface NovaNativePlugin {
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'ttsState',
-    listenerFunc: (event: { state: 'speaking' | 'ended' }) => void
+    listenerFunc: (event: { state: 'speaking' | 'ended'; turnId?: number }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'ttsError',
-    listenerFunc: (event: { message: string }) => void
+    listenerFunc: (event: { message: string; turnId?: number }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'mediaState',
+    listenerFunc: (event: MediaStatus) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -258,9 +283,9 @@ export const novaNative = {
     return Boolean(res?.deleted);
   },
 
-  async speak(text: string): Promise<void> {
+  async speak(text: string, turnId?: number): Promise<void> {
     if (!isAndroidNative()) return;
-    await NovaNative.speak({ text });
+    await NovaNative.speak(turnId === undefined ? { text } : { text, turnId });
   },
 
   async stopSpeaking(): Promise<void> {
@@ -276,6 +301,26 @@ export const novaNative = {
   async getTtsDiagnostics(): Promise<TtsDiagnostics> {
     if (!isAndroidNative()) return {};
     return NovaNative.getTtsDiagnostics();
+  },
+
+  async getMediaStatus(): Promise<MediaStatus> {
+    if (!isAndroidNative()) return { active: false };
+    return NovaNative.getMediaStatus();
+  },
+
+  async getPermissionsStatus(): Promise<PermissionsStatus> {
+    if (!isAndroidNative()) {
+      return {
+        microphone: false,
+        contacts: false,
+        sms: false,
+        phone: false,
+        location: false,
+        accessibility: false,
+        notifications: false,
+      };
+    }
+    return NovaNative.getPermissionsStatus();
   },
 
   async getContacts(): Promise<ContactEntry[]> {
@@ -464,18 +509,18 @@ export const novaNative = {
   },
 
   addTtsPlaybackListeners(handlers: {
-    onState?: (state: 'speaking' | 'ended') => void;
-    onError?: (message: string) => void;
+    onState?: (state: 'speaking' | 'ended', turnId?: number) => void;
+    onError?: (message: string, turnId?: number) => void;
   }): () => void {
     if (!isAndroidNative()) return () => {};
     let active = true;
     const handles: PluginListenerHandle[] = [];
     const reg = async () => {
       const h1 = await NovaNative.addListener('ttsState', (ev) => {
-        if (active && handlers.onState && ev?.state) handlers.onState(ev.state);
+        if (active && handlers.onState && ev?.state) handlers.onState(ev.state, ev.turnId);
       });
       const h2 = await NovaNative.addListener('ttsError', (ev) => {
-        if (active && handlers.onError && ev?.message) handlers.onError(ev.message);
+        if (active && handlers.onError && ev?.message) handlers.onError(ev.message, ev.turnId);
       });
       if (!active) {
         await Promise.all([h1.remove(), h2.remove()]);
@@ -487,6 +532,22 @@ export const novaNative = {
     return () => {
       active = false;
       for (const h of handles) void h.remove();
+    };
+  },
+
+  addMediaStateListener(handler: (status: MediaStatus) => void): () => void {
+    if (!isAndroidNative()) return () => {};
+    let active = true;
+    let handle: PluginListenerHandle | null = null;
+    void NovaNative.addListener('mediaState', (ev) => {
+      if (active) handler(ev);
+    }).then((h) => {
+      if (active) handle = h;
+      else void h.remove();
+    });
+    return () => {
+      active = false;
+      void handle?.remove();
     };
   },
 

@@ -225,6 +225,7 @@ public class NovaAccessibilityService extends AccessibilityService {
 
     private static boolean tryExecuteToggleMacro(AccessibilityNodeInfo root) {
         if (toggleMacroLabels == null) return false;
+        // 1. جستجو بر اساس متن برچسب در فارسی و انگلیسی
         for (String label : toggleMacroLabels) {
             List<AccessibilityNodeInfo> matches = root.findAccessibilityNodeInfosByText(label);
             if (matches == null) continue;
@@ -241,7 +242,29 @@ public class NovaAccessibilityService extends AccessibilityService {
                 }
             }
         }
+        // 2. جستجوی مستقیم گره‌های Switch / CompoundButton در پنل بازشده
+        AccessibilityNodeInfo firstSwitch = findSwitchClassNode(root);
+        if (firstSwitch != null) {
+            if (firstSwitch.isChecked() != toggleMacroTargetState) {
+                AccessibilityNodeInfo target = firstSwitch.isClickable() ? firstSwitch : findClickableParent(firstSwitch);
+                if (target != null) target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+            return true;
+        }
         return false;
+    }
+
+    private static AccessibilityNodeInfo findSwitchClassNode(AccessibilityNodeInfo node) {
+        if (node == null) return null;
+        CharSequence cls = node.getClassName();
+        if (node.isCheckable() || (cls != null && (cls.toString().contains("Switch") || cls.toString().contains("CompoundButton")))) {
+            return node;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo found = findSwitchClassNode(node.getChild(i));
+            if (found != null) return found;
+        }
+        return null;
     }
 
     private static AccessibilityNodeInfo findCheckableNode(AccessibilityNodeInfo node) {

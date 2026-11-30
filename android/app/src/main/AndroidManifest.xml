@@ -28,6 +28,7 @@
     </queries>
 
     <application
+        android:name=".NovaApplication"
         android:allowBackup="true"
         android:hardwareAccelerated="true"
         android:largeHeap="true"
@@ -61,7 +62,6 @@
             android:taskAffinity="com.nova.lifeos.assist"
             android:launchMode="singleInstance"
             android:excludeFromRecents="true"
-            android:noHistory="true"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
 

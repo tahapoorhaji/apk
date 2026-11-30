@@ -1,22 +1,31 @@
 import { useEffect, useState } from 'react';
-import { MotionConfig } from 'motion/react';
+import { AnimatePresence, MotionConfig } from 'motion/react';
 import { useNovaStore, type NovaPage } from './store';
 import { LiquidBottomNav } from '../design-system/components/LiquidBottomNav';
+import { NovaDrawer } from '../design-system/components/NovaDrawer';
 import { NovaAssistantIsland } from '../features/assistant/components/NovaAssistantIsland';
+import { NovaHubPage } from '../features/hub/pages/NovaHubPage';
+import { CapabilitiesPage } from '../features/capabilities/pages/CapabilitiesPage';
 import { DashboardPage } from '../features/dashboard/pages/DashboardPage';
 import { FocusPage } from '../features/focus/pages/FocusPage';
 import { ProjectsPage } from '../features/projects/pages/ProjectsPage';
 import { CalendarPage } from '../features/calendar/pages/CalendarPage';
+import { QuickCommsDrawer } from '../features/comms/components/QuickCommsDrawer';
+import { SettingsModal } from '../features/dashboard/components/SettingsModal';
 import { novaNative } from '../platform/android/novaNative';
 import { getUserSettings, subscribeUserSettings } from '../platform/settings/userSettings';
 import '../design-system/dashboard.css';
 
-const ALL_PAGES: NovaPage[] = ['DASHBOARD', 'FOCUS', 'PROJECTS', 'CALENDAR'];
+const ALL_PAGES: NovaPage[] = ['HUB', 'DASHBOARD', 'FOCUS', 'PROJECTS', 'CALENDAR', 'CAPABILITIES'];
 
 export function App() {
-  const { isReady, isLoading, error, activePage, init } = useNovaStore();
+  const { isReady, isLoading, error, activePage, setActivePage, init } = useNovaStore();
   const [assistantOpen, setAssistantOpen] = useState(false);
-  const [mountedPages, setMountedPages] = useState<Set<NovaPage>>(() => new Set(['DASHBOARD']));
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [commsOpen, setCommsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [externalCommand, setExternalCommand] = useState<{ id: number; text: string } | null>(null);
+  const [mountedPages, setMountedPages] = useState<Set<NovaPage>>(() => new Set(['HUB']));
   const [reducedAnimations, setReducedAnimations] = useState<boolean>(
     () => getUserSettings().reducedAnimations
   );
@@ -29,12 +38,9 @@ export function App() {
   }, [init]);
 
   useEffect(() => {
-    return subscribeUserSettings((s) => {
-      setReducedAnimations(s.reducedAnimations);
-    });
+    return subscribeUserSettings((s) => setReducedAnimations(s.reducedAnimations));
   }, []);
 
-  // Lazy-mount each tab once on first visit, then keep alive for 60fps switching
   useEffect(() => {
     setMountedPages((prev) => {
       if (prev.has(activePage)) return prev;
@@ -44,7 +50,6 @@ export function App() {
     });
   }, [activePage]);
 
-  // گوش دادن به رویداد احضار از بیرون (دکمه پاور / دستیار پیش‌فرض اندروید)
   useEffect(() => {
     void novaNative.isAssistMode().then((isAssist) => {
       if (isAssist) {
@@ -60,7 +65,6 @@ export function App() {
     return () => window.removeEventListener('novaAssistMode', onAssist);
   }, []);
 
-  // شفاف کردن پس‌زمینه صفحه در حالت Overlay
   useEffect(() => {
     if (isOverlayMode) {
       document.documentElement.style.background = 'transparent';
@@ -72,29 +76,9 @@ export function App() {
     }
   }, [isOverlayMode]);
 
-  if (isLoading && !isReady) {
-    return isOverlayMode ? null : (
-      <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
-        <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-          در حال راه‌اندازی NOVA...
-        </span>
-      </main>
-    );
-  }
-
-  if (error && !isReady) {
-    return (
-      <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24 }}>
-        <div style={{ color: 'var(--danger)', textAlign: 'center' }}>
-          خطا در راه‌اندازی: {error}
-        </div>
-      </main>
-    );
-  }
-
   const motionMode = reducedAnimations ? 'always' : 'user';
 
-  // حالت Overlay شفاف روی بقیه اپ‌ها (فقط کپسول Dynamic Island نمایش داده می‌شود)
+  // رندر فوری در فریم اول برای حالت Overlay (بدون معطلی برای SQLite)
   if (isOverlayMode) {
     return (
       <MotionConfig
@@ -114,6 +98,37 @@ export function App() {
     );
   }
 
+  if (isLoading && !isReady) {
+    return (
+      <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
+        <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+          در حال راه‌اندازی NOVA OS...
+        </span>
+      </main>
+    );
+  }
+
+  if (error && !isReady) {
+    return (
+      <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24 }}>
+        <div style={{ color: 'var(--danger)', textAlign: 'center' }}>
+          خطا در راه‌اندازی: {error}
+        </div>
+      </main>
+    );
+  }
+
+  const dispatchCommand = (text: string) => {
+    setActivePage('HUB');
+    setExternalCommand({ id: Date.now(), text });
+  };
+
+  const showBottomNav =
+    activePage === 'DASHBOARD' ||
+    activePage === 'FOCUS' ||
+    activePage === 'PROJECTS' ||
+    activePage === 'CALENDAR';
+
   return (
     <MotionConfig
       reducedMotion={motionMode}
@@ -123,9 +138,17 @@ export function App() {
 
       <NovaAssistantIsland
         isOpen={assistantOpen}
-        onClose={() => {
-          setAssistantOpen(false);
-        }}
+        externalCommand={externalCommand}
+        onClose={() => setAssistantOpen(false)}
+      />
+
+      <NovaDrawer
+        isOpen={drawerOpen}
+        activePage={activePage}
+        onClose={() => setDrawerOpen(false)}
+        onNavigate={setActivePage}
+        onOpenComms={() => setCommsOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       {ALL_PAGES.map((page) => {
@@ -137,15 +160,33 @@ export function App() {
             className={`tab-layer ${isActive ? 'active' : 'inactive'}`}
             aria-hidden={!isActive}
           >
+            {page === 'HUB' && (
+              <NovaHubPage
+                onOpenDrawer={() => setDrawerOpen(true)}
+                onRunCommand={dispatchCommand}
+                onOpenVoice={() => setAssistantOpen(true)}
+              />
+            )}
             {page === 'DASHBOARD' && <DashboardPage />}
             {page === 'FOCUS' && <FocusPage />}
             {page === 'PROJECTS' && <ProjectsPage />}
             {page === 'CALENDAR' && <CalendarPage />}
+            {page === 'CAPABILITIES' && (
+              <CapabilitiesPage
+                onOpenDrawer={() => setDrawerOpen(true)}
+                onTestCommand={dispatchCommand}
+              />
+            )}
           </div>
         );
       })}
 
-      <LiquidBottomNav onOpenAssistant={() => setAssistantOpen(true)} />
+      {showBottomNav && <LiquidBottomNav onOpenAssistant={() => setAssistantOpen(true)} />}
+
+      <AnimatePresence>
+        {commsOpen && <QuickCommsDrawer onClose={() => setCommsOpen(false)} />}
+        {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      </AnimatePresence>
     </MotionConfig>
   );
 }

@@ -5,9 +5,12 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+
+import com.getcapacitor.JSObject;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -166,6 +169,52 @@ public class NovaNotificationListener extends NotificationListenerService {
             }
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    public static JSObject getActiveMediaMetadata(Context context) {
+        JSObject info = new JSObject();
+        if (!isConnected()) {
+            info.put("active", false);
+            return info;
+        }
+        try {
+            MediaSessionManager msm =
+                (MediaSessionManager) context.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (msm == null) {
+                info.put("active", false);
+                return info;
+            }
+            List<MediaController> controllers =
+                msm.getActiveSessions(new ComponentName(context, NovaNotificationListener.class));
+            if (controllers == null || controllers.isEmpty()) {
+                info.put("active", false);
+                return info;
+            }
+            MediaController target = controllers.get(0);
+            for (MediaController mc : controllers) {
+                PlaybackState st = mc.getPlaybackState();
+                if (st != null && st.getState() == PlaybackState.STATE_PLAYING) {
+                    target = mc;
+                    break;
+                }
+            }
+            MediaMetadata meta = target.getMetadata();
+            PlaybackState st = target.getPlaybackState();
+            String title = meta != null ? meta.getString(MediaMetadata.METADATA_KEY_TITLE) : null;
+            String artist = meta != null ? meta.getString(MediaMetadata.METADATA_KEY_ARTIST) : null;
+            boolean playing = st != null && st.getState() == PlaybackState.STATE_PLAYING;
+
+            info.put("active", title != null || playing);
+            info.put("title", title != null ? title : "در حال پخش");
+            info.put("artist", artist != null ? artist : "");
+            info.put("isPlaying", playing);
+            info.put("packageName", target.getPackageName());
+            info.put("source", "external");
+            return info;
+        } catch (Exception e) {
+            info.put("active", false);
+            return info;
         }
     }
 }
