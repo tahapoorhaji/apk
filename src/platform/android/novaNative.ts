@@ -30,18 +30,47 @@ export interface OfflineModelStatus {
   ttsEngine: string;
 }
 
+export interface ContactCandidate {
+  name: string;
+  number: string;
+  score: number;
+}
+
 export interface ContactLookupResult {
   matched: boolean;
+  found?: boolean;
   name?: string;
   number?: string;
+  score?: number;
+  candidates?: ContactCandidate[];
   permissionDenied?: boolean;
 }
 
 export interface CallContactResult {
   matched: boolean;
+  found?: boolean;
   name?: string;
   number?: string;
   mode?: 'call' | 'dial';
+  candidates?: ContactCandidate[];
+}
+
+export interface ModelPackageInfo {
+  id: string;
+  type: 'stt' | 'tts';
+  label: string;
+  description: string;
+  sizeMb: number;
+  installed: boolean;
+  active: boolean;
+  actualSizeMb: number;
+}
+
+export interface ModelPackagesStatus {
+  baseDir: string;
+  activeSttModelId: string;
+  activeTtsVoiceId: string;
+  models: ModelPackageInfo[];
 }
 
 export interface SendSmsResult {
@@ -182,6 +211,12 @@ export interface NovaNativePlugin {
   }): Promise<{ enabled: boolean; ok?: boolean; tree?: string }>;
   setAlarm(options: { hour: number; minute: number; message?: string }): Promise<void>;
   setTimer(options: { seconds: number; message?: string }): Promise<void>;
+  addCalendarEvent(options: { title: string; startMs: number }): Promise<{ launched: boolean }>;
+  runUiMacro(options: { macroName: string; query?: string }): Promise<{ ok: boolean; message?: string; needsAccessibility?: boolean }>;
+  getModelPackagesStatus(): Promise<ModelPackagesStatus>;
+  selectModelPackage(options: { type: 'stt' | 'tts'; modelId: string }): Promise<{ ok: boolean; message?: string }>;
+  downloadModelPackage(options: { type: 'stt' | 'tts'; modelId: string }): Promise<{ success: boolean; message: string }>;
+  deleteModelPackage(options: { type: 'stt' | 'tts'; modelId: string }): Promise<{ deleted: boolean }>;
   toggleFlashlight(options?: { enabled?: boolean }): Promise<FlashlightResult>;
   openSystemPanel(options: { panel: SystemPanelType }): Promise<void>;
   closeAssistOverlay(): Promise<void>;
@@ -262,6 +297,48 @@ export const novaNative = {
       return { success: false, message: 'فقط روی اندروید در دسترس است.' };
     }
     return NovaNative.downloadVoskPersianModel();
+  },
+
+  async addCalendarEvent(options: { title: string; startMs: number }): Promise<boolean> {
+    if (!isAndroidNative()) return false;
+    const res = await NovaNative.addCalendarEvent(options);
+    return Boolean(res?.launched);
+  },
+
+  async runUiMacro(options: {
+    macroName: string;
+    query?: string;
+  }): Promise<{ ok: boolean; message?: string; needsAccessibility?: boolean }> {
+    if (!isAndroidNative()) return { ok: false, message: 'فقط روی اندروید در دسترس است.' };
+    return NovaNative.runUiMacro(options);
+  },
+
+  async getModelPackagesStatus(): Promise<ModelPackagesStatus> {
+    if (!isAndroidNative()) {
+      return {
+        baseDir: '',
+        activeSttModelId: 'vosk-fa-0.42',
+        activeTtsVoiceId: 'piper-amir',
+        models: [],
+      };
+    }
+    return NovaNative.getModelPackagesStatus();
+  },
+
+  async selectModelPackage(type: 'stt' | 'tts', modelId: string): Promise<{ ok: boolean; message?: string }> {
+    if (!isAndroidNative()) return { ok: false, message: 'فقط روی اندروید در دسترس است.' };
+    return NovaNative.selectModelPackage({ type, modelId });
+  },
+
+  async downloadModelPackage(type: 'stt' | 'tts', modelId: string): Promise<{ success: boolean; message: string }> {
+    if (!isAndroidNative()) return { success: false, message: 'فقط روی اندروید در دسترس است.' };
+    return NovaNative.downloadModelPackage({ type, modelId });
+  },
+
+  async deleteModelPackage(type: 'stt' | 'tts', modelId: string): Promise<boolean> {
+    if (!isAndroidNative()) return false;
+    const res = await NovaNative.deleteModelPackage({ type, modelId });
+    return Boolean(res?.deleted);
   },
 
   async deleteOfflineModels(): Promise<boolean> {

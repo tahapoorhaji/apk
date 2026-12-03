@@ -1,6 +1,7 @@
 package com.nova.lifeos.voice;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
@@ -16,12 +17,19 @@ import java.net.URL;
 
 public final class SherpaTtsModelManager {
 
+    public static final String VOICE_AMIR = "piper-amir";
+    public static final String VOICE_GYRO = "piper-gyro";
+    public static final String VOICE_GANJI = "piper-ganji_adabi";
+
     public static final String AMIR_URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-amir-medium.tar.bz2";
     public static final String GYRO_URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-gyro-medium.tar.bz2";
     public static final String GANJI_URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-ganji_adabi-medium.tar.bz2";
+
+    private static final String PREFS_NAME = "nova_model_prefs";
+    private static final String KEY_ACTIVE_TTS = "active_tts_voice_id";
 
     public interface DownloadCallback {
         void onProgress(int percent, long downloadedBytes, long totalBytes, String status);
@@ -30,18 +38,63 @@ public final class SherpaTtsModelManager {
 
     private SherpaTtsModelManager() {}
 
-    public static File getModelsRoot(Context context) {
-        File ext = context.getExternalFilesDir("models");
-        if (ext != null) return ext;
-        return new File(context.getFilesDir(), "models");
+    public static File getTtsRoot(Context context) {
+        return new File(VoskModelManager.getNovaModelsBaseDir(context), "tts");
+    }
+
+    public static String normalizeVoiceId(String voice) {
+        if (voice == null) return VOICE_AMIR;
+        String v = voice.toLowerCase();
+        if (v.contains("gyro")) return VOICE_GYRO;
+        if (v.contains("ganji")) return VOICE_GANJI;
+        return VOICE_AMIR;
+    }
+
+    public static String getActiveVoiceId(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return normalizeVoiceId(prefs.getString(KEY_ACTIVE_TTS, VOICE_AMIR));
+    }
+
+    public static boolean setActiveVoiceId(Context context, String voiceId) {
+        String id = normalizeVoiceId(voiceId);
+        if (!isInstalled(context, id)) return false;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putString(KEY_ACTIVE_TTS, id).apply();
+        SherpaTtsProvider.resetEngine();
+        return true;
+    }
+
+    public static File getVoiceModelDir(Context context, String voiceId) {
+        String id = normalizeVoiceId(voiceId);
+        File persistentDir = new File(getTtsRoot(context), id);
+        if (hasValidTtsFiles(persistentDir)) return persistentDir;
+
+        // Backward compatibility with legacy v8.0 path
+        if (VOICE_AMIR.equals(id)) {
+            File legacyExt = context.getExternalFilesDir("models");
+            if (legacyExt != null) {
+                File legacyDir = new File(legacyExt, "tts-fa");
+                if (hasValidTtsFiles(legacyDir)) return legacyDir;
+            }
+            File legacyInt = new File(new File(context.getFilesDir(), "models"), "tts-fa");
+            if (hasValidTtsFiles(legacyInt)) return legacyInt;
+        }
+        return persistentDir;
     }
 
     public static File getTtsModelDir(Context context) {
-        File extDir = new File(getModelsRoot(context), "tts-fa");
-        if (extDir.exists() && findOnnxFile(extDir) != null) return extDir;
-        File internalDir = new File(new File(context.getFilesDir(), "models"), "tts-fa");
-        if (internalDir.exists() && findOnnxFile(internalDir) != null) return internalDir;
-        return extDir;
+        return getVoiceModelDir(context, getActiveVoiceId(context));
+    }
+
+    private static boolean hasValidTtsFiles(File dir) {
+        if (dir == null || !dir.exists() || !dir.isDirectory()) return false;
+        File onnx = findOnnxFile(dir);
+        File tokens = findExactFileRecursive(dir, "tokens.txt");
+        File espeak = findEspeakDirRecursive(dir);
+        File phontab = espeak != null ? new File(espeak, "phontab") : null;
+        return onnx != null && onnx.length() > 100_000
+            && tokens != null && tokens.length() > 0
+            && phontab != null && phontab.exists() && phontab.length() > 0;
     }
 
     public static File findOnnxFile(Context context) {
@@ -61,41 +114,61 @@ public final class SherpaTtsModelManager {
     }
 
     public static boolean isInstalled(Context context) {
-        File onnx = findOnnxFile(context);
-        File tokens = findTokensFile(context);
-        File espeak = findEspeakDataDir(context);
-        File phontab = espeak != null ? new File(espeak, "phontab") : null;
-        return onnx != null && onnx.length() > 100_000
-            && tokens != null && tokens.length() > 0
-            && phontab != null && phontab.exists() && phontab.length() > 0;
+        return isInstalled(context, getActiveVoiceId(context))
+            || isInstalled(context, VOICE_AMIR)
+            || isInstalled(context, VOICE_GYRO)
+            || isInstalled(context, VOICE_GANJI);
+    }
+
+    public static boolean isInstalled(Context context, String voiceId) {
+        return hasValidTtsFiles(getVoiceModelDir(context, voiceId));
     }
 
     public static double getInstalledSizeMb(Context context) {
-        File dir = getTtsModelDir(context);
+        return getInstalledSizeMb(context, getActiveVoiceId(context));
+    }
+
+    public static double getInstalledSizeMb(Context context, String voiceId) {
+        File dir = getVoiceModelDir(context, voiceId);
         if (!dir.exists()) return 0;
         long bytes = folderSize(dir);
         return Math.round((bytes / (1024.0 * 1024.0)) * 10.0) / 10.0;
     }
 
     public static boolean deleteModel(Context context) {
-        boolean a = deleteRecursive(new File(getModelsRoot(context), "tts-fa"));
-        boolean b = deleteRecursive(new File(new File(context.getFilesDir(), "models"), "tts-fa"));
-        return a || b;
+        boolean a = deleteRecursive(getTtsRoot(context));
+        File legacyExt = context.getExternalFilesDir("models");
+        boolean b = legacyExt != null && deleteRecursive(new File(legacyExt, "tts-fa"));
+        boolean c = deleteRecursive(new File(new File(context.getFilesDir(), "models"), "tts-fa"));
+        SherpaTtsProvider.resetEngine();
+        return a || b || c;
+    }
+
+    public static boolean deleteModel(Context context, String voiceId) {
+        String id = normalizeVoiceId(voiceId);
+        File dir = getVoiceModelDir(context, id);
+        boolean deleted = deleteRecursive(dir);
+        if (id.equals(getActiveVoiceId(context))) {
+            SherpaTtsProvider.resetEngine();
+        }
+        return deleted;
     }
 
     public static void downloadAndInstall(Context context, String voice, DownloadCallback callback) {
-        new Thread(() -> {
-            File modelsRoot = getModelsRoot(context);
-            if (!modelsRoot.exists()) modelsRoot.mkdirs();
+        final String id = normalizeVoiceId(voice);
+        final String downloadUrl = VOICE_GYRO.equals(id)
+            ? GYRO_URL
+            : VOICE_GANJI.equals(id)
+                ? GANJI_URL
+                : AMIR_URL;
 
-            File archiveFile = new File(modelsRoot, "tts-fa-tmp.tar.bz2");
-            File tempExtract = new File(modelsRoot, "tts-fa-tmp");
-            File targetDir = new File(modelsRoot, "tts-fa");
-            String downloadUrl = "gyro".equalsIgnoreCase(voice)
-                ? GYRO_URL
-                : "ganji".equalsIgnoreCase(voice)
-                    ? GANJI_URL
-                    : AMIR_URL;
+        new Thread(() -> {
+            File ttsRoot = getTtsRoot(context);
+            if (!ttsRoot.exists()) ttsRoot.mkdirs();
+
+            File archiveFile = new File(ttsRoot, id + "-tmp.tar.bz2");
+            File tempExtract = new File(ttsRoot, id + "-tmp");
+            File targetDir = new File(ttsRoot, id);
 
             HttpURLConnection conn = null;
             try {
@@ -179,17 +252,14 @@ public final class SherpaTtsModelManager {
                 deleteRecursive(tempExtract);
                 archiveFile.delete();
 
-                // تایید یکپارچگی فایل‌های ضروری
-                File onnx = findOnnxFile(targetDir);
-                File tokens = findExactFileRecursive(targetDir, "tokens.txt");
-                File espeak = findEspeakDirRecursive(targetDir);
-                if (onnx == null || onnx.length() < 100_000 || tokens == null || espeak == null) {
+                if (!hasValidTtsFiles(targetDir)) {
                     callback.onComplete(false, "فایل‌های ضروری مدل (.onnx / tokens.txt / espeak-ng-data) کامل استخراج نشدند.");
                     return;
                 }
 
+                setActiveVoiceId(context, id);
                 callback.onProgress(100, downloaded, totalBytes, "ready");
-                callback.onComplete(true, "صدای فارسی آفلاین با موفقیت نصب شد.");
+                callback.onComplete(true, "صدای فارسی آفلاین با موفقیت نصب و فعال شد.");
             } catch (Exception e) {
                 deleteRecursive(tempExtract);
                 archiveFile.delete();

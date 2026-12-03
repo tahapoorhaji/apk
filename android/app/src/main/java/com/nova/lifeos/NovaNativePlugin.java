@@ -23,6 +23,7 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.SystemClock;
 import android.provider.AlarmClock;
+import android.provider.CalendarContract;
 import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.telephony.SmsManager;
@@ -358,6 +359,179 @@ public class NovaNativePlugin extends Plugin {
         call.resolve(ret);
     }
 
+    @PluginMethod
+    public void getModelPackagesStatus(PluginCall call) {
+        Context ctx = getContext();
+        String activeStt = VoskModelManager.getActiveModelId(ctx);
+        String activeTts = SherpaTtsModelManager.getActiveVoiceId(ctx);
+
+        JSArray models = new JSArray();
+        models.put(buildModelPkg(
+            VoskModelManager.MODEL_FA_042, "stt",
+            "شنیدار فارسی سریع (Vosk 0.42)",
+            "سبک و بسیار سریع برای دستورات روزمره آفلاین",
+            47,
+            VoskModelManager.isModelInstalled(ctx, VoskModelManager.MODEL_FA_042),
+            VoskModelManager.MODEL_FA_042.equals(activeStt),
+            VoskModelManager.getInstalledSizeMb(ctx, VoskModelManager.MODEL_FA_042)
+        ));
+        models.put(buildModelPkg(
+            VoskModelManager.MODEL_FA_05, "stt",
+            "شنیدار فارسی دقیق (Vosk 0.5)",
+            "دقت بالاتر برای جملات طولانی و اسامی فارسی",
+            60,
+            VoskModelManager.isModelInstalled(ctx, VoskModelManager.MODEL_FA_05),
+            VoskModelManager.MODEL_FA_05.equals(activeStt),
+            VoskModelManager.getInstalledSizeMb(ctx, VoskModelManager.MODEL_FA_05)
+        ));
+        models.put(buildModelPkg(
+            SherpaTtsModelManager.VOICE_AMIR, "tts",
+            "صدای امیر (Amir Medium)",
+            "صدای مردانه طبیعی و استاندارد فارسی",
+            63,
+            SherpaTtsModelManager.isInstalled(ctx, SherpaTtsModelManager.VOICE_AMIR),
+            SherpaTtsModelManager.VOICE_AMIR.equals(activeTts),
+            SherpaTtsModelManager.getInstalledSizeMb(ctx, SherpaTtsModelManager.VOICE_AMIR)
+        ));
+        models.put(buildModelPkg(
+            SherpaTtsModelManager.VOICE_GYRO, "tts",
+            "صدای ژیرو (Gyro Medium)",
+            "صدای شفاف و پرانرژی فارسی",
+            63,
+            SherpaTtsModelManager.isInstalled(ctx, SherpaTtsModelManager.VOICE_GYRO),
+            SherpaTtsModelManager.VOICE_GYRO.equals(activeTts),
+            SherpaTtsModelManager.getInstalledSizeMb(ctx, SherpaTtsModelManager.VOICE_GYRO)
+        ));
+        models.put(buildModelPkg(
+            SherpaTtsModelManager.VOICE_GANJI, "tts",
+            "صدای گنجی ادبی (Ganji Adabi)",
+            "لحن گرم و کتابی مناسب خواندن متون و اخبار",
+            63,
+            SherpaTtsModelManager.isInstalled(ctx, SherpaTtsModelManager.VOICE_GANJI),
+            SherpaTtsModelManager.VOICE_GANJI.equals(activeTts),
+            SherpaTtsModelManager.getInstalledSizeMb(ctx, SherpaTtsModelManager.VOICE_GANJI)
+        ));
+
+        JSObject ret = new JSObject();
+        ret.put("baseDir", VoskModelManager.getNovaModelsBaseDir(ctx).getAbsolutePath());
+        ret.put("activeSttModelId", activeStt);
+        ret.put("activeTtsVoiceId", activeTts);
+        ret.put("models", models);
+        call.resolve(ret);
+    }
+
+    private JSObject buildModelPkg(
+        String id, String type, String label, String description,
+        int sizeMb, boolean installed, boolean active, double actualSizeMb
+    ) {
+        JSObject obj = new JSObject();
+        obj.put("id", id);
+        obj.put("type", type);
+        obj.put("label", label);
+        obj.put("description", description);
+        obj.put("sizeMb", sizeMb);
+        obj.put("installed", installed);
+        obj.put("active", active);
+        obj.put("actualSizeMb", actualSizeMb);
+        return obj;
+    }
+
+    @PluginMethod
+    public void selectModelPackage(PluginCall call) {
+        String type = call.getString("type", "tts");
+        String modelId = call.getString("modelId", "");
+        Context ctx = getContext();
+        boolean ok;
+        if ("stt".equalsIgnoreCase(type)) {
+            ok = VoskModelManager.setActiveModelId(ctx, modelId);
+            if (ok && voskProvider != null) {
+                voskProvider.warmUpModel();
+            }
+        } else {
+            ok = SherpaTtsModelManager.setActiveVoiceId(ctx, modelId);
+            if (ok && sherpaTtsProvider != null) {
+                sherpaTtsProvider.warmUp();
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", ok);
+        ret.put("message", ok ? "مدل با موفقیت بدون دانلود مجدد فعال شد." : "این مدل هنوز نصب نشده است.");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void downloadModelPackage(PluginCall call) {
+        String type = call.getString("type", "tts");
+        String modelId = call.getString("modelId", "");
+        Context ctx = getContext();
+        if ("stt".equalsIgnoreCase(type)) {
+            VoskModelManager.downloadAndInstall(ctx, modelId, new VoskModelManager.DownloadCallback() {
+                @Override
+                public void onProgress(int percent, long downloadedBytes, long totalBytes, String status) {
+                    JSObject ev = new JSObject();
+                    ev.put("progress", percent);
+                    ev.put("downloadedBytes", downloadedBytes);
+                    ev.put("totalBytes", totalBytes);
+                    ev.put("status", status);
+                    notifyListeners("modelDownloadProgress", ev);
+                }
+
+                @Override
+                public void onComplete(boolean success, String message) {
+                    if (success && voskProvider != null) {
+                        VoskSpeechProvider.clearCachedModel();
+                        voskProvider.warmUpModel();
+                    }
+                    JSObject ret = new JSObject();
+                    ret.put("success", success);
+                    ret.put("message", message);
+                    if (success) call.resolve(ret);
+                    else call.reject(message);
+                }
+            });
+        } else {
+            SherpaTtsModelManager.downloadAndInstall(ctx, modelId, new SherpaTtsModelManager.DownloadCallback() {
+                @Override
+                public void onProgress(int percent, long downloadedBytes, long totalBytes, String status) {
+                    JSObject ev = new JSObject();
+                    ev.put("progress", percent);
+                    ev.put("downloadedBytes", downloadedBytes);
+                    ev.put("totalBytes", totalBytes);
+                    ev.put("status", status);
+                    notifyListeners("ttsDownloadProgress", ev);
+                }
+
+                @Override
+                public void onComplete(boolean success, String message) {
+                    if (success && sherpaTtsProvider != null) {
+                        sherpaTtsProvider.warmUp();
+                    }
+                    JSObject ret = new JSObject();
+                    ret.put("success", success);
+                    ret.put("message", message);
+                    if (success) call.resolve(ret);
+                    else call.reject(message);
+                }
+            });
+        }
+    }
+
+    @PluginMethod
+    public void deleteModelPackage(PluginCall call) {
+        String type = call.getString("type", "tts");
+        String modelId = call.getString("modelId", "");
+        Context ctx = getContext();
+        boolean deleted;
+        if ("stt".equalsIgnoreCase(type)) {
+            deleted = VoskModelManager.deleteModel(ctx, modelId);
+        } else {
+            deleted = SherpaTtsModelManager.deleteModel(ctx, modelId);
+        }
+        JSObject ret = new JSObject();
+        ret.put("deleted", deleted);
+        call.resolve(ret);
+    }
+
     // ==================== 3. Text-to-Speech ====================
 
     @PluginMethod
@@ -429,10 +603,22 @@ public class NovaNativePlugin extends Plugin {
         JSObject ret = new JSObject();
         if (match == null) {
             ret.put("matched", false);
+            ret.put("found", false);
+            JSArray candidates = new JSArray();
+            for (ContactMatch c : findTopContactCandidates(query, 3)) {
+                JSObject item = new JSObject();
+                item.put("name", c.name);
+                item.put("number", c.number);
+                item.put("score", c.score);
+                candidates.put(item);
+            }
+            ret.put("candidates", candidates);
         } else {
             ret.put("matched", true);
+            ret.put("found", true);
             ret.put("name", match.name);
             ret.put("number", match.number);
+            ret.put("score", match.score);
         }
         call.resolve(ret);
     }
@@ -468,6 +654,16 @@ public class NovaNativePlugin extends Plugin {
         if (match == null) {
             JSObject ret = new JSObject();
             ret.put("matched", false);
+            ret.put("found", false);
+            JSArray candidates = new JSArray();
+            for (ContactMatch c : findTopContactCandidates(query, 3)) {
+                JSObject item = new JSObject();
+                item.put("name", c.name);
+                item.put("number", c.number);
+                item.put("score", c.score);
+                candidates.put(item);
+            }
+            ret.put("candidates", candidates);
             call.resolve(ret);
             return;
         }
@@ -1422,15 +1618,18 @@ public class NovaNativePlugin extends Plugin {
     private static class ContactMatch {
         final String name;
         final String number;
-        ContactMatch(String name, String number) {
+        final double score;
+        ContactMatch(String name, String number, double score) {
             this.name = name;
             this.number = number;
+            this.score = score;
         }
     }
 
-    private ContactMatch findBestContact(String query) {
+    private List<ContactMatch> findTopContactCandidates(String query, int limit) {
         String normQuery = normalizeText(query);
-        if (normQuery.isEmpty()) return null;
+        List<ContactMatch> list = new ArrayList<>();
+        if (normQuery.isEmpty()) return list;
 
         Cursor cursor = getContext().getContentResolver().query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
@@ -1442,10 +1641,7 @@ public class NovaNativePlugin extends Plugin {
             null,
             null
         );
-        if (cursor == null) return null;
-
-        ContactMatch best = null;
-        double bestScore = 0;
+        if (cursor == null) return list;
 
         try {
             int nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
@@ -1456,16 +1652,63 @@ public class NovaNativePlugin extends Plugin {
                 if (name == null || number == null || number.trim().isEmpty()) continue;
 
                 double score = scoreBilingualMatch(normQuery, normalizeText(name));
-                if (score > bestScore) {
-                    bestScore = score;
-                    best = new ContactMatch(name, number.trim());
+                if (score >= 0.35) {
+                    list.add(new ContactMatch(name, number.trim(), score));
                 }
             }
         } finally {
             cursor.close();
         }
 
-        return bestScore >= 0.38 ? best : null;
+        list.sort((a, b) -> Double.compare(b.score, a.score));
+        if (list.size() > limit) {
+            return list.subList(0, limit);
+        }
+        return list;
+    }
+
+    private ContactMatch findBestContact(String query) {
+        List<ContactMatch> top = findTopContactCandidates(query, 1);
+        if (top.isEmpty()) return null;
+        ContactMatch best = top.get(0);
+        // Strict threshold prevents false positive matches like unrelated contacts
+        return best.score >= 0.62 ? best : null;
+    }
+
+    @PluginMethod
+    public void runUiMacro(PluginCall call) {
+        String macroName = call.getString("macroName", "");
+        String query = call.getString("query", "");
+        NovaUiMacroEngine.MacroLaunchResult res = NovaUiMacroEngine.launchMacro(getContext(), macroName, query);
+        JSObject ret = new JSObject();
+        ret.put("ok", res.ok);
+        ret.put("needsAccessibility", res.needsAccessibility);
+        ret.put("message", res.message);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void addCalendarEvent(PluginCall call) {
+        String title = call.getString("title", "");
+        long startMs = call.getDouble("startMs", (double) System.currentTimeMillis()).longValue();
+        if (title == null || title.trim().isEmpty()) {
+            call.reject("عنوان رویداد خالی است.");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_INSERT)
+                .setData(CalendarContract.Events.CONTENT_URI)
+                .putExtra(CalendarContract.Events.TITLE, title.trim())
+                .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMs)
+                .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, startMs + 3600_000L)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("launched", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("خطا در باز کردن تقویم اندروید: " + e.getMessage());
+        }
     }
 
     private String transliteratePersianToLatin(String input) {

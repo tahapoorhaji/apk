@@ -3,6 +3,7 @@ import {
   BookOpen,
   CalendarDays,
   CheckSquare,
+  Cpu,
   FolderKanban,
   MessageSquare,
   Phone,
@@ -25,11 +26,12 @@ interface NovaDrawerProps {
 
 const NAV_ITEMS: { id: NovaPage; label: string; subtitle: string; icon: typeof Sparkles }[] = [
   { id: 'HUB', label: 'مرکز فرماندهی NOVA', subtitle: 'چت، دستیار صوتی و هوش مصنوعی', icon: Sparkles },
-  { id: 'DASHBOARD', label: 'ماموریت‌ها و کارها', subtitle: 'مدیریت تسک‌ها و Next Action', icon: CheckSquare },
+  { id: 'DASHBOARD', label: 'تسک‌ها و ماموریت‌ها', subtitle: 'مدیریت تسک‌ها و Next Action', icon: CheckSquare },
   { id: 'FOCUS', label: 'اتاق فوکوس', subtitle: 'پومودورو و تمرکز عمیق', icon: Timer },
   { id: 'PROJECTS', label: 'پروژه‌ها', subtitle: 'اهداف بزرگ و پیشرفت', icon: FolderKanban },
   { id: 'CALENDAR', label: 'تقویم شمسی', subtitle: 'برنامه‌ریزی روزانه', icon: CalendarDays },
-  { id: 'CAPABILITIES', label: 'کتابچه قابلیت‌ها', subtitle: 'همه فرمان‌های صوتی و تست زنده', icon: BookOpen },
+  { id: 'CAPABILITIES', label: 'قابلیت‌ها و MCP', subtitle: 'همه فرمان‌های صوتی و تست زنده', icon: BookOpen },
+  { id: 'MODELS', label: 'مدیریت مدل‌های آفلاین', subtitle: 'تغییر فوری STT و صداهای TTS', icon: Cpu },
 ];
 
 export function NovaDrawer({
@@ -61,7 +63,7 @@ export function NovaDrawer({
             <div className="modal-header" style={{ paddingBottom: 8, borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
               <div className="nova-brand-row">
                 <Sparkles size={18} color="var(--gold-metallic)" />
-                <span style={{ fontWeight: 800, fontSize: '1rem' }}>NOVA OS v8.0</span>
+                <span style={{ fontWeight: 800, fontSize: '1rem' }}>NOVA OS v9.0</span>
               </div>
               <button className="icon-btn" onClick={onClose}>
                 <X size={16} />

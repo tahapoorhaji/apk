@@ -27,7 +27,29 @@ export type NovaPage =
   | 'CALENDAR'
   | 'COMMS'
   | 'CAPABILITIES'
+  | 'MODELS'
   | 'SETTINGS';
+
+export type LastActionDomain =
+  | 'FLASHLIGHT'
+  | 'BLUETOOTH'
+  | 'WIFI'
+  | 'VOLUME'
+  | 'BRIGHTNESS'
+  | 'MEDIA'
+  | 'CONTACT'
+  | 'APP'
+  | 'WIKIPEDIA';
+
+export interface LastActionContext {
+  domain: LastActionDomain;
+  targetName?: string;
+  targetId?: string;
+  lastState?: string;
+  timestamp: number;
+}
+
+export const CONTEXT_TTL_MS = 2 * 60 * 1000;
 
 export interface PendingDialogState {
   type: 'CONFIRM_ACTION' | 'READ_MORE';
@@ -63,6 +85,7 @@ interface NovaState {
   islandMessage: string | null;
   activeTurnId: number;
   pendingDialog: PendingDialogState | null;
+  lastActionContext: LastActionContext | null;
   chatMessages: ChatMessageItem[];
 
   init: () => Promise<void>;
@@ -70,6 +93,9 @@ interface NovaState {
   nextTurn: () => number;
   setPendingDialog: (dialog: PendingDialogState | null) => void;
   clearPendingDialog: () => void;
+  setLastActionContext: (ctx: Omit<LastActionContext, 'timestamp'> | null) => void;
+  clearLastActionContext: () => void;
+  getValidLastActionContext: () => LastActionContext | null;
   addChatMessage: (msg: Omit<ChatMessageItem, 'id' | 'timestamp'>) => void;
   refreshAll: () => Promise<void>;
   setActiveTab: (tab: TaskFilterTab) => void;
@@ -117,6 +143,7 @@ export const useNovaStore = create<NovaState>((set, get) => ({
   islandMessage: null,
   activeTurnId: 1,
   pendingDialog: null,
+  lastActionContext: null,
   chatMessages: [
     {
       id: 'welcome',
@@ -134,6 +161,23 @@ export const useNovaStore = create<NovaState>((set, get) => ({
 
   setPendingDialog: (dialog) => set({ pendingDialog: dialog }),
   clearPendingDialog: () => set({ pendingDialog: null }),
+
+  setLastActionContext: (ctx) =>
+    set({
+      lastActionContext: ctx ? { ...ctx, timestamp: Date.now() } : null,
+    }),
+
+  clearLastActionContext: () => set({ lastActionContext: null }),
+
+  getValidLastActionContext: () => {
+    const ctx = get().lastActionContext;
+    if (!ctx) return null;
+    if (Date.now() - ctx.timestamp > CONTEXT_TTL_MS) {
+      set({ lastActionContext: null });
+      return null;
+    }
+    return ctx;
+  },
 
   addChatMessage: (msg) =>
     set((state) => ({

@@ -96,6 +96,17 @@ public class NovaAccessibilityService extends AccessibilityService {
             }
         }
 
+        if (NovaUiMacroEngine.isArmed()) {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null) {
+                try {
+                    NovaUiMacroEngine.onWindowStateOrContentChanged(root);
+                } finally {
+                    root.recycle();
+                }
+            }
+        }
+
         if (armedPackage == null) return;
         if (System.currentTimeMillis() > armedUntilMs) {
             disarm();

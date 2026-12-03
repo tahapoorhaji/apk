@@ -27,6 +27,7 @@ import {
   type LiveRichResult,
   type PersianRecognizerHandle,
 } from '../../../platform/speech/voiceAssistant';
+import { resolveContextualFollowUp } from '../../../platform/speech/voicePipeline';
 import {
   executeBatteryTool,
   executeBrightnessTool,
@@ -90,6 +91,8 @@ export function NovaAssistantIsland({
     nextTurn,
     setPendingDialog,
     clearPendingDialog,
+    setLastActionContext,
+    getValidLastActionContext,
     addChatMessage,
   } = useNovaStore();
 
@@ -246,7 +249,8 @@ export function NovaAssistantIsland({
     setAgentSteps([]);
     setPendingConfirm(null);
     setPhase('thinking');
-    const intent = parsePersianCommand(spokenText);
+    const contextFollowUp = resolveContextualFollowUp(spokenText, getValidLastActionContext());
+    const intent = contextFollowUp ?? parsePersianCommand(spokenText);
     const activeTasks = tasks.filter(
       (t) => !t.parentTaskId && (t.status === 'INBOX' || t.status === 'PLANNED' || t.status === 'IN_PROGRESS')
     );
@@ -361,6 +365,7 @@ export function NovaAssistantIsland({
         if (novaNative.isAvailable()) {
           try {
             const res = await novaNative.toggleFlashlight(intent.enabled);
+            setLastActionContext({ domain: 'FLASHLIGHT', lastState: res.enabled ? 'on' : 'off' });
             respond(res.enabled ? 'چراغ قوه روشن شد.' : 'چراغ قوه خاموش شد.');
           } catch {
             respond('امکان تغییر وضعیت چراغ قوه وجود ندارد.');
@@ -414,12 +419,18 @@ export function NovaAssistantIsland({
             if (!phoneNumber) {
               const lookup = await novaNative.lookupContact(intent.name);
               if (!lookup.matched || !lookup.number) {
-                respond(`مخاطبی به اسم «${intent.name}» پیدا نکردم.`);
+                const candidateNames = (lookup.candidates || []).map((c) => c.name).filter(Boolean);
+                if (candidateNames.length > 0) {
+                  respond(`مخاطب «${intent.name}» دقیق پیدا نشد. منظورت کدوم بود؟ ${candidateNames.join('، ')}`);
+                } else {
+                  respond(`مخاطبی به اسم «${intent.name}» پیدا نکردم.`);
+                }
                 return;
               }
               contactName = lookup.name || intent.name;
               phoneNumber = lookup.number;
             }
+            setLastActionContext({ domain: 'CONTACT', targetName: contactName, targetId: phoneNumber });
 
             const action: PendingConfirmation = {
               kind: 'CALL',
@@ -573,6 +584,62 @@ export function NovaAssistantIsland({
         break;
       }
 
+      case 'SITE_SEARCH': {
+        const q = encodeURIComponent(intent.query);
+        let url = '';
+        let label = '';
+        switch (intent.site) {
+          case 'divar':
+            url = `https://divar.ir/s/tehran?q=${q}`;
+            label = `جستجو در دیوار برای «${intent.query}»...`;
+            break;
+          case 'digikala':
+            url = `https://www.digikala.com/search/?q=${q}`;
+            label = `جستجو در دیجیکالا برای «${intent.query}»...`;
+            break;
+          case 'torob':
+            url = `https://torob.com/search/?query=${q}`;
+            label = `مقایسه قیمت در ترب برای «${intent.query}»...`;
+            break;
+          case 'aparat':
+            url = `https://www.aparat.com/search/${q}`;
+            label = `جستجو در آپارات برای «${intent.query}»...`;
+            break;
+          case 'youtube':
+            url = `https://www.youtube.com/results?search_query=${q}`;
+            label = `جستجو در یوتیوب برای «${intent.query}»...`;
+            break;
+          case 'snapp':
+            url = 'https://app.snapp.taxi/';
+            label = intent.query ? `در حال باز کردن اسنپ به مقصد ${intent.query}...` : 'در حال باز کردن اسنپ...';
+            break;
+          case 'maps':
+            url = `google.navigation:q=${q}`;
+            label = `شروع مسیریابی گوگل مپس به ${intent.query}...`;
+            break;
+        }
+        respond(label);
+        window.open(url, '_blank');
+        break;
+      }
+
+      case 'UI_MACRO': {
+        if (!novaNative.isAvailable()) {
+          respond('اجرای ماکروی خودکار اپ‌ها فقط در نسخه اندروید فعال است.');
+          break;
+        }
+        const res = await novaNative.runUiMacro({
+          macroName: intent.macroName,
+          query: intent.query,
+        });
+        if (res.needsAccessibility) {
+          respond('برای اجرای خودکار داخل اپ‌ها، سرویس دسترسی‌پذیری NOVA را در تنظیمات اندروید فعال کن.');
+        } else {
+          respond(res.message || (res.ok ? 'ماکرو اجرا شد.' : 'امکان اجرای ماکرو نبود.'));
+        }
+        break;
+      }
+
       case 'WEB_SEARCH': {
         const url =
           intent.engine === 'youtube'
@@ -633,12 +700,18 @@ export function NovaAssistantIsland({
 
       case 'BRIGHTNESS_CONTROL': {
         const res = await executeBrightnessTool(intent.action, intent.percent);
+        setLastActionContext({ domain: 'BRIGHTNESS', lastState: intent.action });
         respond(res.reply, res.allowContinuous ?? true);
         break;
       }
 
       case 'TOGGLE_CONNECTIVITY': {
         const res = await executeConnectivityTool(intent.target, intent.enabled);
+        if (intent.target === 'bluetooth') {
+          setLastActionContext({ domain: 'BLUETOOTH', lastState: intent.enabled ? 'on' : 'off' });
+        } else if (intent.target === 'wifi') {
+          setLastActionContext({ domain: 'WIFI', lastState: intent.enabled ? 'on' : 'off' });
+        }
         respond(res.reply, res.allowContinuous ?? true);
         break;
       }
@@ -664,6 +737,7 @@ export function NovaAssistantIsland({
       case 'VOLUME_CONTROL': {
         if (novaNative.isAvailable()) {
           const res = await novaNative.controlVolume(intent.action, intent.percent);
+          setLastActionContext({ domain: 'VOLUME', lastState: String(res.percent) });
           const msg =
             intent.action === 'mute'
               ? 'صدا قطع شد.'
@@ -680,6 +754,7 @@ export function NovaAssistantIsland({
       case 'MEDIA_CONTROL': {
         if (novaNative.isAvailable()) {
           await novaNative.controlMedia(intent.action);
+          setLastActionContext({ domain: 'MEDIA', lastState: intent.action });
           respond(
             intent.action === 'next'
               ? 'رفتیم آهنگ بعدی.'
@@ -697,6 +772,7 @@ export function NovaAssistantIsland({
         const card = await fetchLiveSummary(intent.query);
         if (card) {
           setRichCard(card);
+          setLastActionContext({ domain: 'WIKIPEDIA', targetName: card.title });
           if (card.fullText) {
             setPendingDialog({
               type: 'READ_MORE',

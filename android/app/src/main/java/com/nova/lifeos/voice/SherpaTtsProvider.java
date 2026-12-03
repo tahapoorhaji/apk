@@ -4,6 +4,7 @@ import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
+import android.util.LruCache;
 
 import com.getcapacitor.JSObject;
 import com.k2fsa.sherpa.onnx.GeneratedAudio;
@@ -30,6 +31,7 @@ public class SherpaTtsProvider implements TtsProvider {
     private final ExecutorService synthExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService playExecutor = Executors.newSingleThreadExecutor();
     private static volatile OfflineTts cachedTts;
+    private static final LruCache<String, short[]> pcmCache = new LruCache<>(40);
     private volatile AudioTrack activeTrack;
     private final AtomicLong activeTurnId = new AtomicLong(0L);
     private volatile BlockingQueue<short[]> activeQueue;
@@ -46,6 +48,16 @@ public class SherpaTtsProvider implements TtsProvider {
     @Override
     public void setPlaybackListener(PlaybackListener listener) {
         this.playbackListener = listener;
+    }
+
+    public static synchronized void resetEngine() {
+        if (cachedTts != null) {
+            try {
+                cachedTts.release();
+            } catch (Throwable ignored) {}
+            cachedTts = null;
+        }
+        pcmCache.evictAll();
     }
 
     public void warmUp() {
@@ -141,16 +153,22 @@ public class SherpaTtsProvider implements TtsProvider {
             String trimmed = p.trim();
             if (trimmed.isEmpty()) continue;
             String[] words = trimmed.split("\\s+");
-            if (words.length <= 10) {
+            int firstLimit = clauses.isEmpty() ? 5 : 8;
+            if (words.length <= firstLimit) {
                 clauses.add(trimmed);
             } else {
                 StringBuilder chunk = new StringBuilder();
+                int limit = firstLimit;
+                int count = 0;
                 for (int i = 0; i < words.length; i++) {
                     if (chunk.length() > 0) chunk.append(' ');
                     chunk.append(words[i]);
-                    if ((i + 1) % 8 == 0 || i == words.length - 1) {
+                    count++;
+                    if (count >= limit || i == words.length - 1) {
                         clauses.add(chunk.toString());
                         chunk.setLength(0);
+                        count = 0;
+                        limit = 8;
                     }
                 }
             }
@@ -181,8 +199,17 @@ public class SherpaTtsProvider implements TtsProvider {
                 }
 
                 int totalSamples = 0;
+                String activeVoice = SherpaTtsModelManager.getActiveVoiceId(context);
                 for (String clause : clauses) {
                     if (activeTurnId.get() != turnId) break;
+                    String cacheKey = activeVoice + "|" + clause;
+                    short[] cachedPcm = pcmCache.get(cacheKey);
+                    if (cachedPcm != null && cachedPcm.length > 0) {
+                        totalSamples += cachedPcm.length;
+                        queue.offer(cachedPcm);
+                        continue;
+                    }
+
                     GeneratedAudio audio = cachedTts.generate(clause, 0, 1.0f);
                     if (activeTurnId.get() != turnId) break;
                     if (audio == null) continue;
@@ -195,6 +222,9 @@ public class SherpaTtsProvider implements TtsProvider {
                     for (int i = 0; i < samples.length; i++) {
                         float s = Math.max(-1.0f, Math.min(1.0f, samples[i]));
                         pcm[i] = (short) (s * 32767.0f);
+                    }
+                    if (clause.length() <= 65) {
+                        pcmCache.put(cacheKey, pcm);
                     }
                     queue.offer(pcm);
                 }

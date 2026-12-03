@@ -11,6 +11,8 @@ import {
 import { getUserSettings } from '../settings/userSettings';
 import { replacePersianWordNumbers } from './persianNumbers';
 import { vowelizePersianForTts } from './persianDiacritics';
+import { verbalizePersianForTts } from './persianVerbalizer';
+import { prepareTextForNlu } from './voicePipeline';
 
 export type AssistantIntent =
   | { type: 'CHITCHAT'; reply: string }
@@ -62,6 +64,8 @@ export type AssistantIntent =
   | { type: 'SEND_APP_MESSAGE'; app: SocialAppType; recipient: string; body: string }
   | { type: 'OPEN_APP'; appName: string; url: string }
   | { type: 'OPEN_WEBSITE'; siteName: string; url: string }
+  | { type: 'SITE_SEARCH'; site: 'divar' | 'digikala' | 'torob' | 'aparat' | 'youtube' | 'snapp' | 'maps'; query: string }
+  | { type: 'UI_MACRO'; macroName: 'chatgpt' | 'duolingo' | 'files' | 'gallery'; query?: string }
   | { type: 'WEB_SEARCH'; engine: 'google' | 'youtube'; query: string }
   | { type: 'KNOWLEDGE_QUERY'; query: string }
   | { type: 'SYSTEM_ACTION'; actionName: string }
@@ -312,7 +316,7 @@ export function createPersianRecognizer(callbacks: {
 
 export function speakPersian(text: string, onEnd?: () => void, turnId?: number): void {
   if (!text) return;
-  const ttsReadyText = vowelizePersianForTts(text);
+  const ttsReadyText = vowelizePersianForTts(verbalizePersianForTts(text));
   if (novaNative.isAvailable()) {
     void novaNative.speak(ttsReadyText, turnId);
     return;
@@ -369,9 +373,46 @@ export async function fetchLiveSummary(query: string): Promise<LiveRichResult | 
       }
     }
 
+    // 1b. قیمت لحظه‌ای ارز دیجیتال (بیت‌کوین، اتریوم، تتر) از CoinGecko
+    const normQ = prepareTextForNlu(query);
+    if (/بیت کوین|اتریوم|تتر|کریپتو/.test(normQ)) {
+      const coinId = /اتریوم/.test(normQ) ? 'ethereum' : /تتر/.test(normQ) ? 'tether' : 'bitcoin';
+      const coinLabel = /اتریوم/.test(normQ) ? 'اتریوم' : /تتر/.test(normQ) ? 'تتر' : 'بیت‌کوین';
+      const res = await fetch(
+        `https://api.coingecko.com/api/v3/simple/price?ids=${coinId}&vs_currencies=usd&include_24hr_change=true`
+      );
+      if (res.ok) {
+        const data = (await res.json()) as Record<string, { usd?: number; usd_24h_change?: number }>;
+        const price = data[coinId]?.usd;
+        const change = data[coinId]?.usd_24h_change;
+        if (price !== undefined) {
+          const changeStr = change !== undefined ? ` (${change >= 0 ? '+' : ''}${change.toFixed(1)}%)` : '';
+          return {
+            title: `قیمت لحظه‌ای ${coinLabel}`,
+            summary: `قیمت فعلی ${coinLabel} حدود ${price.toLocaleString('en-US')} دلار${changeStr} است.`,
+            source: 'CoinGecko Live',
+            url: `https://www.coingecko.com/en/coins/${coinId}`,
+          };
+        }
+      }
+    }
+
+    // 1c. طلا، سکه، دلار و بورس تهران
+    if (/قیمت طلا|قیمت سکه|قیمت دلار|قیمت ارز|بورس|شاخص کل/.test(normQ)) {
+      const isBourse = /بورس|شاخص کل/.test(normQ);
+      return {
+        title: isBourse ? 'شاخص بورس تهران' : 'نرخ لحظه‌ای طلا، سکه و ارز',
+        summary: isBourse
+          ? 'برای مشاهده وضعیت لحظه‌ای شاخص کل و نمادهای بورس تهران، کارت زیر را باز کن.'
+          : 'برای مشاهده نرخ لحظه‌ای طلا، سکه و ارز در بازار آزاد، روی کارت زیر بزن.',
+        source: isBourse ? 'TSETMC' : 'TGJU Live',
+        url: isBourse ? 'https://www.tsetmc.com/' : 'https://www.tgju.org/',
+      };
+    }
+
     // 2. خلاصه دانشنامه ویکی‌پدیای فارسی
     const cleanQ = query
-      .replace(/کی بود|کیه|چیه|چیست|کجاست|توضیح بده|معنی|قیمت/g, '')
+      .replace(/کی بود|کیه|چیه|چیست|کجاست|یعنی چی|توضیح بده|معنی|درباره|راجب|قیمت/g, '')
       .trim();
     if (cleanQ) {
       const wikiRes = await fetch(
@@ -617,7 +658,7 @@ function fixPersianAsrSlips(normalized: string): string {
 }
 
 export function parsePersianCommand(rawText: string): AssistantIntent {
-  const normalizedRaw = fixPersianAsrSlips(normalizePersian(rawText));
+  const normalizedRaw = fixPersianAsrSlips(prepareTextForNlu(rawText));
   if (!normalizedRaw) return { type: 'FALLBACK', raw: rawText };
   const text = replacePersianWordNumbers(normalizedRaw);
 
@@ -770,13 +811,13 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     });
   }
 
-  if (/زنگ بزن|یه زنگ|تماس بگیر|شماره .* بگیر|^call\s+/.test(text)) {
-    const callMatch = text.match(/(?:زنگ بزن به|تماس بگیر با|یه زنگ به|شماره|call|به)\s+(.+?)(?:\s+زنگ بزن|\s+تماس بگیر|\s+رو بگیر|\s+بگیر|\s+بزن)?$/);
+  if (/زنگ بزن|یه زنگ|تماس بگیر|تماس با|شماره .* بگیر|^call\s+/.test(text)) {
+    const callMatch = text.match(/(?:زنگ بزن(?:\s+به)?|تماس بگیر(?:\s+با)?|تماس با|یه زنگ(?:\s+به)?|شماره|call|به)\s+(.+?)(?:\s+زنگ بزن|\s+تماس بگیر|\s+رو بگیر|\s+بگیر|\s+بزن)?$/);
     const target = callMatch?.[1]?.trim() || 'مخاطب';
     const digitsOnly = target.replace(/[\s-]/g, '');
     const isDirectNumber = /^\+?\d{7,15}$/.test(digitsOnly);
     matches.push({
-      confidence: 95,
+      confidence: 96,
       intent: {
         type: 'CALL_CONTACT',
         name: target,
@@ -875,25 +916,25 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
   }
 
   // 6. Skill: کنترل صدا، مدیا و سخت‌افزار گوشی (Android MCP — مستقیم بدون پنل)
-  if (/صدا رو زیاد|صدا رو ببر بالا|ولوم بالا|بلندتر کن|صدا بیشتر/.test(text)) {
+  if (/صدا.*(زیاد|ببر بالا|بلند|بیشتر|افزایش)|ولوم.*(بالا|زیاد)|بلندتر کن/.test(text)) {
     matches.push({ confidence: 98, intent: { type: 'VOLUME_CONTROL', action: 'up' } });
-  } else if (/صدا رو کم|صدا رو بیار پایین|ولوم پایین|آرومتر کن|صدا کمتر/.test(text)) {
+  } else if (/صدا.*(کم|بیار پایین|پایین|کمتر|کاهش|اروم)|ولوم.*(پایین|کم)|آرومتر کن|اروم تر کن/.test(text)) {
     matches.push({ confidence: 98, intent: { type: 'VOLUME_CONTROL', action: 'down' } });
-  } else if (/میوت کن|بی صدا کن|صدا رو قطع کن/.test(text)) {
+  } else if (/میوت کن|بی صدا کن|صدا.*قطع کن/.test(text)) {
     matches.push({ confidence: 98, intent: { type: 'VOLUME_CONTROL', action: 'mute' } });
-  } else if (/صدا رو وصل کن|از سایلنت درار|آنمیوت/.test(text)) {
+  } else if (/صدا.*وصل کن|از سایلنت درار|آنمیوت/.test(text)) {
     matches.push({ confidence: 98, intent: { type: 'VOLUME_CONTROL', action: 'unmute' } });
-  } else if (/صدا رو بذار روی|ولوم روی|صدا رو تنظیم کن روی/.test(text)) {
+  } else if (/(?:صدا|ولوم).*(?:بذار|تنظیم کن|ببر|بیار)?\s*(?:روی)?\s*(\d{1,3})/.test(text)) {
     const pctMatch = text.match(/(\d{1,3})/);
     const percent = pctMatch ? Math.min(100, Math.max(0, Number(pctMatch[1]))) : 50;
     matches.push({ confidence: 98, intent: { type: 'VOLUME_CONTROL', action: 'set', percent } });
-  } else if (/آهنگ بعدی|ترک بعدی|موزیک بعدی|بعدی رو بزن/.test(text)) {
+  } else if (/آهنگ بعدی|اهنگ بعدی|ترک بعدی|موزیک بعدی|بعدی رو بزن/.test(text)) {
     matches.push({ confidence: 97, intent: { type: 'MEDIA_CONTROL', action: 'next' } });
-  } else if (/آهنگ قبلی|ترک قبلی|موزیک قبلی|قبلی رو بزن/.test(text)) {
+  } else if (/آهنگ قبلی|اهنگ قبلی|ترک قبلی|موزیک قبلی|قبلی رو بزن/.test(text)) {
     matches.push({ confidence: 97, intent: { type: 'MEDIA_CONTROL', action: 'previous' } });
-  } else if (/موزیک پلی کن|آهنگ بذار|موزیک پخش کن|پلی کن/.test(text)) {
+  } else if (/موزیک پلی کن|آهنگ بذار|اهنگ بذار|موزیک پخش کن|پلی کن/.test(text)) {
     matches.push({ confidence: 97, intent: { type: 'MEDIA_CONTROL', action: 'play' } });
-  } else if (/پاز کن|موزیک رو قطع کن|آهنگ رو نگه دار/.test(text)) {
+  } else if (/پاز کن|موزیک رو قطع کن|آهنگ رو نگه دار|اهنگ رو نگه دار/.test(text)) {
     matches.push({ confidence: 97, intent: { type: 'MEDIA_CONTROL', action: 'pause' } });
   } else if (/چراغ قوه|فلاش/.test(text)) {
     const enabled = /روشن/.test(text) ? true : /خاموش/.test(text) ? false : undefined;
@@ -913,12 +954,46 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     matches.push({ confidence: 93, intent: { type: 'SYSTEM_PANEL', panel: 'internet', label: 'اینترنت' } });
   } else if (/بلوتوث/.test(text)) {
     matches.push({ confidence: 95, intent: { type: 'SYSTEM_PANEL', panel: 'bluetooth', label: 'بلوتوث' } });
-  } else if (/صدای گوشی|ولوم|صدا رو/.test(text)) {
+  } else if (/پنل صدا|تنظیمات صدا/.test(text)) {
     matches.push({ confidence: 94, intent: { type: 'SYSTEM_PANEL', panel: 'volume', label: 'صدا' } });
   } else if (/تنظیمات گوشی|تنظیمات سیستم/.test(text)) {
     matches.push({ confidence: 94, intent: { type: 'SYSTEM_PANEL', panel: 'settings', label: 'تنظیمات' } });
   } else if (/حالت سکوت|سایلنت/.test(text)) {
     matches.push({ confidence: 92, intent: { type: 'SYSTEM_ACTION', actionName: rawText.trim() } });
+  }
+
+  // 6b. Skill: ماکروهای عمیق اپ‌ها و جستجوی پلتفرم‌های ایرانی/مسیریابی (Android MCP)
+  if (/chatgpt|چت جی پی تی/.test(text) && /بپرس|بگو|باز کن|سوال/.test(text)) {
+    const q = text.replace(/از|تو|در|chatgpt|چت جی پی تی|بپرس|بگو|باز کن|که/g, '').trim();
+    matches.push({ confidence: 97, intent: { type: 'UI_MACRO', macroName: 'chatgpt', query: q } });
+  } else if (/duolingo|دولینگو/.test(text) && /شروع|تمرین|درس|باز کن/.test(text)) {
+    matches.push({ confidence: 97, intent: { type: 'UI_MACRO', macroName: 'duolingo' } });
+  } else if (/(?:فایل|مدیریت فایل).*(?:پیدا کن|بگرد|جستجو)/.test(text)) {
+    const q = text.replace(/تو|در|فایل ها|مدیریت فایل|فایل منیجر|دنبال|پیدا کن|بگرد|جستجو کن/g, '').trim();
+    matches.push({ confidence: 96, intent: { type: 'UI_MACRO', macroName: 'files', query: q } });
+  } else if (/گالری|عکس های/.test(text) && /پیدا کن|نشون بده|باز کن/.test(text)) {
+    const q = text.replace(/تو|در|گالری|عکس های|رو|پیدا کن|نشون بده|باز کن/g, '').trim();
+    matches.push({ confidence: 95, intent: { type: 'UI_MACRO', macroName: 'gallery', query: q } });
+  }
+
+  if (/مسیریابی کن|مسیر به|برو به|لوکیشن/.test(text) && /گوگل مپس|نقشه|مسیر/.test(text) || /^مسیریابی\s+/.test(text)) {
+    const q = text.replace(/تو|در|با|گوگل مپس|نقشه|مسیریابی کن|مسیریابی|مسیر به|برو به|لوکیشن/g, '').trim();
+    if (q) matches.push({ confidence: 96, intent: { type: 'SITE_SEARCH', site: 'maps', query: q } });
+  } else if (/اسنپ بگیر|تاکسی بگیر|اسنپ به/.test(text)) {
+    const q = text.replace(/اسنپ بگیر|تاکسی بگیر|اسنپ به|به/g, '').trim();
+    matches.push({ confidence: 96, intent: { type: 'SITE_SEARCH', site: 'snapp', query: q } });
+  } else if (/تو دیوار|در دیوار|سایت دیوار/.test(text)) {
+    const q = text.replace(/تو دیوار|در دیوار|سایت دیوار|بگرد|پیدا کن|جستجو کن|سرچ کن|ببین/g, '').trim();
+    matches.push({ confidence: 96, intent: { type: 'SITE_SEARCH', site: 'divar', query: q } });
+  } else if (/دیجیکالا/.test(text)) {
+    const q = text.replace(/تو|در|سایت|دیجیکالا|بگرد|پیدا کن|جستجو کن|سرچ کن|قیمت/g, '').trim();
+    matches.push({ confidence: 96, intent: { type: 'SITE_SEARCH', site: 'digikala', query: q } });
+  } else if (/(?:تو|در|سایت)\s*ترب/.test(text) || /قیمت .* در ترب/.test(text)) {
+    const q = text.replace(/تو|در|سایت|ترب|بگرد|پیدا کن|جستجو کن|سرچ کن|قیمت/g, '').trim();
+    matches.push({ confidence: 96, intent: { type: 'SITE_SEARCH', site: 'torob', query: q } });
+  } else if (/آپارات|اپارات/.test(text)) {
+    const q = text.replace(/تو|در|آپارات|اپارات|بگرد|پیدا کن|جستجو کن|سرچ کن|پخش کن/g, '').trim();
+    matches.push({ confidence: 95, intent: { type: 'SITE_SEARCH', site: 'aparat', query: q } });
   }
 
   // 7. Skill: جستجو در وب / یوتیوب
@@ -993,7 +1068,9 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
   const hasExplicitTaskTrigger = /یادم بنداز|یادآوری کن|ثبت کن|اضافه کن|تسک جدید|ماموریت جدید|باید برم|باید انجام|قراره/.test(text);
   if (hasExplicitTaskTrigger || scheduledAt) {
     let taskTitle = cleanedTitle
-      .replace(/^(اضافه کن|ثبت کن|یادم بنداز|یادآوری کن|تسک جدید|ماموریت جدید)\s*/i, '')
+      .replace(/^(?:به\s+کارام|به\s+تسک\s*ها|به\s+لیست)?\s*(?:اضافه کن|ثبت کن|یادم بنداز|یادآوری کن|تسک جدید|ماموریت جدید)\s*/i, '')
+      .replace(/\s*(?:رو|را)?\s*(?:به\s+کارام|به\s+تسک\s*ها)?\s*(?:اضافه کن|ثبت کن|یادم بنداز|یادآوری کن)$/i, '')
+      .replace(/\s+/g, ' ')
       .trim();
     let priority: TaskPriority = 'MEDIUM';
     if (/فوری|اضطراری/.test(text)) {
@@ -1038,8 +1115,8 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     else if (/خانه|داشبورد|صفحه اصلی/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'DASHBOARD' } });
   }
 
-  // 13. Skill: پرسش‌های دانشی و قیمت/اخبار (کی بود؟ چیه؟ قیمت طلا/دلار...) -> کارت غنی در داینامیک آیلند!
-  if (/کی بود|کیه|چیه|چیست|کجاست|چطوری میشه|چجوری|توضیح بده|معنی|قیمت طلا|قیمت دلار|قیمت سکه|قیمت ارز/.test(text)) {
+  // 13. Skill: پرسش‌های دانشی و قیمت/اخبار (کی بود؟ چیه؟ معنی؟ قیمت طلا/دلار/ارز/کریپتو/بورس...)
+  if (/کی بود|کیه|چیه|چیست|کجاست|یعنی چی|معنی|درباره|راجب|چطوری میشه|چجوری|توضیح بده|قیمت طلا|قیمت دلار|قیمت سکه|قیمت ارز|بیت کوین|تتر|اتریوم|بورس|شاخص کل/.test(text)) {
     matches.push({ confidence: 88, intent: { type: 'KNOWLEDGE_QUERY', query: rawText.trim() } });
   }
 

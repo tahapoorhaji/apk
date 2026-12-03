@@ -1,6 +1,7 @@
 package com.nova.lifeos.voice;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -14,8 +15,16 @@ import java.util.zip.ZipInputStream;
 
 public final class VoskModelManager {
 
-    public static final String VOSK_FA_URL =
+    public static final String MODEL_FA_042 = "vosk-fa-0.42";
+    public static final String MODEL_FA_05 = "vosk-fa-0.5";
+
+    public static final String VOSK_FA_042_URL =
         "https://alphacephei.com/vosk/models/vosk-model-small-fa-0.42.zip";
+    public static final String VOSK_FA_05_URL =
+        "https://alphacephei.com/vosk/models/vosk-model-small-fa-0.5.zip";
+
+    private static final String PREFS_NAME = "nova_model_prefs";
+    private static final String KEY_ACTIVE_STT = "active_stt_model_id";
 
     public interface DownloadCallback {
         void onProgress(int percent, long downloadedBytes, long totalBytes, String status);
@@ -24,18 +33,56 @@ public final class VoskModelManager {
 
     private VoskModelManager() {}
 
-    public static File getModelsRoot(Context context) {
-        File ext = context.getExternalFilesDir("models");
+    public static File getNovaModelsBaseDir(Context context) {
+        File ext = context.getExternalFilesDir("nova_models");
         if (ext != null) return ext;
-        return new File(context.getFilesDir(), "models");
+        return new File(context.getFilesDir(), "nova_models");
+    }
+
+    public static File getSttRoot(Context context) {
+        return new File(getNovaModelsBaseDir(context), "stt");
+    }
+
+    public static String normalizeModelId(String modelId) {
+        if (MODEL_FA_05.equalsIgnoreCase(modelId)) return MODEL_FA_05;
+        return MODEL_FA_042;
+    }
+
+    public static String getActiveModelId(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String saved = prefs.getString(KEY_ACTIVE_STT, MODEL_FA_042);
+        return normalizeModelId(saved);
+    }
+
+    public static boolean setActiveModelId(Context context, String modelId) {
+        String id = normalizeModelId(modelId);
+        if (!isModelInstalled(context, id)) return false;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putString(KEY_ACTIVE_STT, id).apply();
+        VoskSpeechProvider.clearCachedModel();
+        return true;
+    }
+
+    public static File getModelDir(Context context, String modelId) {
+        String id = normalizeModelId(modelId);
+        File persistentDir = new File(getSttRoot(context), id);
+        if (hasValidVoskFiles(persistentDir)) return persistentDir;
+
+        // Backward compatibility with legacy v8.0 path
+        if (MODEL_FA_042.equals(id)) {
+            File legacyExt = context.getExternalFilesDir("models");
+            if (legacyExt != null) {
+                File legacyDir = new File(legacyExt, "vosk-fa");
+                if (hasValidVoskFiles(legacyDir)) return legacyDir;
+            }
+            File legacyInt = new File(new File(context.getFilesDir(), "models"), "vosk-fa");
+            if (hasValidVoskFiles(legacyInt)) return legacyInt;
+        }
+        return persistentDir;
     }
 
     public static File getVoskModelDir(Context context) {
-        File extDir = new File(getModelsRoot(context), "vosk-fa");
-        if (hasValidVoskFiles(extDir)) return extDir;
-        File internalDir = new File(new File(context.getFilesDir(), "models"), "vosk-fa");
-        if (hasValidVoskFiles(internalDir)) return internalDir;
-        return extDir;
+        return getModelDir(context, getActiveModelId(context));
     }
 
     private static boolean hasValidVoskFiles(File dir) {
@@ -47,34 +94,65 @@ public final class VoskModelManager {
     }
 
     public static boolean isModelInstalled(Context context) {
-        return hasValidVoskFiles(getVoskModelDir(context));
+        return isModelInstalled(context, getActiveModelId(context))
+            || isModelInstalled(context, MODEL_FA_042)
+            || isModelInstalled(context, MODEL_FA_05);
+    }
+
+    public static boolean isModelInstalled(Context context, String modelId) {
+        return hasValidVoskFiles(getModelDir(context, modelId));
     }
 
     public static double getInstalledSizeMb(Context context) {
-        File dir = getVoskModelDir(context);
+        return getInstalledSizeMb(context, getActiveModelId(context));
+    }
+
+    public static double getInstalledSizeMb(Context context, String modelId) {
+        File dir = getModelDir(context, modelId);
         if (!dir.exists()) return 0;
         long bytes = folderSize(dir);
         return Math.round((bytes / (1024.0 * 1024.0)) * 10.0) / 10.0;
     }
 
     public static boolean deleteModels(Context context) {
-        File dir = getVoskModelDir(context);
-        return deleteRecursive(dir);
+        boolean a = deleteRecursive(getSttRoot(context));
+        File legacyExt = context.getExternalFilesDir("models");
+        boolean b = legacyExt != null && deleteRecursive(new File(legacyExt, "vosk-fa"));
+        boolean c = deleteRecursive(new File(new File(context.getFilesDir(), "models"), "vosk-fa"));
+        VoskSpeechProvider.clearCachedModel();
+        return a || b || c;
+    }
+
+    public static boolean deleteModel(Context context, String modelId) {
+        String id = normalizeModelId(modelId);
+        File dir = getModelDir(context, id);
+        boolean deleted = deleteRecursive(dir);
+        if (id.equals(getActiveModelId(context))) {
+            VoskSpeechProvider.clearCachedModel();
+        }
+        return deleted;
     }
 
     public static void downloadAndInstall(Context context, DownloadCallback callback) {
-        new Thread(() -> {
-            File modelsRoot = getModelsRoot(context);
-            if (!modelsRoot.exists()) modelsRoot.mkdirs();
+        downloadAndInstall(context, getActiveModelId(context), callback);
+    }
 
-            File zipFile = new File(modelsRoot, "vosk-fa-tmp.zip");
-            File tempExtract = new File(modelsRoot, "vosk-fa-tmp");
-            File targetDir = getVoskModelDir(context);
+    public static void downloadAndInstall(Context context, String modelId, DownloadCallback callback) {
+        final String id = normalizeModelId(modelId);
+        final String downloadUrl = MODEL_FA_05.equals(id) ? VOSK_FA_05_URL : VOSK_FA_042_URL;
+
+        new Thread(() -> {
+            File sttRoot = getSttRoot(context);
+            if (!sttRoot.exists()) sttRoot.mkdirs();
+
+            File zipFile = new File(sttRoot, id + "-tmp.zip");
+            File tempExtract = new File(sttRoot, id + "-tmp");
+            File targetDir = new File(sttRoot, id);
 
             HttpURLConnection conn = null;
             try {
                 callback.onProgress(0, 0, 0, "connecting");
-                URL url = new URL(VOSK_FA_URL);
+                URL url = new URL(downloadUrl);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(30000);
@@ -135,7 +213,6 @@ public final class VoskModelManager {
                     }
                 }
 
-                // Move inner vosk-model-small-fa-* directory if present
                 File sourceRoot = tempExtract;
                 File[] children = tempExtract.listFiles();
                 if (children != null && children.length == 1 && children[0].isDirectory()) {
@@ -150,8 +227,9 @@ public final class VoskModelManager {
 
                 deleteRecursive(tempExtract);
                 zipFile.delete();
+                setActiveModelId(context, id);
                 callback.onProgress(100, downloaded, totalBytes, "ready");
-                callback.onComplete(true, "مدل آفلاین فارسی با موفقیت نصب شد.");
+                callback.onComplete(true, "مدل آفلاین فارسی با موفقیت نصب و فعال شد.");
             } catch (Exception e) {
                 deleteRecursive(tempExtract);
                 zipFile.delete();
