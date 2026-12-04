@@ -5,8 +5,10 @@ import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, Plus, Sparkles 
 import { toast } from 'sonner';
 import { useNovaStore } from '../../../app/store';
 import { TaskCard } from '../../tasks/components/TaskCard';
+import { TaskDetailSheet } from '../../tasks/components/TaskDetailSheet';
 import { soundEngine } from '../../../platform/audio/soundEngine';
 import { detectScheduleConflict, planOverdueReschedule } from '../../../platform/planning/adaptiveScheduler';
+import { SquircleCard } from '../../../design-system/components/SquircleCard';
 
 const JALALI_MONTHS = [
   'فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور',
@@ -31,6 +33,7 @@ export function CalendarPage() {
   const [viewJm, setViewJm] = useState(todayJalali.jm);
   const [selectedDate, setSelectedDate] = useState<Date>(() => today);
   const [newTitle, setNewTitle] = useState('');
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
 
   const monthDays = useMemo(() => {
     const len = jalaaliMonthLength(viewJy, viewJm);
@@ -114,9 +117,11 @@ export function CalendarPage() {
   };
 
   const selectedJ = toJalaali(selectedDate);
+  const selectedTask = selectedTaskId ? tasks.find((t) => t.id === selectedTaskId) ?? null : null;
+  const selectedSubtasks = selectedTask ? tasks.filter((t) => t.parentTaskId === selectedTask.id) : [];
 
   return (
-    <div style={{ maxWidth: 680, margin: '0 auto', padding: '10px 14px 40px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div className="nova-page-shell nova-pan-y">
       <Glass variant="regular" style={{ borderRadius: 24, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <Button
@@ -196,22 +201,24 @@ export function CalendarPage() {
       </Glass>
 
       {overduePlan.length > 0 && (
-        <div className="obsidian-card-gold" style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <AlertTriangle size={16} strokeWidth={1.5} color="var(--luxury-gold)" />
-            <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>
-              {overduePlan.length} کار عقب‌افتاده داری
-            </span>
+        <SquircleCard gold style={{ padding: '10px 14px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <AlertTriangle size={16} strokeWidth={1.5} color="var(--luxury-gold)" />
+              <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                {overduePlan.length} کار عقب‌افتاده داری
+              </span>
+            </div>
+            <Button
+              variant="glass"
+              size="sm"
+              icon={<Sparkles size={13} strokeWidth={1.5} />}
+              onClick={() => void handleAutoReschedule()}
+            >
+              چینش هوشمند
+            </Button>
           </div>
-          <Button
-            variant="glass"
-            size="sm"
-            icon={<Sparkles size={13} strokeWidth={1.5} />}
-            onClick={() => void handleAutoReschedule()}
-          >
-            چینش هوشمند
-          </Button>
-        </div>
+        </SquircleCard>
       )}
 
       <form onSubmit={handleCreateForDay} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -234,15 +241,17 @@ export function CalendarPage() {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {dayTasks.length === 0 ? (
-          <div className="obsidian-card" style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
-            برای این روز ماموریتی ثبت نشده است.
-          </div>
+          <SquircleCard style={{ padding: 20 }}>
+            <div style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
+              برای این روز ماموریتی ثبت نشده است.
+            </div>
+          </SquircleCard>
         ) : (
           dayTasks.map((t) => (
             <TaskCard
               key={t.id}
               task={t}
-              onOpenDetail={() => {}}
+              onOpenDetail={(task) => setSelectedTaskId(task.id)}
               onComplete={completeTask}
               onReopen={reopenTask}
               onBlock={(task) => void setTaskBlocked(task.id, 'WAITING', { reason: 'تأخیر' })}
@@ -251,6 +260,14 @@ export function CalendarPage() {
           ))
         )}
       </div>
+
+      {selectedTask && (
+        <TaskDetailSheet
+          task={selectedTask}
+          subtasks={selectedSubtasks}
+          onClose={() => setSelectedTaskId(null)}
+        />
+      )}
     </div>
   );
 }

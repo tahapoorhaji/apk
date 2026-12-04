@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
 import { Button, Glass } from 'glisse';
 import { Globe, Mic, Send, Sparkles, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { useNovaStore } from '../../../app/store';
 import { soundEngine } from '../../../platform/audio/soundEngine';
 import {
@@ -9,12 +10,12 @@ import {
   isSpeechSupported,
   type PersianRecognizerHandle,
 } from '../../../platform/speech/voiceAssistant';
-import { toast } from 'sonner';
+import { SquircleCard } from '../../../design-system/components/SquircleCard';
+import { InlineVoiceWaveform } from '../components/InlineVoiceWaveform';
+import { snappySpring } from '../../../design-system/motion';
 
 interface NovaHubPageProps {
-  onOpenDrawer: () => void;
   onRunCommand: (text: string) => void;
-  onOpenVoice: () => void;
 }
 
 const QUICK_CHIPS = [
@@ -25,15 +26,11 @@ const QUICK_CHIPS = [
   'برنامه امروز چیه؟',
 ];
 
-const WAVE_BAR_COUNT = 12;
-
 export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
-  const { chatMessages } = useNovaStore();
-  const [input, setInput] = useState('');
+  const { chatMessages, chatDraft, setChatDraft } = useNovaStore();
   const [keyboardOffset, setKeyboardOffset] = useState(0);
   const [isRecording, setIsRecording] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState('');
-  const [waveTick, setWaveTick] = useState(0);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const recognizerRef = useRef<PersianRecognizerHandle | null>(null);
@@ -57,12 +54,6 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
       vv.removeEventListener('scroll', update);
     };
   }, []);
-
-  useEffect(() => {
-    if (!isRecording) return;
-    const id = window.setInterval(() => setWaveTick((t) => t + 1), 90);
-    return () => window.clearInterval(id);
-  }, [isRecording]);
 
   useEffect(() => {
     return () => {
@@ -127,81 +118,117 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!input.trim()) return;
-    const txt = input.trim();
-    setInput('');
+    if (!chatDraft.trim()) return;
+    const txt = chatDraft.trim();
+    setChatDraft('');
     soundEngine.tap();
     onRunCommand(txt);
   };
 
   return (
-    <div className="nova-shell" style={{ paddingBottom: 155, paddingTop: 4 }}>
-      {/* تایم‌لاین مکالمه هوشمند */}
-      <div className="hub-timeline">
-        {chatMessages.map((m) => (
-          <motion.div
-            key={m.id}
-            initial={{ opacity: 0, y: 10, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-            className={`hub-bubble ${m.role === 'user' ? 'user' : 'nova'}`}
-          >
-            {m.role === 'nova' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
-                <Sparkles size={13} strokeWidth={1.5} color="var(--accent-primary)" />
-                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--accent-primary)' }}>
-                  نوا
-                </span>
-              </div>
-            )}
+    <div
+      className="nova-page-shell nova-pan-y"
+      style={{ paddingBottom: isRecording ? 96 : 138 }}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {chatMessages.map((m) => {
+          const isUser = m.role === 'user';
+          return (
+            <motion.div
+              key={m.id}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={snappySpring}
+              style={{
+                alignSelf: isUser ? 'flex-start' : 'flex-end',
+                maxWidth: '88%',
+              }}
+            >
+              <SquircleCard
+                gold={!isUser && Boolean(m.card)}
+                style={{
+                  padding: '11px 14px',
+                  background: isUser ? 'rgba(16, 185, 129, 0.14)' : undefined,
+                }}
+              >
+                {!isUser && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
+                    <Sparkles size={13} strokeWidth={1.5} color="var(--accent-primary)" />
+                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--accent-primary)' }}>
+                      نوا
+                    </span>
+                  </div>
+                )}
 
-            <p style={{ fontSize: '0.9rem', lineHeight: 1.7 }}>{m.text}</p>
+                <p style={{ fontSize: '0.9rem', lineHeight: 1.7 }}>{m.text}</p>
 
-            {m.steps && m.steps.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 8 }}>
-                {m.steps.map((st, idx) => (
-                  <span key={idx} className="assistant-state-badge" style={{ fontSize: '0.68rem' }}>
-                    {st}
-                  </span>
-                ))}
-              </div>
-            )}
+                {m.steps && m.steps.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 8 }}>
+                    {m.steps.map((st, idx) => (
+                      <span key={idx} className="nova-badge" style={{ fontSize: '0.68rem' }}>
+                        {st}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
-            {m.card && (
-              <div className="obsidian-card-gold" style={{ marginTop: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <strong style={{ fontSize: '0.84rem', color: 'var(--luxury-gold)' }}>{m.card.title}</strong>
-                  <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{m.card.source}</span>
-                </div>
-                <p style={{ fontSize: '0.8rem', color: 'var(--text-primary)', lineHeight: 1.65 }}>
-                  {m.card.fullText || m.card.summary}
-                </p>
-                <Button
-                  variant="glass"
-                  size="sm"
-                  icon={<Globe size={12} strokeWidth={1.5} />}
-                  onClick={() => window.open(m.card!.url, '_blank')}
-                >
-                  مشاهده منبع
-                </Button>
-              </div>
-            )}
-          </motion.div>
-        ))}
+                {m.card && (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      padding: 10,
+                      borderRadius: 12,
+                      background: 'rgba(255,255,255,0.03)',
+                      border: '1px solid var(--luxury-gold-border)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong style={{ fontSize: '0.84rem', color: 'var(--luxury-gold)' }}>{m.card.title}</strong>
+                      <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{m.card.source}</span>
+                    </div>
+                    <p style={{ fontSize: '0.8rem', color: 'var(--text-primary)', lineHeight: 1.65 }}>
+                      {m.card.fullText || m.card.summary}
+                    </p>
+                    <Button
+                      variant="glass"
+                      size="sm"
+                      icon={<Globe size={12} strokeWidth={1.5} />}
+                      onClick={() => window.open(m.card!.url, '_blank')}
+                    >
+                      مشاهده منبع
+                    </Button>
+                  </div>
+                )}
+              </SquircleCard>
+            </motion.div>
+          );
+        })}
         <div ref={bottomRef} />
       </div>
 
-      {/* نوار فرمان شیشه‌ای شناور در پایین */}
+      {/* Floating Bottom Glisse Composer */}
       <div
-        className="hub-command-dock"
-        style={
-          keyboardOffset > 0
-            ? { transform: `translate3d(-50%, -${keyboardOffset}px, 0)` }
-            : undefined
-        }
+        style={{
+          position: 'fixed',
+          left: '50%',
+          bottom: 'calc(12px + var(--safe-bottom))',
+          width: 'min(94vw, 650px)',
+          zIndex: 35,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          transform:
+            keyboardOffset > 0
+              ? `translate3d(-50%, -${keyboardOffset}px, 0)`
+              : 'translate3d(-50%, 0, 0)',
+          transition: 'transform 0.2s ease',
+        }}
       >
         {!isRecording && (
-          <div className="hub-chips-row">
+          <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
             {QUICK_CHIPS.map((chip) => (
               <Button
                 key={chip}
@@ -258,19 +285,7 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
                   minWidth: 0,
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 3, height: 24 }}>
-                  {Array.from({ length: WAVE_BAR_COUNT }, (_, idx) => {
-                    const phase = Math.sin((waveTick + idx * 1.3) * 0.65);
-                    const scale = 0.28 + Math.abs(phase) * 0.72;
-                    return (
-                      <span
-                        key={idx}
-                        className="nova-wave-bar"
-                        style={{ transform: `scaleY(${scale.toFixed(2)})` }}
-                      />
-                    );
-                  })}
-                </div>
+                <InlineVoiceWaveform />
                 <span
                   style={{
                     fontSize: '0.78rem',
@@ -316,7 +331,6 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
               />
 
               <input
-                className="quick-input"
                 style={{
                   flex: 1,
                   minWidth: 0,
@@ -327,8 +341,8 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
                   outline: 'none',
                 }}
                 placeholder="هر دستوری داری بگو یا بنویس..."
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
+                value={chatDraft}
+                onChange={(e) => setChatDraft(e.target.value)}
               />
 
               <Button

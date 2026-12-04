@@ -1,0 +1,19 @@
+/* RTL Overrides for Glisse SegmentedControl, TabBar, and Switch */
+
+[dir='rtl'] .lg-tab-lens,
+[dir='rtl'] .lg-tab-tint,
+[dir='rtl'] .lg-segmented-thumb {
+  left: auto;
+  right: calc(var(--lg-tab-inset) + var(--lg-thumb-inset));
+  transform: translateX(calc(-1 * var(--lg-tab-width) * var(--lg-index, 0)));
+}
+
+[dir='rtl'] .lg-switch-thumb {
+  left: auto;
+  right: calc(-21.95px * var(--lg-scale));
+  transform: translate(0, -50%) scale(0.65);
+}
+
+[dir='rtl'] .lg-switch[aria-checked='true'] .lg-switch-thumb {
+  transform: translate(calc(-57.9px * var(--lg-scale)), -50%) scale(0.65);
+}

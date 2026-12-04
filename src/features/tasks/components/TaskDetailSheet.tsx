@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { motion } from 'motion/react';
-import { Check, Plus, Save, Trash2, X } from 'lucide-react';
+import { Button, Checkbox, Dialog, Input, SegmentedControl, Sheet } from 'glisse';
+import { Plus, Save, Trash2 } from 'lucide-react';
 import type { Task, TaskPriority } from '../../../domain/entities/Task';
 import { useNovaStore } from '../../../app/store';
 
@@ -24,6 +24,7 @@ export function TaskDetailSheet({ task, subtasks, onClose }: TaskDetailSheetProp
   const [description, setDescription] = useState(task.description ?? '');
   const [priority, setPriority] = useState<TaskPriority>(task.priority);
   const [subtaskTitle, setSubtaskTitle] = useState('');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const handleSave = async () => {
     await updateTask({ id: task.id, title, description, priority });
@@ -34,7 +35,7 @@ export function TaskDetailSheet({ task, subtasks, onClose }: TaskDetailSheetProp
     e.preventDefault();
     if (!subtaskTitle.trim()) return;
     await createTask({
-      title: subtaskTitle,
+      title: subtaskTitle.trim(),
       priority: 'MEDIUM',
       parentTaskId: task.id,
     });
@@ -42,105 +43,146 @@ export function TaskDetailSheet({ task, subtasks, onClose }: TaskDetailSheetProp
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="modal-overlay"
-      onClick={onClose}
-    >
-      <motion.div
-        layoutId={`task-card-${task.id}`}
-        className="detail-sheet liquid-glass-refract"
-        onClick={(e) => e.stopPropagation()}
+    <>
+      <Sheet
+        open
+        onOpenChange={(open) => {
+          if (!open) onClose();
+        }}
+        snapPoints={[0.68, 0.92]}
+        title="جزئیات ماموریت"
+        closeButton
       >
-        <div className="modal-header">
-          <span className="modal-title">جزئیات ماموریت</span>
-          <button className="icon-btn" onClick={onClose}>
-            <X size={16} />
-          </button>
-        </div>
+        <div style={{ padding: '4px 16px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <Input size="lg" placeholder="عنوان ماموریت" value={title} onValueChange={setTitle} />
 
-        <motion.input
-          layoutId={`task-title-${task.id}`}
-          className="modal-field"
-          style={{ fontWeight: 700, fontSize: '1rem' }}
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
+          <textarea
+            className="nova-glass-textarea"
+            rows={3}
+            placeholder="یادداشت یا توضیحات..."
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
 
-        <textarea
-          className="modal-field"
-          rows={3}
-          placeholder="توضیحات یا یادداشت..."
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-
-        <div className="priority-group">
-          {PRIORITIES.map((p) => (
-            <button
-              key={p.value}
-              type="button"
-              className={`prio-pill ${priority === p.value ? 'active' : ''}`}
-              onClick={() => setPriority(p.value)}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="subtask-section">
-          <div className="card-section-title">قدم‌های کوچک (ساب‌تسک‌ها)</div>
-          <form className="quick-add-row" onSubmit={handleAddSubtask}>
-            <input
-              className="quick-input"
-              placeholder="افزودن قدم جدید..."
-              value={subtaskTitle}
-              onChange={(e) => setSubtaskTitle(e.target.value)}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}>اولویت</span>
+            <SegmentedControl
+              aria-label="اولویت"
+              size="md"
+              value={priority}
+              onValueChange={(v) => setPriority(v as TaskPriority)}
+              items={PRIORITIES}
             />
-            <button type="submit" className="quick-submit">
-              <Plus size={18} />
-            </button>
-          </form>
+          </div>
 
-          <div className="subtask-list">
-            {subtasks.map((st) => {
-              const done = st.status === 'COMPLETED';
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+              زیرکارها ({subtasks.filter((s) => s.status === 'COMPLETED').length}/{subtasks.length})
+            </span>
+
+            {subtasks.map((sub) => {
+              const done = sub.status === 'COMPLETED';
               return (
-                <div key={st.id} className={`subtask-row ${done ? 'done' : ''}`}>
+                <div
+                  key={sub.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '8px 10px',
+                    borderRadius: 12,
+                    background: 'rgba(255,255,255,0.04)',
+                    border: '1px solid var(--border-subtle)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1 }}>
+                    <Checkbox
+                      aria-label={sub.title}
+                      checked={done}
+                      onCheckedChange={(checked) => (checked ? void completeTask(sub.id) : void reopenTask(sub.id))}
+                    />
+                    <span
+                      style={{
+                        fontSize: '0.84rem',
+                        textDecoration: done ? 'line-through' : 'none',
+                        color: done ? 'var(--text-muted)' : 'var(--text-primary)',
+                      }}
+                    >
+                      {sub.title}
+                    </span>
+                  </div>
                   <button
                     type="button"
-                    className={`subtask-check ${done ? 'checked' : ''}`}
-                    onClick={() => (done ? void reopenTask(st.id) : void completeTask(st.id))}
+                    className="nova-row-action danger"
+                    aria-label="حذف زیرکار"
+                    onClick={() => void deleteTask(sub.id)}
                   >
-                    {done && <Check size={12} />}
-                  </button>
-                  <span className="subtask-text">{st.title}</span>
-                  <button
-                    type="button"
-                    className="icon-btn danger"
-                    style={{ width: 28, height: 28 }}
-                    onClick={() => void deleteTask(st.id)}
-                  >
-                    <Trash2 size={13} />
+                    <Trash2 size={14} strokeWidth={1.5} />
                   </button>
                 </div>
               );
             })}
+
+            <form onSubmit={handleAddSubtask} style={{ display: 'flex', gap: 8 }}>
+              <div style={{ flex: 1 }}>
+                <Input size="md" placeholder="افزودن زیرکار..." value={subtaskTitle} onValueChange={setSubtaskTitle} />
+              </div>
+              <Button
+                type="submit"
+                variant="glass"
+                size="md"
+                icon={<Plus size={16} strokeWidth={1.5} />}
+                aria-label="افزودن زیرکار"
+              />
+            </form>
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
+            <Button
+              variant="filled"
+              size="lg"
+              icon={<Save size={16} strokeWidth={1.5} />}
+              onClick={() => void handleSave()}
+              style={{ flex: 1 }}
+            >
+              ذخیره تغییرات
+            </Button>
+            <Button
+              variant="glass"
+              destructive
+              size="lg"
+              icon={<Trash2 size={16} strokeWidth={1.5} />}
+              aria-label="حذف ماموریت"
+              onClick={() => setConfirmDeleteOpen(true)}
+            />
           </div>
         </div>
+      </Sheet>
 
-        <div className="modal-footer">
-          <button className="btn-ghost" onClick={onClose}>
-            بستن
-          </button>
-          <button className="btn-emerald" style={{ flex: 'none', padding: '10px 18px' }} onClick={() => void handleSave()}>
-            <Save size={15} />
-            <span>ذخیره تغییرات</span>
-          </button>
-        </div>
-      </motion.div>
-    </motion.div>
+      <Dialog
+        open={confirmDeleteOpen}
+        onOpenChange={setConfirmDeleteOpen}
+        title="حذف ماموریت؟"
+        description={`ماموریت «${task.title}» برای همیشه حذف می‌شود.`}
+        actions={
+          <>
+            <Button variant="glass" onClick={() => setConfirmDeleteOpen(false)}>
+              انصراف
+            </Button>
+            <Button
+              destructive
+              onClick={() => {
+                setConfirmDeleteOpen(false);
+                void deleteTask(task.id);
+                onClose();
+              }}
+            >
+              حذف کن
+            </Button>
+          </>
+        }
+      />
+    </>
   );
 }

@@ -1,174 +1,183 @@
 import { useState, type FormEvent } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { FolderKanban, Plus, Trash2 } from 'lucide-react';
+import { Button, Dialog, Input, Modal, Progress, RadioGroup } from 'glisse';
+import { FolderPlus, Plus, Trash2 } from 'lucide-react';
 import { useNovaStore } from '../../../app/store';
+import { SquircleCard } from '../../../design-system/components/SquircleCard';
 
-const COLORS = ['#10b981', '#d4af37', '#38bdf8', '#a855f7', '#fb7185'];
-
-const containerVars = {
-  hidden: { opacity: 0 },
-  show: { opacity: 1, transition: { staggerChildren: 0.07 } },
-};
-
-const itemVars = {
-  hidden: { opacity: 0, y: 20, scale: 0.95 },
-  show: { opacity: 1, y: 0, scale: 1 },
-};
+const COLOR_ITEMS = [
+  { value: '#10b981', label: 'زمردی' },
+  { value: '#d4af37', label: 'طلایی' },
+  { value: '#38bdf8', label: 'آبی' },
+  { value: '#a855f7', label: 'بنفش' },
+  { value: '#fb7185', label: 'مرجانی' },
+];
 
 export function ProjectsPage() {
   const { projects, tasks, createProject, deleteProject, createTask } = useNovaStore();
+  const [modalOpen, setModalOpen] = useState(false);
   const [title, setTitle] = useState('');
-  const [color, setColor] = useState(COLORS[0]);
+  const [color, setColor] = useState(COLOR_ITEMS[0].value);
   const [quickTaskProjectId, setQuickTaskProjectId] = useState<string | null>(null);
   const [quickTaskTitle, setQuickTaskTitle] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    await createProject({ title, color });
+    await createProject({ title: title.trim(), color });
     setTitle('');
+    setModalOpen(false);
   };
 
   const handleAddProjectTask = async (projectId: string) => {
     if (!quickTaskTitle.trim()) return;
-    await createTask({ title: quickTaskTitle, priority: 'MEDIUM', projectId });
+    await createTask({ title: quickTaskTitle.trim(), priority: 'MEDIUM', projectId });
     setQuickTaskTitle('');
     setQuickTaskProjectId(null);
   };
 
   return (
-    <motion.div className="nova-shell" variants={containerVars} initial="hidden" animate="show">
-      <motion.header variants={itemVars} className="page-title-bar">
-        <div className="nova-brand-row">
-          <FolderKanban size={20} color="var(--emerald-primary)" />
-          <h1 className="page-heading">پروژه‌ها</h1>
-        </div>
-        <span className="nova-date">دسته‌بندی اهداف بزرگ و پیگیری پیشرفت</span>
-      </motion.header>
+    <div className="nova-page-shell nova-pan-y">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+          {projects.length} پروژه فعال
+        </span>
+        <Button
+          variant="filled"
+          size="md"
+          icon={<FolderPlus size={16} strokeWidth={1.5} />}
+          onClick={() => setModalOpen(true)}
+        >
+          پروژه جدید
+        </Button>
+      </div>
 
-      <motion.form variants={itemVars} className="surface-card" onSubmit={handleCreate}>
-        <div className="quick-add-row">
-          <input
-            className="quick-input"
-            placeholder="نام پروژه جدید (مثلاً: ساخت بازی، کنکور، سایت)..."
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <motion.button whileTap={{ scale: 0.88 }} type="submit" className="quick-submit" title="ساخت پروژه">
-            <Plus size={20} />
-          </motion.button>
-        </div>
-        <div className="color-dot-row">
-          {COLORS.map((c) => (
-            <motion.button
-              whileTap={{ scale: 0.85 }}
-              key={c}
-              type="button"
-              className={`color-dot ${color === c ? 'selected' : ''}`}
-              style={{ background: c }}
-              onClick={() => setColor(c)}
-            />
-          ))}
-        </div>
-      </motion.form>
+      {projects.length === 0 ? (
+        <SquircleCard style={{ padding: 24 }}>
+          <div style={{ textAlign: 'center', fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+            هنوز پروژه‌ای نساختی. دکمه «پروژه جدید» را بزن.
+          </div>
+        </SquircleCard>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {projects.map((prj) => {
+            const prjTasks = tasks.filter((t) => t.projectId === prj.id && !t.parentTaskId);
+            const doneCount = prjTasks.filter((t) => t.status === 'COMPLETED').length;
+            const pct = prjTasks.length > 0 ? Math.round((doneCount / prjTasks.length) * 100) : 0;
+            const isAdding = quickTaskProjectId === prj.id;
 
-      <section className="task-list">
-        <AnimatePresence mode="popLayout">
-          {projects.length === 0 ? (
-            <motion.div variants={itemVars} className="empty-box surface-card">
-              هنوز پروژه‌ای نساختی. اولین پروژه‌ات را بالا وارد کن.
-            </motion.div>
-          ) : (
-            projects.map((prj) => {
-              const prjTasks = tasks.filter((t) => t.projectId === prj.id && !t.parentTaskId);
-              const doneCount = prjTasks.filter((t) => t.status === 'COMPLETED').length;
-              const pct = prjTasks.length > 0 ? Math.round((doneCount / prjTasks.length) * 100) : 0;
-
-              return (
-                <motion.div
-                  layout
-                  initial={{ opacity: 0, y: 18, scale: 0.94 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.9 }}
-                  key={prj.id}
-                  className="surface-card project-card"
-                >
-                  <div className="project-card-top">
-                    <div className="nova-brand-row">
-                      <span className="project-dot" style={{ background: prj.color }} />
-                      <strong style={{ fontSize: '0.98rem' }}>{prj.title}</strong>
+            return (
+              <SquircleCard key={prj.id} style={{ padding: 14 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ width: 10, height: 10, borderRadius: 9999, background: prj.color }} />
+                      <strong style={{ fontSize: '0.96rem' }}>{prj.title}</strong>
                     </div>
-                    <div className="task-actions">
-                      <motion.button
-                        whileTap={{ scale: 0.85 }}
-                        className="icon-btn check"
-                        onClick={() =>
-                          setQuickTaskProjectId(quickTaskProjectId === prj.id ? null : prj.id)
-                        }
-                        title="افزودن تسک به این پروژه"
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="nova-row-action primary"
+                        aria-label="افزودن ماموریت به پروژه"
+                        onClick={() => setQuickTaskProjectId(isAdding ? null : prj.id)}
                       >
-                        <Plus size={15} />
-                      </motion.button>
-                      <motion.button
-                        whileTap={{ scale: 0.85 }}
-                        className="icon-btn danger"
-                        onClick={() => void deleteProject(prj.id)}
-                        title="حذف پروژه"
+                        <Plus size={15} strokeWidth={1.5} />
+                      </button>
+                      <button
+                        type="button"
+                        className="nova-row-action danger"
+                        aria-label="حذف پروژه"
+                        onClick={() => setDeleteTarget({ id: prj.id, title: prj.title })}
                       >
-                        <Trash2 size={15} />
-                      </motion.button>
+                        <Trash2 size={15} strokeWidth={1.5} />
+                      </button>
                     </div>
                   </div>
 
-                  <div className="xp-row">
-                    <div className="nova-progress-track">
-                      <motion.div
-                        className="nova-progress-fill"
-                        initial={false}
-                        animate={{ width: `${pct}%` }}
-                        style={{ background: prj.color }}
-                      />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{ flex: 1 }}>
+                      <Progress aria-label={`پیشرفت ${prj.title}`} value={pct} max={100} />
                     </div>
-                    <span className="xp-numbers">
+                    <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
                       {doneCount}/{prjTasks.length} ({pct}%)
                     </span>
                   </div>
 
-                  <AnimatePresence>
-                    {quickTaskProjectId === prj.id && (
-                      <motion.div
-                        initial={{ opacity: 0, height: 0, scale: 0.95 }}
-                        animate={{ opacity: 1, height: 'auto', scale: 1 }}
-                        exit={{ opacity: 0, height: 0, scale: 0.95 }}
-                        className="quick-add-row"
-                        style={{ marginTop: 4, overflow: 'hidden' }}
-                      >
-                        <input
-                          autoFocus
-                          className="quick-input"
-                          placeholder="تسک جدید برای این پروژه..."
+                  {isAdding && (
+                    <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                      <div style={{ flex: 1 }}>
+                        <Input
+                          size="md"
+                          placeholder="عنوان ماموریت پروژه..."
                           value={quickTaskTitle}
-                          onChange={(e) => setQuickTaskTitle(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') void handleAddProjectTask(prj.id);
-                          }}
+                          onValueChange={setQuickTaskTitle}
                         />
-                        <button
-                          type="button"
-                          className="quick-submit"
-                          onClick={() => void handleAddProjectTask(prj.id)}
-                        >
-                          <Plus size={18} />
-                        </button>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </motion.div>
-              );
-            })
-          )}
-        </AnimatePresence>
-      </section>
-    </motion.div>
+                      </div>
+                      <Button variant="filled" size="md" onClick={() => void handleAddProjectTask(prj.id)}>
+                        ثبت
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </SquircleCard>
+            );
+          })}
+        </div>
+      )}
+
+      <Modal open={modalOpen} onOpenChange={setModalOpen} title="ساخت پروژه جدید" size="md">
+        <form onSubmit={handleCreate}>
+          <Modal.Body style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: '12px 16px' }}>
+            <Input
+              placeholder="نام پروژه (مثلاً: ساخت بازی، کنکور، سایت)..."
+              value={title}
+              onValueChange={setTitle}
+            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)' }}>رنگ شاخص</span>
+              <RadioGroup
+                aria-label="رنگ پروژه"
+                value={color}
+                onValueChange={setColor}
+                items={COLOR_ITEMS}
+              />
+            </div>
+          </Modal.Body>
+          <Modal.Footer style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', padding: '10px 16px' }}>
+            <Button type="button" variant="glass" onClick={() => setModalOpen(false)}>
+              انصراف
+            </Button>
+            <Button type="submit" variant="filled">
+              ساخت پروژه
+            </Button>
+          </Modal.Footer>
+        </form>
+      </Modal>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title="حذف پروژه؟"
+        description={deleteTarget ? `پروژه «${deleteTarget.title}» حذف خواهد شد.` : undefined}
+        actions={
+          <>
+            <Button variant="glass" onClick={() => setDeleteTarget(null)}>
+              انصراف
+            </Button>
+            <Button
+              destructive
+              onClick={() => {
+                if (deleteTarget) void deleteProject(deleteTarget.id);
+                setDeleteTarget(null);
+              }}
+            >
+              حذف کن
+            </Button>
+          </>
+        }
+      />
+    </div>
   );
 }

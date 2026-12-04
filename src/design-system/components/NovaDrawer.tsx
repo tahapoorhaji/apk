@@ -4,7 +4,6 @@ import {
   BookOpen,
   CalendarDays,
   CheckSquare,
-  Cpu,
   FolderKanban,
   MessageSquare,
   Phone,
@@ -16,6 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import type { NovaPage } from '../../app/store';
+import { sheetSpring } from '../motion';
+import { haptics } from '../../platform/haptics/haptics';
 
 interface NovaDrawerProps {
   isOpen: boolean;
@@ -63,8 +64,7 @@ const SECTIONS: DrawerSection[] = [
     title: 'هوش و تنظیمات',
     items: [
       { id: 'CAPABILITIES', label: 'کتابچه قابلیت‌ها', subtitle: 'فرمان‌های صوتی و تست زنده', icon: BookOpen },
-      { id: 'MODELS', label: 'مدل‌های آفلاین', subtitle: 'Vosk / Shenava STT و صداهای فارسی', icon: Cpu },
-      { id: 'SETTINGS', label: 'تنظیمات و مغز هوش مصنوعی', subtitle: 'مجوزها، بکاپ، Gemini/OpenAI', icon: Settings },
+      { id: 'SETTINGS', label: 'تنظیمات و مدل‌ها', subtitle: 'شیشه، مجوزها، AI Brain و مدل‌های آفلاین', icon: Settings },
     ],
   },
 ];
@@ -78,7 +78,7 @@ export function NovaDrawer({ isOpen, activePage, onClose, onNavigate }: NovaDraw
             position: 'fixed',
             inset: 0,
             zIndex: 90,
-            background: 'rgba(5, 7, 11, 0.58)',
+            background: 'rgba(5, 7, 11, 0.56)',
             display: 'flex',
             justifyContent: 'flex-start',
           }}
@@ -99,7 +99,7 @@ export function NovaDrawer({ isOpen, activePage, onClose, onNavigate }: NovaDraw
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
-            transition={{ type: 'spring', stiffness: 400, damping: 34 }}
+            transition={sheetSpring}
             onClick={(e) => e.stopPropagation()}
           >
             <Glass
@@ -135,7 +135,7 @@ export function NovaDrawer({ isOpen, activePage, onClose, onNavigate }: NovaDraw
                 />
               </div>
 
-              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="nova-pan-y" style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
                 {SECTIONS.map((sec) => (
                   <div key={sec.title} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     <span
@@ -150,12 +150,13 @@ export function NovaDrawer({ isOpen, activePage, onClose, onNavigate }: NovaDraw
                     </span>
                     {sec.items.map((item) => {
                       const Icon = item.icon;
-                      const active = activePage === item.id;
+                      const active = activePage === item.id || (item.id === 'SETTINGS' && activePage === 'MODELS');
                       return (
                         <button
                           key={item.id}
                           type="button"
                           onClick={() => {
+                            void haptics.light();
                             onNavigate(item.id);
                             onClose();
                           }}

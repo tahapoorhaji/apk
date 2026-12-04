@@ -6,11 +6,12 @@ import { toast } from 'sonner';
 import { novaNative, type ContactEntry } from '../../../platform/android/novaNative';
 import { getUserSettings, updateUserSettings } from '../../../platform/settings/userSettings';
 import { useNovaStore } from '../../../app/store';
+import { SquircleCard } from '../../../design-system/components/SquircleCard';
 
 const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 
 export function PhonePage() {
-  const { setActivePage } = useNovaStore();
+  const { setActivePage, setDraftMessageRecipient } = useNovaStore();
   const [tab, setTab] = useState<'CONTACTS' | 'KEYPAD'>('CONTACTS');
   const [contacts, setContacts] = useState<ContactEntry[]>([]);
   const [search, setSearch] = useState('');
@@ -62,7 +63,7 @@ export function PhonePage() {
   };
 
   return (
-    <div style={{ maxWidth: 680, margin: '0 auto', padding: '10px 14px 32px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div className="nova-page-shell nova-pan-y">
       <SegmentedControl
         aria-label="حالت تلفن"
         size="lg"
@@ -85,14 +86,17 @@ export function PhonePage() {
           />
 
           {filteredContacts.length === 0 ? (
-            <div className="obsidian-card" style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
-              {novaNative.isAvailable() ? 'مخاطبی یافت نشد.' : 'لیست مخاطبین فقط در نسخه اندروید در دسترس است.'}
-            </div>
+            <SquircleCard style={{ padding: 24 }}>
+              <div style={{ textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
+                {novaNative.isAvailable() ? 'مخاطبی یافت نشد.' : 'لیست مخاطبین فقط در نسخه اندروید در دسترس است.'}
+              </div>
+            </SquircleCard>
           ) : (
             <div
               ref={parentRef}
+              className="nova-pan-y"
               style={{
-                height: 'calc(100dvh - 230px)',
+                height: 'calc(100dvh - 220px - var(--safe-top) - var(--safe-bottom))',
                 overflowY: 'auto',
                 position: 'relative',
               }}
@@ -113,50 +117,48 @@ export function PhonePage() {
                         paddingBottom: 8,
                       }}
                     >
-                      <div
-                        className="obsidian-card"
-                        style={{
-                          padding: '10px 12px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 10,
-                        }}
-                      >
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div style={{ fontWeight: 700, fontSize: '0.9rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {c.name}
+                      <SquircleCard style={{ padding: '10px 12px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontWeight: 700, fontSize: '0.9rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {c.name}
+                            </div>
+                            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', direction: 'ltr', textAlign: 'right' }}>
+                              {c.number}
+                            </div>
                           </div>
-                          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', direction: 'ltr', textAlign: 'right' }}>
-                            {c.number}
-                          </div>
-                        </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <Button
-                            variant="glass"
-                            size="md"
-                            tint={isSos ? '#EF4444' : undefined}
-                            icon={<ShieldAlert size={16} strokeWidth={1.5} />}
-                            aria-label="تنظیم به عنوان SOS"
-                            onClick={() => toggleEmergency(c)}
-                          />
-                          <Button
-                            variant="glass"
-                            size="md"
-                            icon={<MessageSquare size={16} strokeWidth={1.5} />}
-                            aria-label="ارسال پیام"
-                            onClick={() => setActivePage('MESSAGES')}
-                          />
-                          <Button
-                            variant="filled"
-                            size="md"
-                            icon={<Phone size={16} strokeWidth={1.5} />}
-                            aria-label="تماس"
-                            onClick={() => void handleCall(c.name, c.number)}
-                          />
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <button
+                              type="button"
+                              className={`nova-row-action ${isSos ? 'danger' : ''}`}
+                              aria-label="تنظیم به عنوان SOS"
+                              onClick={() => toggleEmergency(c)}
+                            >
+                              <ShieldAlert size={16} strokeWidth={1.5} />
+                            </button>
+                            <button
+                              type="button"
+                              className="nova-row-action"
+                              aria-label="ارسال پیام"
+                              onClick={() => {
+                                setDraftMessageRecipient({ name: c.name, number: c.number });
+                                setActivePage('MESSAGES');
+                              }}
+                            >
+                              <MessageSquare size={16} strokeWidth={1.5} />
+                            </button>
+                            <button
+                              type="button"
+                              className="nova-row-action primary"
+                              aria-label="تماس"
+                              onClick={() => void handleCall(c.name, c.number)}
+                            >
+                              <Phone size={16} strokeWidth={1.5} />
+                            </button>
+                          </div>
                         </div>
-                      </div>
+                      </SquircleCard>
                     </div>
                   );
                 })}

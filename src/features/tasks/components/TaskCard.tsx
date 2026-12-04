@@ -1,7 +1,9 @@
-import { motion } from 'motion/react';
-import { Check, Clock, ListChecks, RotateCcw, Trash2 } from 'lucide-react';
+import { Menu } from 'glisse';
+import { Check, Clock, Edit3, ListChecks, MoreVertical, RotateCcw, Timer, Trash2 } from 'lucide-react';
 import type { Task } from '../../../domain/entities/Task';
 import { formatLocalTime } from '../../../core/utils/date';
+import { SquircleCard } from '../../../design-system/components/SquircleCard';
+import { useNovaStore } from '../../../app/store';
 
 interface TaskCardProps {
   task: Task;
@@ -31,101 +33,78 @@ export function TaskCard({
   onBlock,
   onDelete,
 }: TaskCardProps) {
+  const { setActivePage } = useNovaStore();
   const isCompleted = task.status === 'COMPLETED';
   const isWaiting = task.status === 'WAITING' || task.status === 'BLOCKED';
 
   return (
-    <motion.div
-      layoutId={`task-card-${task.id}`}
-      layout="position"
-      initial={{ opacity: 0, y: 28, scale: 0.86, rotate: -1.5 }}
-      animate={{ opacity: 1, y: 0, scale: 1, rotate: 0 }}
-      exit={{ opacity: 0, scale: 0.35, y: 36, rotate: -10, transition: { duration: 0.24 } }}
-      whileHover={{ scale: 1.018 }}
-      whileTap={{ scale: 0.95 }}
-      transition={{ type: 'spring', stiffness: 360, damping: 22 }}
-      className={`task-card ${isCompleted ? 'completed' : ''}`}
-      onClick={() => onOpenDetail?.(task)}
-      style={{ cursor: onOpenDetail ? 'pointer' : 'default' }}
-    >
-      <div className="task-card-main">
-        <motion.div layoutId={`task-title-${task.id}`} className="task-card-title">
-          {task.title}
-        </motion.div>
-        <div className="task-meta-row">
-          <span
-            className={`meta-chip ${
-              task.priority === 'URGENT'
-                ? 'urgent'
-                : task.priority === 'HIGH'
-                ? 'high'
-                : ''
-            }`}
-          >
-            {PRIORITY_LABEL[task.priority]}
-          </span>
-          {task.scheduledAt && (
-            <span className="meta-chip">⏰ {formatLocalTime(task.scheduledAt)}</span>
-          )}
-          {subtaskCount > 0 && (
-            <span className="meta-chip" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <ListChecks size={12} />
-              {subtaskDoneCount}/{subtaskCount}
-            </span>
-          )}
-          {isWaiting && task.metadata?.reason && (
-            <span className="meta-chip waiting">
-              ⏳ {task.metadata.reason}
-              {task.metadata.waitingFor ? ` (${task.metadata.waitingFor})` : ''}
-            </span>
-          )}
-        </div>
-      </div>
-
-      <div className="task-actions" onClick={(e) => e.stopPropagation()}>
-        {!isCompleted && !isWaiting && (
-          <>
-            <motion.button
-              whileHover={{ scale: 1.15 }}
-              whileTap={{ scale: 0.72, rotate: 15 }}
-              className="icon-btn check"
-              onClick={() => onComplete(task.id)}
-              title="انجام شد"
-            >
-              <Check size={16} />
-            </motion.button>
-            <motion.button
-              whileHover={{ scale: 1.15 }}
-              whileTap={{ scale: 0.72, rotate: -15 }}
-              className="icon-btn block"
-              onClick={() => onBlock(task)}
-              title="در انتظار / بلاک‌شده"
-            >
-              <Clock size={16} />
-            </motion.button>
-          </>
-        )}
-        {(isCompleted || isWaiting) && (
-          <motion.button
-            whileHover={{ scale: 1.15 }}
-            whileTap={{ scale: 0.72, rotate: -90 }}
-            className="icon-btn check"
-            onClick={() => onReopen(task.id)}
-            title="بازگشت به لیست فعال"
-          >
-            <RotateCcw size={16} />
-          </motion.button>
-        )}
-        <motion.button
-          whileHover={{ scale: 1.15 }}
-          whileTap={{ scale: 0.72, rotate: 20 }}
-          className="icon-btn danger"
-          onClick={() => onDelete(task.id)}
-          title="حذف"
+    <SquircleCard style={{ padding: '12px 14px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <button
+          type="button"
+          className={`nova-row-action ${isCompleted ? '' : 'primary'}`}
+          aria-label={isCompleted ? 'بازگشایی ماموریت' : 'تکمیل ماموریت'}
+          onClick={() => (isCompleted ? onReopen(task.id) : onComplete(task.id))}
         >
-          <Trash2 size={16} />
-        </motion.button>
+          {isCompleted ? <RotateCcw size={16} strokeWidth={1.5} /> : <Check size={16} strokeWidth={1.5} />}
+        </button>
+
+        <div
+          onClick={() => onOpenDetail?.(task)}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            cursor: onOpenDetail ? 'pointer' : undefined,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 3,
+          }}
+        >
+          <span
+            style={{
+              fontWeight: 700,
+              fontSize: '0.9rem',
+              textDecoration: isCompleted ? 'line-through' : 'none',
+              color: isCompleted ? 'var(--text-muted)' : 'var(--text-primary)',
+            }}
+          >
+            {task.title}
+          </span>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+            <span className={task.priority === 'URGENT' ? 'nova-badge danger' : task.priority === 'HIGH' ? 'nova-badge gold' : 'nova-badge'}>
+              {PRIORITY_LABEL[task.priority]}
+            </span>
+            {task.scheduledAt && <span>{formatLocalTime(task.scheduledAt)}</span>}
+            {subtaskCount > 0 && (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                <ListChecks size={12} strokeWidth={1.5} />
+                {subtaskDoneCount}/{subtaskCount}
+              </span>
+            )}
+            {isWaiting && task.metadata?.reason && (
+              <span style={{ color: 'var(--luxury-gold)' }}>در انتظار: {task.metadata.reason}</span>
+            )}
+          </div>
+        </div>
+
+        <Menu
+          aria-label="عملیات ماموریت"
+          align="end"
+          icon={<MoreVertical size={16} strokeWidth={1.5} />}
+          items={[
+            ...(onOpenDetail
+              ? [{ label: 'ویرایش جزئیات', icon: <Edit3 size={14} strokeWidth={1.5} />, onSelect: () => onOpenDetail(task) }]
+              : []),
+            { label: 'شروع فوکوس', icon: <Timer size={14} strokeWidth={1.5} />, onSelect: () => setActivePage('FOCUS') },
+            ...(!isCompleted && !isWaiting
+              ? [{ label: 'انتقال به انتظار', icon: <Clock size={14} strokeWidth={1.5} />, onSelect: () => onBlock(task) }]
+              : []),
+            'separator',
+            { label: 'حذف', icon: <Trash2 size={14} strokeWidth={1.5} />, destructive: true, onSelect: () => onDelete(task.id) },
+          ]}
+        />
       </div>
-    </motion.div>
+    </SquircleCard>
   );
 }

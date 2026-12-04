@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Glass, Input, SegmentedControl, Select } from 'glisse';
 import { Send } from 'lucide-react';
 import { toast } from 'sonner';
 import { novaNative, type SocialAppType } from '../../../platform/android/novaNative';
+import { useNovaStore } from '../../../app/store';
 
 const MESSENGERS: Array<{ value: SocialAppType; label: string }> = [
   { value: 'telegram', label: 'تلگرام' },
@@ -18,11 +19,19 @@ const MESSENGERS: Array<{ value: SocialAppType; label: string }> = [
 ];
 
 export function MessagesPage() {
+  const { draftMessageRecipient, setDraftMessageRecipient } = useNovaStore();
   const [channel, setChannel] = useState<'sms' | 'app'>('sms');
   const [app, setApp] = useState<SocialAppType>('telegram');
   const [recipient, setRecipient] = useState('');
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    if (draftMessageRecipient) {
+      setRecipient(draftMessageRecipient.number || draftMessageRecipient.name || '');
+      setDraftMessageRecipient(null);
+    }
+  }, [draftMessageRecipient, setDraftMessageRecipient]);
 
   const handleSend = async () => {
     if (!body.trim()) {
@@ -61,7 +70,7 @@ export function MessagesPage() {
   };
 
   return (
-    <div style={{ maxWidth: 640, margin: '0 auto', padding: '10px 14px 32px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div className="nova-page-shell nova-pan-y">
       <SegmentedControl
         aria-label="کانال ارسال پیام"
         size="lg"
@@ -102,20 +111,11 @@ export function MessagesPage() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>متن پیام</span>
           <textarea
+            className="nova-glass-textarea"
             rows={4}
             placeholder="پیامت رو اینجا بنویس..."
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            style={{
-              width: '100%',
-              padding: 12,
-              borderRadius: 16,
-              background: 'var(--surface-2)',
-              border: '1px solid var(--border-subtle)',
-              resize: 'vertical',
-              fontSize: '0.9rem',
-              lineHeight: 1.7,
-            }}
           />
         </div>
 

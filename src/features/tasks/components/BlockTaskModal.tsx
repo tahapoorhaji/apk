@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { motion } from 'motion/react';
-import { Shield, X } from 'lucide-react';
+import { Button, Dialog, Input } from 'glisse';
 import type { Task } from '../../../domain/entities/Task';
 
 interface BlockTaskModalProps {
@@ -18,52 +17,38 @@ export function BlockTaskModal({ task, onClose, onConfirm }: BlockTaskModalProps
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 12 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="modal-card"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-header">
-          <span className="modal-title">انتقال به حالت انتظار</span>
-          <button className="icon-btn" onClick={onClose}>
-            <X size={16} />
-          </button>
-        </div>
-
-        <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-          تسک: <strong style={{ color: 'var(--text-primary)' }}>{task.title}</strong>
-        </div>
-
-        <div className="modal-note">
-          <Shield size={15} />
-          <span>تأخیر بیرونی به عنوان شکست یا کم‌کاری ثبت نمی‌شود.</span>
-        </div>
-
-        <input
-          className="modal-field"
-          placeholder="دلیل (مثلاً: طرف در دسترس نبود، وابسته به کار دیگر)"
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title="انتقال به حالت انتظار"
+      description={`«${task.title}» — تأخیر بیرونی به عنوان شکست یا کم‌کاری ثبت نمی‌شود و استریک تو حفظ می‌شود.`}
+      actions={
+        <>
+          <Button variant="glass" onClick={onClose}>
+            انصراف
+          </Button>
+          <Button variant="filled" onClick={handleSubmit}>
+            تایید انتقال
+          </Button>
+        </>
+      }
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
+        <Input
+          size="md"
+          placeholder="دلیل تاخیر (مثلاً: منتظر جواب مشتری)"
           value={reason}
-          onChange={(e) => setReason(e.target.value)}
+          onValueChange={setReason}
         />
-
-        <input
-          className="modal-field"
+        <Input
+          size="md"
           placeholder="منتظر چه کسی یا چه چیزی؟ (اختیاری)"
           value={waitingFor}
-          onChange={(e) => setWaitingFor(e.target.value)}
+          onValueChange={setWaitingFor}
         />
-
-        <div className="modal-footer">
-          <button className="btn-ghost" onClick={onClose}>
-            انصراف
-          </button>
-          <button className="btn-gold-outline" onClick={handleSubmit}>
-            ثبت در انتظار
-          </button>
-        </div>
-      </motion.div>
-    </div>
+      </div>
+    </Dialog>
   );
 }

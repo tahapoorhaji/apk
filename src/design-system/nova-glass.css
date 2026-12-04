@@ -1,34 +1,54 @@
-/* Glisse Liquid Glass + NOVA Obsidian/Emerald/Gold Overrides */
-
-.nova-ambient-backdrop {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background:
-    radial-gradient(ellipse 80% 50% at 18% 22%, rgba(16, 185, 129, 0.28), transparent 55%),
-    radial-gradient(ellipse 55% 38% at 85% 78%, rgba(212, 175, 55, 0.14), transparent 50%),
-    radial-gradient(ellipse 65% 45% at 50% 50%, rgba(15, 23, 42, 0.55), transparent 70%),
-    linear-gradient(165deg, #05070B 0%, #0B0F16 48%, #071915 100%);
-}
+/* Glisse Liquid Glass + NOVA 60fps Obsidian Surfaces (Zero legacy backdrop-filter) */
 
 html[data-glisse-refraction='off'] {
-  --lg-blur: 0px;
-  --lg-glass-bend: 0;
-  --lg-glass-dispersion: 0;
+  --lg-blur: 0px !important;
+  --lg-glass-bend: 0 !important;
+  --lg-glass-dispersion: 0 !important;
+  --lg-glass-zoom: 1 !important;
 }
 
-/* Tonal Dark Obsidian Cards for high-frequency scrolling list items */
-.obsidian-card {
-  background: var(--surface-2);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+/* Page & Shell Layout */
+.nova-page-shell {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 8px 14px calc(24px + var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.obsidian-card-gold {
-  background: linear-gradient(145deg, rgba(17, 23, 34, 0.96), rgba(11, 15, 22, 0.98));
-  border: 1px solid var(--luxury-gold-border);
-  border-radius: var(--radius-xl);
+/* Lightweight tonal row action buttons (no Glisse WebGL2 overhead inside virtualized rows) */
+.nova-row-action {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+.nova-row-action:active {
+  transform: scale(0.88);
+}
+
+.nova-row-action.primary {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: var(--accent-primary);
+}
+
+.nova-row-action.danger {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.38);
+  color: var(--danger);
 }
 
 /* Circular 42x42 Concentric Composer Action Buttons */
@@ -44,17 +64,66 @@ html[data-glisse-refraction='off'] {
   cursor: pointer;
 }
 
-/* RTL Icon Mirroring for Directional Icons */
+/* Dark Glass Textarea matched to Glisse Input */
+.nova-glass-textarea {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  line-height: 1.7;
+  resize: vertical;
+  outline: none;
+}
+
+.nova-glass-textarea:focus {
+  border-color: rgba(16, 185, 129, 0.5);
+}
+
+/* Tonal Badge / Chip */
+.nova-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--accent-primary-muted);
+  color: var(--accent-primary);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.nova-badge.gold {
+  background: var(--gold-soft);
+  color: var(--luxury-gold);
+  border-color: var(--luxury-gold-border);
+}
+
+.nova-badge.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+/* RTL Icon Mirroring */
 [dir='rtl'] .rtl-mirror {
   transform: scaleX(-1);
 }
 
-/* Inline Waveform Bars (GPU transform only) */
+/* Inline Waveform Bars (GPU scaleY only) */
 .nova-wave-bar {
   width: 3px;
   height: 22px;
   border-radius: 9999px;
   background: var(--accent-primary);
   transform-origin: center;
-  transition: transform 0.08s linear;
+  will-change: transform;
+}
+
+/* Touch continuity: vertical lists never fight horizontal drawer edge-swipe */
+.nova-pan-y {
+  touch-action: pan-y;
 }

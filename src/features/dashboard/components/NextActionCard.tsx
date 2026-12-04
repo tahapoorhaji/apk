@@ -1,6 +1,8 @@
-import { Check, Clock, Flame, CheckCircle2 } from 'lucide-react';
+import { Button } from 'glisse';
+import { Check, CheckCircle2, Clock, Flame } from 'lucide-react';
 import type { Task } from '../../../domain/entities/Task';
 import { formatLocalTime } from '../../../core/utils/date';
+import { SquircleCard } from '../../../design-system/components/SquircleCard';
 
 interface NextActionCardProps {
   task: Task | null;
@@ -11,44 +13,56 @@ interface NextActionCardProps {
 export function NextActionCard({ task, onComplete, onBlock }: NextActionCardProps) {
   if (!task) {
     return (
-      <section className="next-card">
-        <div className="next-badge">
-          <CheckCircle2 size={16} />
-          <span>همه‌چیز مرتب است</span>
+      <SquircleCard gold style={{ padding: 16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div className="nova-badge" style={{ alignSelf: 'flex-start' }}>
+            <CheckCircle2 size={14} strokeWidth={1.5} />
+            <span>همه‌چیز مرتب است</span>
+          </div>
+          <div style={{ fontWeight: 800, fontSize: '0.98rem' }}>فعلاً ماموریت فعالی نداری.</div>
+          <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+            از کادر پایین اولین کار مهمت را ثبت کن تا نوا مسیر بعدی را مشخص کند.
+          </p>
         </div>
-        <div className="next-title">فعلاً ماموریت فعالی نداری.</div>
-        <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-          از کادر پایین اولین کار مهمت را ثبت کن تا NOVA مسیر بعدی را مشخص کند.
-        </p>
-      </section>
+      </SquircleCard>
     );
   }
 
   return (
-    <section className="next-card">
-      <div className="next-badge">
-        <Flame size={16} />
-        <span>NEXT ACTION — ماموریت الان تو</span>
-      </div>
-
-      <div className="next-title">{task.title}</div>
-
-      {task.scheduledAt && (
-        <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-          زمان برنامه‌ریزی‌شده: {formatLocalTime(task.scheduledAt)}
+    <SquircleCard gold style={{ padding: 16 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="nova-badge gold" style={{ alignSelf: 'flex-start' }}>
+          <Flame size={14} strokeWidth={1.5} />
+          <span>ماموریت الان تو</span>
         </div>
-      )}
 
-      <div className="next-actions">
-        <button className="btn-emerald" onClick={() => onComplete(task.id)}>
-          <Check size={17} />
-          <span>انجامش دادم</span>
-        </button>
-        <button className="btn-gold-outline" onClick={() => onBlock(task)}>
-          <Clock size={16} />
-          <span>الان نشد</span>
-        </button>
+        <div style={{ fontWeight: 800, fontSize: '1.05rem', lineHeight: 1.5 }}>{task.title}</div>
+
+        {task.scheduledAt && (
+          <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+            زمان برنامه‌ریزی‌شده: {formatLocalTime(task.scheduledAt)}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <Button
+            variant="filled"
+            size="md"
+            icon={<Check size={16} strokeWidth={1.5} />}
+            onClick={() => onComplete(task.id)}
+          >
+            انجامش دادم
+          </Button>
+          <Button
+            variant="glass"
+            size="md"
+            icon={<Clock size={16} strokeWidth={1.5} />}
+            onClick={() => onBlock(task)}
+          >
+            الان نشد
+          </Button>
+        </div>
       </div>
-    </section>
+    </SquircleCard>
   );
 }

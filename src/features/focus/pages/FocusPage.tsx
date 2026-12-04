@@ -1,28 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
-import { CheckCircle2, Pause, Play, RotateCcw, Timer } from 'lucide-react';
+import { Button, Glass, SegmentedControl, Select, Stepper } from 'glisse';
+import { CheckCircle2, Pause, Play, RotateCcw } from 'lucide-react';
+import { toast } from 'sonner';
 import { useNovaStore } from '../../../app/store';
 import { soundEngine } from '../../../platform/audio/soundEngine';
 import { haptics } from '../../../platform/haptics/haptics';
+import { SquircleCard } from '../../../design-system/components/SquircleCard';
 
 const PRESETS = [
-  { label: '۱۵ دقیقه', seconds: 15 * 60 },
-  { label: '۲۵ دقیقه', seconds: 25 * 60 },
-  { label: '۴۵ دقیقه', seconds: 45 * 60 },
+  { value: '15', label: '۱۵ دقیقه', seconds: 15 * 60 },
+  { value: '25', label: '۲۵ دقیقه', seconds: 25 * 60 },
+  { value: '45', label: '۴۵ دقیقه', seconds: 45 * 60 },
 ];
 
-const containerVars = {
-  hidden: { opacity: 0 },
-  show: { opacity: 1, transition: { staggerChildren: 0.08 } },
-};
-
-const itemVars = {
-  hidden: { opacity: 0, y: 22, scale: 0.94 },
-  show: { opacity: 1, y: 0, scale: 1 },
-};
-
 export function FocusPage() {
-  const { tasks, completeTask, showIsland } = useNovaStore();
+  const { tasks, completeTask } = useNovaStore();
   const activeTasks = useMemo(
     () =>
       tasks.filter(
@@ -32,6 +24,7 @@ export function FocusPage() {
   );
 
   const [selectedTaskId, setSelectedTaskId] = useState<string>('');
+  const [minutes, setMinutes] = useState<number>(25);
   const [totalSeconds, setTotalSeconds] = useState<number>(25 * 60);
   const [remaining, setRemaining] = useState<number>(25 * 60);
   const [running, setRunning] = useState<boolean>(false);
@@ -49,7 +42,7 @@ export function FocusPage() {
           setRunning(false);
           soundEngine.levelUp();
           void haptics.success();
-          showIsland('جلسه فوکوس با موفقیت تمام شد!');
+          toast.success('جلسه فوکوس با موفقیت تمام شد!');
           return 0;
         }
         return prev - 1;
@@ -59,7 +52,7 @@ export function FocusPage() {
     return () => {
       if (timerRef.current) window.clearInterval(timerRef.current);
     };
-  }, [running, showIsland]);
+  }, [running]);
 
   const mins = String(Math.floor(remaining / 60)).padStart(2, '0');
   const secs = String(remaining % 60).padStart(2, '0');
@@ -67,160 +60,131 @@ export function FocusPage() {
   const radius = 92;
   const circumference = 2 * Math.PI * radius;
 
-  const selectPreset = (seconds: number) => {
+  const applyMinutes = (m: number) => {
+    const clamped = Math.max(5, Math.min(120, m));
     setRunning(false);
-    setTotalSeconds(seconds);
-    setRemaining(seconds);
+    setMinutes(clamped);
+    setTotalSeconds(clamped * 60);
+    setRemaining(clamped * 60);
     soundEngine.tap();
     void haptics.light();
   };
 
   return (
-    <motion.div className="nova-shell" variants={containerVars} initial="hidden" animate="show">
-      <motion.header variants={itemVars} className="page-title-bar">
-        <div className="nova-brand-row">
-          <Timer size={20} color="var(--emerald-primary)" />
-          <h1 className="page-heading">اتاق فوکوس عمیق</h1>
-        </div>
-        <span className="nova-date">بدون حواس‌پرتی، فقط یک ماموریت</span>
-      </motion.header>
-
-      <motion.section
-        variants={itemVars}
-        animate={{ scale: running ? 1.02 : 1 }}
-        className="focus-stage surface-card"
+    <div className="nova-page-shell nova-pan-y">
+      <Glass
+        variant="regular"
+        style={{
+          borderRadius: 28,
+          padding: 20,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 16,
+        }}
       >
-        <div className="focus-ring-wrap">
-          <svg width="216" height="216" viewBox="0 0 216 216">
+        <div style={{ position: 'relative', width: 216, height: 216, display: 'grid', placeItems: 'center' }}>
+          <svg width="216" height="216" viewBox="0 0 216 216" style={{ transform: 'rotate(-90deg)' }}>
+            <circle cx="108" cy="108" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="10" />
             <circle
               cx="108"
               cy="108"
               r={radius}
               fill="none"
-              stroke="rgba(255,255,255,0.08)"
-              strokeWidth="10"
-            />
-            <motion.circle
-              cx="108"
-              cy="108"
-              r={radius}
-              fill="none"
-              stroke="url(#focusGrad)"
+              stroke="var(--accent-primary)"
               strokeWidth="10"
               strokeLinecap="round"
               strokeDasharray={circumference}
-              animate={{ strokeDashoffset: circumference * (1 - progress) }}
-              transition={{ duration: 0.45, ease: 'easeOut' }}
-              transform="rotate(-90 108 108)"
+              strokeDashoffset={circumference * (1 - progress)}
+              style={{ transition: 'stroke-dashoffset 0.35s ease' }}
             />
-            <defs>
-              <linearGradient id="focusGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#10b981" />
-                <stop offset="100%" stopColor="#d4af37" />
-              </linearGradient>
-            </defs>
           </svg>
-          <div className="focus-time-readout">
-            <motion.span
-              key={`${mins}:${secs}`}
-              initial={{ scale: 0.96 }}
-              animate={{ scale: 1 }}
-              className="focus-digits"
-            >
+          <div style={{ position: 'absolute', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+            <span style={{ fontSize: '2.4rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
               {mins}:{secs}
-            </motion.span>
-            <span className="focus-state-label">{running ? 'در حال تمرکز عمیق' : 'آماده شروع'}</span>
+            </span>
+            <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+              {running ? 'در حال تمرکز' : 'آماده شروع'}
+            </span>
           </div>
         </div>
 
-        {/* پریست‌های مرفینگ اپل‌استایل */}
-        <div className="preset-row morph-preset-bar">
-          {PRESETS.map((p) => {
-            const active = totalSeconds === p.seconds;
-            return (
-              <button
-                key={p.seconds}
-                className={`morph-preset-btn ${active ? 'active' : ''}`}
-                onClick={() => selectPreset(p.seconds)}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="focus-preset-pill"
-                    className="morph-preset-pill"
-                    transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-                  />
-                )}
-                {p.label}
-              </button>
-            );
-          })}
+        <SegmentedControl
+          aria-label="مدت زمان فوکوس"
+          size="md"
+          value={PRESETS.some((p) => Number(p.value) === minutes) ? String(minutes) : null}
+          onValueChange={(v) => applyMinutes(Number(v))}
+          items={PRESETS.map((p) => ({ value: p.value, label: p.label }))}
+        />
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>تنظیم دستی ({minutes} دقیقه):</span>
+          <Stepper
+            aria-label="تنظیم دقیقه فوکوس"
+            size="md"
+            min={5}
+            max={120}
+            step={5}
+            value={minutes}
+            onValueChange={applyMinutes}
+          />
         </div>
 
-        <div className="focus-controls">
-          <motion.button
-            layout
-            whileTap={{ scale: 0.94 }}
-            className="btn-emerald"
+        <div style={{ display: 'flex', gap: 10 }}>
+          <Button
+            variant="filled"
+            size="lg"
+            icon={running ? <Pause size={18} strokeWidth={1.5} /> : <Play size={18} strokeWidth={1.5} />}
             onClick={() => {
               soundEngine.tap();
-              void haptics.light();
               setRunning((r) => !r);
             }}
           >
-            {running ? <Pause size={18} /> : <Play size={18} />}
-            <span>{running ? 'توقف موقت' : 'شروع فوکوس'}</span>
-          </motion.button>
-
-          <motion.button
-            whileTap={{ scale: 0.88, rotate: -90 }}
-            className="icon-btn"
-            style={{ width: 46, height: 46 }}
-            onClick={() => {
-              setRunning(false);
-              setRemaining(totalSeconds);
-              soundEngine.tap();
-            }}
-            title="ریست تایمر"
-          >
-            <RotateCcw size={18} />
-          </motion.button>
+            {running ? 'توقف' : 'شروع فوکوس'}
+          </Button>
+          <Button
+            variant="glass"
+            size="lg"
+            icon={<RotateCcw size={18} strokeWidth={1.5} />}
+            aria-label="بازنشانی تایمر"
+            onClick={() => applyMinutes(minutes)}
+          />
         </div>
-      </motion.section>
+      </Glass>
 
-      <motion.section variants={itemVars} className="surface-card">
-        <div className="card-section-title">ماموریت انتخاب‌شده برای این جلسه</div>
-        {activeTasks.length === 0 ? (
-          <p className="nova-date">تسک فعالی وجود ندارد؛ از صفحه «امروز» یک ماموریت بساز.</p>
-        ) : (
-          <>
-            <select
-              className="modal-field"
-              value={effectiveTaskId}
-              onChange={(e) => setSelectedTaskId(e.target.value)}
-            >
-              {activeTasks.map((t) => (
-                <option key={t.id} value={t.id} style={{ background: '#10141c' }}>
-                  {t.title}
-                </option>
-              ))}
-            </select>
-            {selectedTask && (
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                className="btn-gold-outline"
-                style={{ width: '100%' }}
-                onClick={() => {
-                  setRunning(false);
-                  void completeTask(selectedTask.id);
-                }}
-              >
-                <CheckCircle2 size={16} />
-                <span>اتمام این ماموریت و دریافت XP</span>
-              </motion.button>
-            )}
-          </>
-        )}
-      </motion.section>
-    </motion.div>
+      <SquircleCard style={{ padding: 14 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>ماموریت فعال در این جلسه</span>
+          {activeTasks.length === 0 ? (
+            <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+              ماموریت فعالی برای انتخاب وجود ندارد.
+            </span>
+          ) : (
+            <>
+              <Select
+                aria-label="انتخاب ماموریت فوکوس"
+                size="lg"
+                value={effectiveTaskId}
+                onValueChange={setSelectedTaskId}
+                items={activeTasks.map((t) => ({ value: t.id, label: t.title }))}
+              />
+              {selectedTask && (
+                <Button
+                  variant="glass"
+                  size="md"
+                  icon={<CheckCircle2 size={16} strokeWidth={1.5} />}
+                  onClick={() => {
+                    void completeTask(selectedTask.id);
+                    setRunning(false);
+                  }}
+                >
+                  تکمیل «{selectedTask.title}»
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      </SquircleCard>
+    </div>
   );
 }

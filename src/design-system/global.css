@@ -1,4 +1,5 @@
 @import './tokens.css';
+@import './glisse-rtl.css';
 @import './nova-glass.css';
 
 *,
@@ -24,7 +25,7 @@ body {
   overflow-x: hidden;
 }
 
-/* Strict reset for any raw non-Glisse controls so ZERO white browser buttons ever appear */
+/* Strict reset for raw non-Glisse controls so ZERO white browser buttons ever appear */
 button:not([class*='lg-']),
 input:not([class*='lg-']),
 textarea:not([class*='lg-']),

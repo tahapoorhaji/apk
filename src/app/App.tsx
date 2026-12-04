@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { MotionConfig } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Toaster } from 'sonner';
 import { useNovaStore, type NovaPage } from './store';
 import { AppShell } from '../design-system/components/AppShell';
 import { NovaDrawer } from '../design-system/components/NovaDrawer';
+import { NovaGlassBackdrop } from '../design-system/components/NovaGlassBackdrop';
 import { NovaAssistantIsland } from '../features/assistant/components/NovaAssistantIsland';
 import { NovaHubPage } from '../features/hub/pages/NovaHubPage';
 import { CapabilitiesPage } from '../features/capabilities/pages/CapabilitiesPage';
@@ -16,22 +17,12 @@ import { MessagesPage } from '../features/comms/pages/MessagesPage';
 import { SosPage } from '../features/sos/pages/SosPage';
 import { SettingsPage } from '../features/settings/pages/SettingsPage';
 import { novaNative } from '../platform/android/novaNative';
-import { getUserSettings, subscribeUserSettings } from '../platform/settings/userSettings';
-import '../design-system/dashboard.css';
-
-const ALL_PAGES: NovaPage[] = [
-  'HUB',
-  'DASHBOARD',
-  'FOCUS',
-  'PROJECTS',
-  'CALENDAR',
-  'COMMS',
-  'MESSAGES',
-  'SOS',
-  'CAPABILITIES',
-  'MODELS',
-  'SETTINGS',
-];
+import {
+  applyGlassOpticsToRoot,
+  getUserSettings,
+  subscribeUserSettings,
+} from '../platform/settings/userSettings';
+import { pageSpring } from '../design-system/motion';
 
 const PAGE_TITLES: Record<NovaPage, string> = {
   HUB: 'نوا',
@@ -43,8 +34,8 @@ const PAGE_TITLES: Record<NovaPage, string> = {
   MESSAGES: 'پیام‌ها',
   SOS: 'اضطراری',
   CAPABILITIES: 'قابلیت‌ها',
-  MODELS: 'مدل‌های آفلاین',
-  SETTINGS: 'تنظیمات',
+  MODELS: 'تنظیمات و مدل‌ها',
+  SETTINGS: 'تنظیمات و مدل‌ها',
 };
 
 export function App() {
@@ -52,7 +43,6 @@ export function App() {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [externalCommand, setExternalCommand] = useState<{ id: number; text: string } | null>(null);
-  const [mountedPages, setMountedPages] = useState<Set<NovaPage>>(() => new Set(['HUB']));
   const [reducedAnimations, setReducedAnimations] = useState<boolean>(
     () => getUserSettings().reducedAnimations
   );
@@ -67,20 +57,11 @@ export function App() {
   useEffect(() => {
     const syncSettings = (s: ReturnType<typeof getUserSettings>) => {
       setReducedAnimations(s.reducedAnimations);
-      document.documentElement.dataset.glisseRefraction = s.liquidGlassRefraction ? 'on' : 'off';
+      applyGlassOpticsToRoot(s.glassOptics, s.liquidGlassRefraction);
     };
     syncSettings(getUserSettings());
     return subscribeUserSettings(syncSettings);
   }, []);
-
-  useEffect(() => {
-    setMountedPages((prev) => {
-      if (prev.has(activePage)) return prev;
-      const next = new Set(prev);
-      next.add(activePage);
-      return next;
-    });
-  }, [activePage]);
 
   useEffect(() => {
     void novaNative.isAssistMode().then((isAssist) => {
@@ -112,10 +93,7 @@ export function App() {
 
   if (isOverlayMode) {
     return (
-      <MotionConfig
-        reducedMotion={motionMode}
-        transition={{ type: 'spring', stiffness: 400, damping: 30, mass: 0.8 }}
-      >
+      <MotionConfig reducedMotion={motionMode} transition={pageSpring}>
         <NovaAssistantIsland
           isOpen={assistantOpen}
           isOverlayMode
@@ -133,7 +111,7 @@ export function App() {
     return (
       <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
         <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-          در حال راه‌اندازی NOVA...
+          در حال راه‌اندازی نوا...
         </span>
       </main>
     );
@@ -154,19 +132,42 @@ export function App() {
     setExternalCommand({ id: Date.now(), text });
   };
 
+  const renderActivePage = () => {
+    switch (activePage) {
+      case 'HUB':
+        return <NovaHubPage onRunCommand={dispatchCommand} />;
+      case 'DASHBOARD':
+        return <DashboardPage />;
+      case 'FOCUS':
+        return <FocusPage />;
+      case 'PROJECTS':
+        return <ProjectsPage />;
+      case 'CALENDAR':
+        return <CalendarPage />;
+      case 'COMMS':
+        return <PhonePage />;
+      case 'MESSAGES':
+        return <MessagesPage />;
+      case 'SOS':
+        return <SosPage />;
+      case 'CAPABILITIES':
+        return <CapabilitiesPage onTestCommand={dispatchCommand} />;
+      case 'MODELS':
+        return <SettingsPage initialSection="models" />;
+      case 'SETTINGS':
+        return <SettingsPage initialSection="general" />;
+    }
+  };
+
   return (
-    <MotionConfig
-      reducedMotion={motionMode}
-      transition={{ type: 'spring', stiffness: 400, damping: 30, mass: 0.8 }}
-    >
-      <div className="nova-ambient-backdrop" data-glisse-backdrop="" />
+    <MotionConfig reducedMotion={motionMode} transition={pageSpring}>
+      <NovaGlassBackdrop />
       <Toaster
         position="top-center"
         theme="dark"
         toastOptions={{
           style: {
-            background: 'rgba(17, 23, 34, 0.92)',
-            backdropFilter: 'blur(16px)',
+            background: 'rgba(17, 23, 34, 0.94)',
             border: '1px solid rgba(255,255,255,0.12)',
             color: '#F3F6FA',
             fontFamily: 'var(--font-sans)',
@@ -174,7 +175,6 @@ export function App() {
         }}
       />
 
-      {/* Dynamic Island strictly for live music pill / external overlay triggers */}
       <NovaAssistantIsland
         isOpen={assistantOpen}
         externalCommand={externalCommand}
@@ -188,47 +188,24 @@ export function App() {
         onNavigate={setActivePage}
       />
 
-      {ALL_PAGES.map((page) => {
-        if (!mountedPages.has(page)) return null;
-        const isActive = activePage === page;
-        return (
-          <div
-            key={page}
-            className={`tab-layer ${isActive ? 'active' : 'inactive'}`}
-            aria-hidden={!isActive}
+      <AppShell
+        activePage={activePage}
+        title={PAGE_TITLES[activePage]}
+        onOpenDrawer={() => setDrawerOpen(true)}
+        onBackToHub={() => setActivePage('HUB')}
+      >
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={activePage}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={pageSpring}
           >
-            <AppShell
-              activePage={page}
-              title={PAGE_TITLES[page]}
-              onOpenDrawer={() => setDrawerOpen(true)}
-              onBackToHub={() => setActivePage('HUB')}
-            >
-              {page === 'HUB' && (
-                <NovaHubPage
-                  onOpenDrawer={() => setDrawerOpen(true)}
-                  onRunCommand={dispatchCommand}
-                  onOpenVoice={() => setAssistantOpen(true)}
-                />
-              )}
-              {page === 'DASHBOARD' && <DashboardPage />}
-              {page === 'FOCUS' && <FocusPage />}
-              {page === 'PROJECTS' && <ProjectsPage />}
-              {page === 'CALENDAR' && <CalendarPage />}
-              {page === 'COMMS' && <PhonePage />}
-              {page === 'MESSAGES' && <MessagesPage />}
-              {page === 'SOS' && <SosPage />}
-              {page === 'CAPABILITIES' && (
-                <CapabilitiesPage
-                  onOpenDrawer={() => setDrawerOpen(true)}
-                  onTestCommand={dispatchCommand}
-                />
-              )}
-              {page === 'MODELS' && <SettingsPage initialSection="models" />}
-              {page === 'SETTINGS' && <SettingsPage initialSection="general" />}
-            </AppShell>
-          </div>
-        );
-      })}
+            {renderActivePage()}
+          </motion.div>
+        </AnimatePresence>
+      </AppShell>
     </MotionConfig>
   );
 }

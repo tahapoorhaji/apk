@@ -1,17 +1,27 @@
-import { motion } from 'motion/react';
-import { BookOpen, Brain, Calendar, Globe, Menu, Phone, Play, Sliders } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Button, SearchField, SegmentedControl } from 'glisse';
+import { Brain, Calendar, Globe, Phone, Play, Sliders, Sparkles } from 'lucide-react';
+import { SquircleCard } from '../../../design-system/components/SquircleCard';
 
 interface CapabilitiesPageProps {
-  onOpenDrawer: () => void;
+  onOpenDrawer?: () => void;
   onTestCommand: (cmd: string) => void;
 }
 
-const CAPABILITY_GROUPS = [
+type CapCategory = 'all' | 'comms' | 'device' | 'web' | 'life';
+
+const CAPABILITY_GROUPS: Array<{
+  category: Exclude<CapCategory, 'all'>;
+  title: string;
+  icon: typeof Phone;
+  items: Array<{ label: string; cmd: string }>;
+}> = [
   {
+    category: 'comms',
     title: 'تماس، پیامک و پیام‌رسان‌ها',
     icon: Phone,
     items: [
-      { label: 'تماس با مخاطب', cmd: 'زنگ بزن به علی' },
+      { label: 'تماس با مخاطب', cmd: 'زنگ بزن متین' },
       { label: 'پیامک مستقیم', cmd: 'به مریم پیامک بده که رسیدم' },
       { label: 'پیام‌رسان‌های ایرانی و جهانی', cmd: 'تو بله به رضا پیام بده سلام' },
       { label: 'ذخیره مخاطب جدید', cmd: 'شماره ۰۹۱۲۳۴۵۶۷۸۹ رو به اسم رضا ذخیره کن' },
@@ -19,99 +29,143 @@ const CAPABILITY_GROUPS = [
     ],
   },
   {
-    title: 'کنترل گوشی، مدیا و دسترسی‌پذیری',
+    category: 'device',
+    title: 'کنترل گوشی، مدیا و ماکروهای اپ',
     icon: Sliders,
     items: [
       { label: 'پخش موزیک و کنترل پلیر', cmd: 'موزیک پلی کن' },
-      { label: 'کنترل مستقیم صدا', cmd: 'صدا رو بذار روی ۷۰ درصد' },
+      { label: 'کنترل مستقیم صدا', cmd: 'صدا رو کم کن' },
       { label: 'بلوتوث و وای‌فای خودکار', cmd: 'بلوتوث رو روشن کن' },
       { label: 'اسکرین‌شات و قفل صفحه', cmd: 'اسکرین‌شات بگیر' },
-      { label: 'آلارم و چراغ قوه', cmd: 'ساعت ۷ صبح آلارم بذار' },
+      { label: 'ماکروی پرسش از ChatGPT', cmd: 'تو ChatGPT بپرس بهترین کتاب پایتون چیه' },
+      { label: 'ماکروی تمرین Duolingo', cmd: 'تمرین دولینگو رو شروع کن' },
     ],
   },
   {
-    title: 'دانش، آب‌وهوا و وب',
+    category: 'web',
+    title: 'بازارها، مسیریابی، قیمت و دانش',
     icon: Globe,
     items: [
+      { label: 'جستجو در دیوار', cmd: 'تو دیوار دنبال آیفون ۱۳ بگرد' },
+      { label: 'مقایسه قیمت در ترب و دیجیکالا', cmd: 'قیمت گوشی در ترب' },
+      { label: 'مسیریابی گوگل مپس', cmd: 'مسیر به میدان آزادی با گوگل مپس' },
+      { label: 'قیمت لحظه‌ای کریپتو و طلا', cmd: 'قیمت بیت کوین چنده' },
       { label: 'خلاصه ویکی‌پدیای فارسی', cmd: 'ابوعلی سینا کی بود؟' },
       { label: 'آب‌وهوای زنده', cmd: 'آب و هوا چطوره؟' },
-      { label: 'ماشین‌حساب پیشرفته', cmd: 'بیست و پنج به توان دو' },
-      { label: 'باز کردن هر اپلیکیشن', cmd: 'دولینگو رو باز کن' },
     ],
   },
   {
-    title: 'کارها، فوکوس و تقویم',
+    category: 'life',
+    title: 'کارها، فوکوس، تقویم و حافظه',
     icon: Calendar,
     items: [
-      { label: 'ثبت یادآور هوشمند', cmd: 'فردا ساعت ۱۰ صبح یادم بنداز تماس بگیرم' },
+      { label: 'ثبت یادآور هوشمند', cmd: 'فردا ساعت ۱۰ صبح زنگ بزنم به بانک یادم بنداز' },
       { label: 'تایمر فوکوس', cmd: 'تایمر ۲۵ دقیقه بذار' },
       { label: 'گزارش امروز', cmd: 'برنامه امروز چیه؟' },
-    ],
-  },
-  {
-    title: 'حافظه شخصی، روتین‌ها و هوش مصنوعی',
-    icon: Brain,
-    items: [
-      { label: 'ذخیره در حافظه', cmd: 'یادت بمونه رمز وای‌فای خونه ۱۲۳۴ هست' },
-      { label: 'روتین شب بخیر', cmd: 'حالت شب بخیر' },
-      { label: 'روتین مطالعه', cmd: 'حالت مطالعه' },
+      { label: 'ذخیره در حافظه شخصی', cmd: 'یادت بمونه رمز وای‌فای خونه ۱۲۳۴ هست' },
+      { label: 'روتین شب بخیر / مطالعه', cmd: 'حالت مطالعه' },
     ],
   },
 ];
 
-export function CapabilitiesPage({ onOpenDrawer, onTestCommand }: CapabilitiesPageProps) {
+export function CapabilitiesPage({ onTestCommand }: CapabilitiesPageProps) {
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState<CapCategory>('all');
+
+  const filteredGroups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return CAPABILITY_GROUPS.filter((g) => category === 'all' || g.category === category)
+      .map((g) => ({
+        ...g,
+        items: q
+          ? g.items.filter((i) => i.label.toLowerCase().includes(q) || i.cmd.toLowerCase().includes(q))
+          : g.items,
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [search, category]);
+
   return (
-    <div className="nova-shell">
-      <header className="hub-topbar" style={{ marginBottom: 4 }}>
-        <button className="icon-btn" onClick={onOpenDrawer} title="منو">
-          <Menu size={18} />
-        </button>
-        <div className="nova-brand-row">
-          <BookOpen size={18} color="var(--gold-metallic)" />
-          <h1 className="page-heading" style={{ fontSize: '1.05rem' }}>کتابچه قابلیت‌های NOVA</h1>
-        </div>
-      </header>
+    <div className="nova-page-shell nova-pan-y">
+      <SearchField
+        aria-label="جستجو در قابلیت‌ها"
+        size="lg"
+        placeholder="جستجوی فرمان صوتی یا قابلیت..."
+        value={search}
+        onValueChange={setSearch}
+      />
 
-      {CAPABILITY_GROUPS.map((group, gIdx) => {
-        const Icon = group.icon;
-        return (
-          <motion.section
-            key={group.title}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: gIdx * 0.04 }}
-            className="surface-card"
-          >
-            <div className="nova-brand-row">
-              <Icon size={16} color="var(--emerald-primary)" />
-              <strong style={{ fontSize: '0.9rem' }}>{group.title}</strong>
-            </div>
+      <SegmentedControl
+        aria-label="دسته‌بندی قابلیت‌ها"
+        size="md"
+        value={category}
+        onValueChange={(v) => setCategory(v as CapCategory)}
+        items={[
+          { value: 'all', label: 'همه' },
+          { value: 'comms', label: 'ارتباط' },
+          { value: 'device', label: 'گوشی' },
+          { value: 'web', label: 'وب و بازار' },
+          { value: 'life', label: 'برنامه' },
+        ]}
+      />
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {group.items.map((item) => (
-                <div
-                  key={item.cmd}
-                  className="subtask-row"
-                  style={{ justifyContent: 'space-between', padding: '10px 12px' }}
-                >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    <span style={{ fontSize: '0.82rem', fontWeight: 700 }}>{item.label}</span>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>«{item.cmd}»</span>
-                  </div>
-                  <button
-                    className="prio-pill active"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}
-                    onClick={() => onTestCommand(item.cmd)}
-                  >
-                    <Play size={11} />
-                    <span>تست کن</span>
-                  </button>
+      {filteredGroups.length === 0 ? (
+        <SquircleCard style={{ padding: 20 }}>
+          <div style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
+            <Sparkles size={16} style={{ verticalAlign: 'middle', marginLeft: 6 }} />
+            موردی پیدا نشد.
+          </div>
+        </SquircleCard>
+      ) : (
+        filteredGroups.map((group) => {
+          const Icon = group.icon;
+          return (
+            <SquircleCard key={group.title} style={{ padding: 14 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Icon size={16} strokeWidth={1.5} color="var(--accent-primary)" />
+                  <strong style={{ fontSize: '0.9rem' }}>{group.title}</strong>
                 </div>
-              ))}
-            </div>
-          </motion.section>
-        );
-      })}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {group.items.map((item) => (
+                    <div
+                      key={item.cmd}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '10px 12px',
+                        borderRadius: 12,
+                        background: 'rgba(255,255,255,0.03)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                        <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>{item.label}</span>
+                        <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>«{item.cmd}»</span>
+                      </div>
+                      <Button
+                        variant="glass"
+                        size="sm"
+                        icon={<Play size={12} strokeWidth={1.5} />}
+                        onClick={() => onTestCommand(item.cmd)}
+                      >
+                        امتحان کن
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </SquircleCard>
+          );
+        })
+      )}
+
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, color: 'var(--text-muted)', fontSize: '0.74rem' }}>
+        <Brain size={14} strokeWidth={1.5} />
+        <span>تمام دستورات هم به صورت صوتی و هم متنی در چت نوا قابل اجرا هستند.</span>
+      </div>
     </div>
   );
 }

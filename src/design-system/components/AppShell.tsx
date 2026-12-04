@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Button, Glass } from 'glisse';
 import { Menu, MessageSquare } from 'lucide-react';
 import type { NovaPage } from '../../app/store';
+import { haptics } from '../../platform/haptics/haptics';
 
 interface AppShellProps {
   activePage: NovaPage;
@@ -19,9 +20,31 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const isHub = activePage === 'HUB';
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100dvh', position: 'relative', zIndex: 1 }}>
+    <div
+      style={{ display: 'flex', flexDirection: 'column', minHeight: '100dvh', position: 'relative', zIndex: 1 }}
+      onPointerDown={(e) => {
+        // Right-edge swipe trigger in RTL (within 28px of right viewport edge)
+        if (window.innerWidth - e.clientX <= 28) {
+          swipeStartRef.current = { x: e.clientX, y: e.clientY };
+        } else {
+          swipeStartRef.current = null;
+        }
+      }}
+      onPointerUp={(e) => {
+        const start = swipeStartRef.current;
+        swipeStartRef.current = null;
+        if (!start) return;
+        const dx = start.x - e.clientX;
+        const dy = Math.abs(e.clientY - start.y);
+        if (dx > 48 && dy < 40) {
+          void haptics.light();
+          onOpenDrawer();
+        }
+      }}
+    >
       <header
         style={{
           position: 'sticky',
@@ -44,16 +67,17 @@ export function AppShell({
             minHeight: 52,
           }}
         >
-          {/* Start (Right in RTL): Circular Glisse Menu Button */}
           <Button
             variant="glass"
             size="lg"
             icon={<Menu size={18} strokeWidth={1.5} />}
             aria-label="منو"
-            onClick={onOpenDrawer}
+            onClick={() => {
+              void haptics.light();
+              onOpenDrawer();
+            }}
           />
 
-          {/* Center: Crisp Page Title */}
           <span
             style={{
               fontWeight: 800,
@@ -65,14 +89,16 @@ export function AppShell({
             {title}
           </span>
 
-          {/* End (Left in RTL): On sub-pages ONLY, matching circular Chat return button */}
           {!isHub ? (
             <Button
               variant="glass"
               size="lg"
               icon={<MessageSquare size={18} strokeWidth={1.5} />}
-              aria-label="بازگشت به چت"
-              onClick={onBackToHub}
+              aria-label="چت نوا"
+              onClick={() => {
+                void haptics.light();
+                onBackToHub();
+              }}
             />
           ) : (
             <div style={{ width: 40, height: 40 }} aria-hidden="true" />

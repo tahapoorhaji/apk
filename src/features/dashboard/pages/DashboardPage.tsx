@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import { Progress, SearchField, SegmentedControl } from 'glisse';
 import { Flame } from 'lucide-react';
 import { useNovaStore, type TaskFilterTab } from '../../../app/store';
 import type { Task } from '../../../domain/entities/Task';
 import { formatJalaliDate, nowUtcIso } from '../../../core/utils/date';
 import { xpNeededForLevel } from '../../gamification/gamificationEngine';
+import { SquircleCard } from '../../../design-system/components/SquircleCard';
 import { NextActionCard } from '../components/NextActionCard';
 import { TaskCard } from '../../tasks/components/TaskCard';
 import { QuickAddBar } from '../../tasks/components/QuickAddBar';
@@ -19,30 +19,14 @@ const PRIORITY_WEIGHT: Record<Task['priority'], number> = {
   LOW: 1,
 };
 
-const cascadeContainer = {
-  hidden: { opacity: 0 },
-  show: {
-    opacity: 1,
-    transition: { staggerChildren: 0.075, delayChildren: 0.03 },
-  },
-};
-
-const cascadeItem = {
-  hidden: { opacity: 0, y: 26, scale: 0.9 },
-  show: {
-    opacity: 1,
-    y: 0,
-    scale: 1,
-    transition: { type: 'spring' as const, stiffness: 340, damping: 22 },
-  },
-};
-
 export function DashboardPage() {
   const {
     tasks,
     activeTab,
     gamification,
+    missionSearchQuery,
     setActiveTab,
+    setMissionSearchQuery,
     createTask,
     completeTask,
     reopenTask,
@@ -52,7 +36,6 @@ export function DashboardPage() {
 
   const [blockingTask, setBlockingTask] = useState<Task | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
 
   const todayJalali = useMemo(() => formatJalaliDate(nowUtcIso()), []);
   const rootTasks = useMemo(() => tasks.filter((t) => !t.parentTaskId), [tasks]);
@@ -69,10 +52,10 @@ export function DashboardPage() {
   }, [tasks]);
 
   const filteredRootTasks = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = missionSearchQuery.trim().toLowerCase();
     if (!q) return rootTasks;
     return rootTasks.filter((t) => t.title.toLowerCase().includes(q));
-  }, [rootTasks, searchQuery]);
+  }, [rootTasks, missionSearchQuery]);
 
   const activeTasks = useMemo(
     () =>
@@ -93,7 +76,7 @@ export function DashboardPage() {
   );
 
   const nextActionTask = activeTasks[0] ?? null;
-  const selectedTask = selectedTaskId ? tasks.find((t) => t.id === selectedTaskId) ?? null : null;
+  const selectedTask = selectedTaskId ? rootTasks.find((t) => t.id === selectedTaskId) ?? null : null;
 
   const neededXP = xpNeededForLevel(gamification.level);
   const xpPercent = Math.min(100, Math.round((gamification.xp / neededXP) * 100));
@@ -108,112 +91,96 @@ export function DashboardPage() {
     activeTab === 'ACTIVE'
       ? activeTasks
       : activeTab === 'WAITING'
-      ? waitingTasks
-      : completedTasks;
+        ? waitingTasks
+        : completedTasks;
 
   return (
-    <motion.div
-      className="nova-shell"
-      variants={cascadeContainer}
-      initial="hidden"
-      animate="show"
-    >
-      <motion.div variants={cascadeItem} className="obsidian-card-gold" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span style={{ fontWeight: 800, fontSize: '0.9rem' }}>سطح {gamification.level}</span>
-            <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>{todayJalali}</span>
+    <div className="nova-page-shell nova-pan-y" style={{ paddingBottom: 110 }}>
+      <SquircleCard gold style={{ padding: 14 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <span style={{ fontWeight: 800, fontSize: '0.92rem' }}>سطح {gamification.level}</span>
+              <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>{todayJalali}</span>
+            </div>
+            <div className="nova-badge gold">
+              <Flame size={14} strokeWidth={1.5} />
+              <span>{gamification.streak} روز</span>
+            </div>
           </div>
-          <div className="streak-chip" title="استریک روزانه">
-            <Flame size={15} strokeWidth={1.5} />
-            <span>{gamification.streak} روز</span>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ flex: 1 }}>
+              <Progress aria-label="پیشرفت سطح" value={xpPercent} max={100} />
+            </div>
+            <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+              {gamification.xp} / {neededXP} XP
+            </span>
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={{ flex: 1 }}>
-            <Progress aria-label="پیشرفت سطح" value={xpPercent} max={100} />
-          </div>
-          <span className="xp-numbers" style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
-            {gamification.xp} / {neededXP} XP
-          </span>
-        </div>
-      </motion.div>
+      </SquircleCard>
 
-      <motion.div variants={cascadeItem}>
-        <NextActionCard
-          task={nextActionTask}
-          onComplete={completeTask}
-          onBlock={(t) => setBlockingTask(t)}
-        />
-      </motion.div>
+      <NextActionCard
+        task={nextActionTask}
+        onComplete={completeTask}
+        onBlock={(t) => setBlockingTask(t)}
+      />
 
-      <motion.div variants={cascadeItem}>
-        <SearchField
-          aria-label="جستجو در ماموریت‌ها"
-          size="lg"
-          placeholder="جستجوی سریع در ماموریت‌ها..."
-          value={searchQuery}
-          onValueChange={setSearchQuery}
-        />
-      </motion.div>
+      <SearchField
+        aria-label="جستجو در ماموریت‌ها"
+        size="lg"
+        placeholder="جستجوی سریع در ماموریت‌ها..."
+        value={missionSearchQuery}
+        onValueChange={setMissionSearchQuery}
+      />
 
-      <motion.div variants={cascadeItem}>
-        <SegmentedControl
-          aria-label="فیلتر ماموریت‌ها"
-          size="lg"
-          value={activeTab}
-          onValueChange={(v) => setActiveTab(v as TaskFilterTab)}
-          items={tabs.map((t) => ({ value: t.id, label: t.label }))}
-        />
-      </motion.div>
+      <SegmentedControl
+        aria-label="فیلتر ماموریت‌ها"
+        size="lg"
+        value={activeTab}
+        onValueChange={(v) => setActiveTab(v as TaskFilterTab)}
+        items={tabs.map((t) => ({ value: t.id, label: t.label }))}
+      />
 
-      <motion.section variants={cascadeItem} className="task-list">
-        <AnimatePresence mode="popLayout">
-          {displayedTasks.length === 0 ? (
-            <motion.div
-              key="empty"
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              className="empty-box surface-card"
-            >
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {displayedTasks.length === 0 ? (
+          <SquircleCard style={{ padding: 22 }}>
+            <div style={{ textAlign: 'center', fontSize: '0.86rem', color: 'var(--text-muted)' }}>
               {activeTab === 'ACTIVE' && 'تسک فعالی وجود ندارد.'}
               {activeTab === 'WAITING' && 'هیچ تسکی در حالت انتظار نیست.'}
               {activeTab === 'COMPLETED' && 'هنوز تسکی تکمیل نشده است.'}
-            </motion.div>
-          ) : (
-            displayedTasks.map((task) => {
-              const subs = subtasksMap.get(task.id) ?? [];
-              const subsDone = subs.filter((s) => s.status === 'COMPLETED').length;
-              return (
-                <TaskCard
-                  key={task.id}
-                  task={task}
-                  subtaskCount={subs.length}
-                  subtaskDoneCount={subsDone}
-                  onOpenDetail={(t) => setSelectedTaskId(t.id)}
-                  onComplete={completeTask}
-                  onReopen={reopenTask}
-                  onBlock={(t) => setBlockingTask(t)}
-                  onDelete={deleteTask}
-                />
-              );
-            })
-          )}
-        </AnimatePresence>
-      </motion.section>
+            </div>
+          </SquircleCard>
+        ) : (
+          displayedTasks.map((task) => {
+            const subs = subtasksMap.get(task.id) ?? [];
+            const subsDone = subs.filter((s) => s.status === 'COMPLETED').length;
+            return (
+              <TaskCard
+                key={task.id}
+                task={task}
+                subtaskCount={subs.length}
+                subtaskDoneCount={subsDone}
+                onOpenDetail={(t) => setSelectedTaskId(t.id)}
+                onComplete={completeTask}
+                onReopen={reopenTask}
+                onBlock={(t) => setBlockingTask(t)}
+                onDelete={deleteTask}
+              />
+            );
+          })
+        )}
+      </section>
 
       <QuickAddBar onAdd={createTask} />
 
-      <AnimatePresence>
-        {selectedTask && (
-          <TaskDetailSheet
-            task={selectedTask}
-            subtasks={subtasksMap.get(selectedTask.id) ?? []}
-            onClose={() => setSelectedTaskId(null)}
-          />
-        )}
-      </AnimatePresence>
+      {selectedTask && (
+        <TaskDetailSheet
+          task={selectedTask}
+          subtasks={subtasksMap.get(selectedTask.id) ?? []}
+          onClose={() => setSelectedTaskId(null)}
+        />
+      )}
 
       {blockingTask && (
         <BlockTaskModal
@@ -225,6 +192,6 @@ export function DashboardPage() {
           }}
         />
       )}
-    </motion.div>
+    </div>
   );
 }

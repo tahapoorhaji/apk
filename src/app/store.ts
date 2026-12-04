@@ -88,6 +88,9 @@ interface NovaState {
   activeTurnId: number;
   pendingDialog: PendingDialogState | null;
   lastActionContext: LastActionContext | null;
+  draftMessageRecipient: { name?: string; number: string } | null;
+  chatDraft: string;
+  missionSearchQuery: string;
   chatMessages: ChatMessageItem[];
 
   init: () => Promise<void>;
@@ -98,6 +101,9 @@ interface NovaState {
   setLastActionContext: (ctx: Omit<LastActionContext, 'timestamp'> | null) => void;
   clearLastActionContext: () => void;
   getValidLastActionContext: () => LastActionContext | null;
+  setDraftMessageRecipient: (recipient: { name?: string; number: string } | null) => void;
+  setChatDraft: (draft: string) => void;
+  setMissionSearchQuery: (q: string) => void;
   addChatMessage: (msg: Omit<ChatMessageItem, 'id' | 'timestamp'>) => void;
   refreshAll: () => Promise<void>;
   setActiveTab: (tab: TaskFilterTab) => void;
@@ -146,6 +152,9 @@ export const useNovaStore = create<NovaState>((set, get) => ({
   activeTurnId: 1,
   pendingDialog: null,
   lastActionContext: null,
+  draftMessageRecipient: null,
+  chatDraft: '',
+  missionSearchQuery: '',
   chatMessages: [
     {
       id: 'welcome',
@@ -180,6 +189,10 @@ export const useNovaStore = create<NovaState>((set, get) => ({
     }
     return ctx;
   },
+
+  setDraftMessageRecipient: (recipient) => set({ draftMessageRecipient: recipient }),
+  setChatDraft: (draft) => set({ chatDraft: draft }),
+  setMissionSearchQuery: (q) => set({ missionSearchQuery: q }),
 
   addChatMessage: (msg) =>
     set((state) => ({

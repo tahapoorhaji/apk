@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { Button, Glass, Input, SegmentedControl } from 'glisse';
 import { Plus, X } from 'lucide-react';
 import type { TaskPriority } from '../../../domain/entities/Task';
 
@@ -19,7 +19,7 @@ const PRIORITIES: { value: TaskPriority; label: string }[] = [
 ];
 
 export function QuickAddBar({ onAdd }: QuickAddBarProps) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [title, setTitle] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('MEDIUM');
   const [time, setTime] = useState('');
@@ -43,100 +43,86 @@ export function QuickAddBar({ onAdd }: QuickAddBarProps) {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-
     let scheduledAt: string | null = null;
     if (time) {
       const [h, m] = time.split(':').map(Number);
       const d = new Date();
       d.setHours(h, m, 0, 0);
+      if (d.getTime() < Date.now()) d.setDate(d.getDate() + 1);
       scheduledAt = d.toISOString();
     }
-
-    const ok = await onAdd({ title, priority, scheduledAt });
+    const ok = await onAdd({ title: title.trim(), priority, scheduledAt });
     if (ok) {
       setTitle('');
-      setPriority('MEDIUM');
       setTime('');
-      setIsOpen(false);
+      setExpanded(false);
     }
   };
 
   return (
     <div
-      className="quick-add-dock"
-      style={
-        keyboardOffset > 0
-          ? { transform: `translate3d(-50%, -${keyboardOffset}px, 0)` }
-          : undefined
-      }
+      style={{
+        position: 'fixed',
+        left: '50%',
+        bottom: 'calc(14px + var(--safe-bottom))',
+        width: 'min(94vw, 650px)',
+        zIndex: 35,
+        transform:
+          keyboardOffset > 0
+            ? `translate3d(-50%, -${keyboardOffset}px, 0)`
+            : 'translate3d(-50%, 0, 0)',
+        transition: 'transform 0.2s ease',
+      }}
     >
-      <AnimatePresence mode="wait">
-        {!isOpen ? (
-          <motion.button
-            key="fab"
-            layoutId="nova-composer-morph"
-            className="morph-fab"
-            onClick={() => setIsOpen(true)}
-            whileTap={{ scale: 0.94 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-          >
-            <Plus size={19} />
-            <span>ماموریت جدید</span>
-          </motion.button>
-        ) : (
-          <motion.form
-            key="sheet"
-            layoutId="nova-composer-morph"
-            className="quick-add-box"
-            onSubmit={handleSubmit}
-            transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-          >
-            <div className="quick-add-row">
-              <input
-                autoFocus
-                className="quick-input"
-                placeholder="تسک جدید بنویس..."
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-              <button type="submit" className="quick-submit" title="ثبت">
-                <Plus size={20} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ width: 44, height: 44 }}
-                onClick={() => setIsOpen(false)}
-                title="بستن"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="quick-options">
-              <div className="priority-group">
-                {PRIORITIES.map((p) => (
-                  <button
-                    key={p.value}
-                    type="button"
-                    className={`prio-pill ${priority === p.value ? 'active' : ''}`}
-                    onClick={() => setPriority(p.value)}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              <input
-                type="time"
-                className="time-input"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-                title="ساعت انجام (اختیاری)"
+      <Glass variant="regular" style={{ borderRadius: 26, padding: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {expanded && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '4px 4px 2px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 700 }}>اولویت و ساعت</span>
+              <Button
+                variant="glass"
+                size="sm"
+                icon={<X size={14} strokeWidth={1.5} />}
+                aria-label="بستن جزئیات افزودن"
+                onClick={() => setExpanded(false)}
               />
             </div>
-          </motion.form>
+            <SegmentedControl
+              aria-label="اولویت ماموریت"
+              size="sm"
+              value={priority}
+              onValueChange={(v) => setPriority(v as TaskPriority)}
+              items={PRIORITIES}
+            />
+            <Input
+              type="time"
+              size="md"
+              aria-label="ساعت یادآوری"
+              value={time}
+              onValueChange={setTime}
+            />
+          </div>
         )}
-      </AnimatePresence>
+
+        <form onSubmit={handleSubmit} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ flex: 1 }} onFocus={() => setExpanded(true)}>
+            <Input
+              size="lg"
+              placeholder="ماموریت جدید بنویس..."
+              value={title}
+              onValueChange={setTitle}
+            />
+          </div>
+          <Button
+            type="submit"
+            variant="filled"
+            size="lg"
+            className="nova-circle-action"
+            icon={<Plus size={18} strokeWidth={1.5} />}
+            aria-label="افزودن ماموریت"
+          />
+        </form>
+      </Glass>
     </div>
   );
 }

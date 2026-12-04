@@ -3,38 +3,87 @@ import { Button, Glass, Input, Switch } from 'glisse';
 import { MapPin, Phone, ShieldAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { getUserSettings, updateUserSettings } from '../../../platform/settings/userSettings';
-import { executeSosAlertTool, executeSosCallTool } from '../../../platform/mcp/novaMcpRegistry';
+import { executeSosCallTool } from '../../../platform/mcp/novaMcpRegistry';
+import { novaNative } from '../../../platform/android/novaNative';
+
+const SOS_GPS_KEY = 'nova_sos_include_gps_v1';
+
+function loadIncludeGps(): boolean {
+  if (typeof window === 'undefined') return true;
+  return window.localStorage.getItem(SOS_GPS_KEY) !== 'false';
+}
 
 export function SosPage() {
   const initial = getUserSettings();
   const [name, setName] = useState(initial.emergencyPrimary?.name || '');
   const [number, setNumber] = useState(initial.emergencyPrimary?.number || '');
   const [sosMessage, setSosMessage] = useState(initial.sosMessage);
-  const [includeLocation, setIncludeLocation] = useState(true);
+  const [includeLocation, setIncludeLocation] = useState<boolean>(loadIncludeGps);
   const [holding, setHolding] = useState(false);
   const holdTimerRef = useRef<number | null>(null);
+
+  const handleToggleLocation = (checked: boolean) => {
+    setIncludeLocation(checked);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SOS_GPS_KEY, String(checked));
+    }
+  };
 
   const saveConfig = () => {
     const cleanNum = number.trim();
     const cleanName = name.trim() || 'مخاطب اضطراری';
     const primary = cleanNum ? { name: cleanName, number: cleanNum } : null;
     const currentList = getUserSettings().emergencyContacts;
-    const nextList = primary && !currentList.some((c) => c.number === primary.number)
-      ? [primary, ...currentList]
-      : currentList;
+    const nextList =
+      primary && !currentList.some((c) => c.number === primary.number)
+        ? [primary, ...currentList]
+        : currentList;
 
     updateUserSettings({
       emergencyPrimary: primary,
       emergencyContacts: nextList,
       sosMessage: sosMessage.trim() || 'وضعیت اضطراری! لطفاً فوری با من تماس بگیرید.',
     });
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SOS_GPS_KEY, String(includeLocation));
+    }
     toast.success('تنظیمات پروتکل اضطراری ذخیره شد.');
   };
 
   const triggerSosNow = async () => {
     setHolding(false);
-    const res = await executeSosAlertTool();
-    toast.error(res.reply);
+    const settings = getUserSettings();
+    const targets = settings.emergencyContacts.length > 0
+      ? settings.emergencyContacts
+      : settings.emergencyPrimary
+        ? [settings.emergencyPrimary]
+        : [];
+
+    if (targets.length === 0) {
+      toast.error('ابتدا یک مخاطب اضطراری ثبت کن.');
+      return;
+    }
+
+    let body = sosMessage.trim() || settings.sosMessage;
+    if (includeLocation && novaNative.isAvailable()) {
+      try {
+        const loc = await novaNative.getLocation();
+        if (loc.available && loc.lat !== undefined && loc.lng !== undefined) {
+          body += `\nموقعیت من: https://maps.google.com/?q=${loc.lat},${loc.lng}`;
+        }
+      } catch {
+        // Proceed without GPS if unavailable
+      }
+    }
+
+    if (novaNative.isAvailable()) {
+      for (const target of targets) {
+        await novaNative.sendSms(target.name, body, { number: target.number, sendDirect: true });
+      }
+      toast.error(`پیامک SOS${includeLocation ? ' به همراه GPS' : ''} برای ${targets.length} مخاطب ارسال شد.`);
+    } else {
+      toast('ارسال SOS فقط روی نسخه اندروید فعال است.');
+    }
   };
 
   const startHold = () => {
@@ -53,7 +102,7 @@ export function SosPage() {
   };
 
   return (
-    <div style={{ maxWidth: 640, margin: '0 auto', padding: '10px 14px 32px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div className="nova-page-shell nova-pan-y">
       <Glass
         variant="regular"
         tint="#EF4444"
@@ -70,7 +119,7 @@ export function SosPage() {
         <ShieldAlert size={36} strokeWidth={1.5} color="#EF4444" />
         <h2 style={{ fontSize: '1.05rem', fontWeight: 800 }}>پروتکل اضطراری فوری (SOS)</h2>
         <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-          برای ارسال پیامک اضطراری + موقعیت GPS و برقراری تماس فوری، دکمه زیر را ۱.۲ ثانیه نگه دار.
+          برای ارسال پیامک اضطراری{includeLocation ? ' + موقعیت GPS' : ''} و برقراری تماس فوری، دکمه زیر را ۱.۲ ثانیه نگه دار.
         </p>
 
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -102,17 +151,10 @@ export function SosPage() {
 
         <span style={{ fontWeight: 800, fontSize: '0.94rem', marginTop: 4 }}>متن پیامک اضطراری</span>
         <textarea
+          className="nova-glass-textarea"
           rows={3}
           value={sosMessage}
           onChange={(e) => setSosMessage(e.target.value)}
-          style={{
-            width: '100%',
-            padding: 12,
-            borderRadius: 16,
-            background: 'var(--surface-2)',
-            border: '1px solid var(--border-subtle)',
-            fontSize: '0.88rem',
-          }}
         />
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0' }}>
@@ -120,7 +162,7 @@ export function SosPage() {
             <MapPin size={16} strokeWidth={1.5} color="var(--accent-primary)" />
             <span style={{ fontSize: '0.86rem', fontWeight: 600 }}>پیوست خودکار لینک موقعیت GPS</span>
           </div>
-          <Switch aria-label="پیوست موقعیت GPS" checked={includeLocation} onCheckedChange={setIncludeLocation} />
+          <Switch aria-label="پیوست موقعیت GPS" checked={includeLocation} onCheckedChange={handleToggleLocation} />
         </div>
 
         <Button variant="filled" size="lg" onClick={saveConfig}>

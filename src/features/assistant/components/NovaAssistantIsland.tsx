@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { Button, Glass, Input, Spinner } from 'glisse';
 import {
   Globe,
   Keyboard,
@@ -15,6 +16,8 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { SquircleCard } from '../../../design-system/components/SquircleCard';
+import { islandSpring } from '../../../design-system/motion';
 import { useNovaStore } from '../../../app/store';
 import {
   createPersianRecognizer,
@@ -1049,370 +1052,372 @@ export function NovaAssistantIsland({
             : 'آماده';
 
   return (
-    <>
-      {isOpen && <div className="nova-assistant-aura" aria-hidden="true" />}
-      <div className="dynamic-island-wrap">
-        <AnimatePresence mode="wait">
-          {isOpen ? (
-            <motion.div
-              key="assistant-expanded"
-              className="assistant-island-expanded liquid-glass-refract"
-              initial={{ opacity: 0, scale: 0.88, y: -16 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9, y: -12 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.8 }}
+    <div
+      style={{
+        position: 'fixed',
+        top: 'calc(var(--safe-top) + 10px)',
+        left: '50%',
+        transform: 'translateX(-50%)',
+        zIndex: 85,
+        width: isOpen || musicExpanded ? 'min(94vw, 420px)' : 'auto',
+        pointerEvents: isOpen || islandMessage || mediaStatus.active ? 'auto' : 'none',
+      }}
+    >
+      <AnimatePresence mode="wait">
+        {isOpen ? (
+          <motion.div
+            key="assistant-expanded"
+            initial={{ opacity: 0, scale: 0.9, y: -14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.92, y: -10 }}
+            transition={islandSpring}
+          >
+            <Glass
+              variant="regular"
+              style={{
+                borderRadius: 28,
+                padding: 16,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+                boxShadow:
+                  isOverlayMode && isListening
+                    ? '0 0 0 1.5px rgba(16,185,129,0.55), 0 18px 42px rgba(0,0,0,0.55)'
+                    : '0 18px 42px rgba(0,0,0,0.55)',
+              }}
             >
-              <div className="assistant-top-row">
-                <div className="nova-brand-row">
-                  <Sparkles size={16} color="var(--emerald-primary)" />
-                  <span style={{ fontWeight: 800, fontSize: '0.88rem' }}>دستیار NOVA</span>
-                  <span className="assistant-state-badge">{phaseLabel}</span>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Sparkles size={16} strokeWidth={1.5} color="var(--accent-primary)" />
+                  <span style={{ fontWeight: 800, fontSize: '0.88rem' }}>دستیار نوا</span>
+                  <span className="nova-badge">{phaseLabel}</span>
                 </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <motion.button
-                  whileTap={{ scale: 0.8 }}
-                  className="icon-btn"
-                  style={{ width: 30, height: 30 }}
-                  onClick={() => {
-                    soundEngine.tap();
-                    setMode((m) => (m === 'VOICE' ? 'TEXT' : 'VOICE'));
-                  }}
-                  title="تغییر بین صوت و متن"
-                >
-                  {mode === 'VOICE' ? <Keyboard size={14} /> : <Mic size={14} />}
-                </motion.button>
-                <motion.button
-                  whileTap={{ scale: 0.8, rotate: 90 }}
-                  className="icon-btn"
-                  style={{ width: 30, height: 30 }}
-                  onClick={() => {
-                    recognizerRef.current?.stop();
-                    setIsListening(false);
-                    onClose();
-                  }}
-                >
-                  <X size={14} />
-                </motion.button>
-              </div>
-            </div>
-
-            <div className="assistant-transcript-box">
-              {liveTranscript ? (
-                <p className="transcript-live">«{liveTranscript}»</p>
-              ) : (
-                <p className="transcript-hint">
-                  {isListening
-                    ? 'گوش میدم... بگو: «سلام»، «ساعت چنده؟»، «تلگرام رو باز کن» یا «یادم بنداز...»'
-                    : 'دکمه میکروفون رو بزن یا دستورت رو بنویس'}
-                </p>
-              )}
-              {replyText && (
-                <motion.div
-                  initial={{ opacity: 0, y: 8, scale: 0.95 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  className="assistant-reply"
-                >
-                  <Volume2 size={14} color="var(--emerald-primary)" />
-                  <span>{replyText}</span>
-                </motion.div>
-              )}
-
-              {agentSteps.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                  {agentSteps.map((st, idx) => (
-                    <span key={idx} className="assistant-state-badge" style={{ fontSize: '0.68rem' }}>
-                      {st}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {/* کارت غنی اطلاعات زنده (آب‌وهوا، دانشنامه، قیمت‌ها) */}
-              {richCard && (
-                <motion.div
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="assistant-confirm-card"
-                  style={{ maxHeight: 150, overflowY: 'auto' }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong style={{ fontSize: '0.84rem', color: 'var(--gold-metallic)' }}>{richCard.title}</strong>
-                    <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{richCard.source}</span>
-                  </div>
-                  <p style={{ fontSize: '0.78rem', color: 'var(--text-primary)', lineHeight: 1.6 }}>
-                    {richCard.summary}
-                  </p>
-                  <button
-                    className="prio-pill active"
-                    style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                    onClick={() => window.open(richCard.url, '_blank')}
-                  >
-                    <Globe size={12} />
-                    <span>مشاهده کامل</span>
-                  </button>
-                </motion.div>
-              )}
-
-              {/* دروازه تأیید امن برای تماس و پیامک/پیام‌رسان */}
-              {pendingConfirm && (
-                <motion.div
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="assistant-confirm-card"
-                >
-                  <div className="assistant-confirm-meta">
-                    <strong>
-                      {pendingConfirm.kind === 'CALL'
-                        ? 'تماس تلفنی'
-                        : pendingConfirm.kind === 'SMS'
-                          ? 'ارسال پیامک'
-                          : `ارسال پیام (${pendingConfirm.app})`}
-                    </strong>
-                    <span>
-                      مخاطب: {pendingConfirm.contactName}
-                      {pendingConfirm.phoneNumber ? ` (${pendingConfirm.phoneNumber})` : ''}
-                    </span>
-                    {pendingConfirm.kind !== 'CALL' && (
-                      pendingConfirm.editing ? (
-                        <input
-                          className="quick-input"
-                          style={{ marginTop: 4 }}
-                          value={pendingConfirm.body}
-                          onChange={(e) =>
-                            setPendingConfirm((prev) =>
-                              prev ? { ...prev, body: e.target.value } : null
-                            )
-                          }
-                        />
-                      ) : (
-                        <span>متن: «{pendingConfirm.body || 'بدون متن'}»</span>
-                      )
-                    )}
-                  </div>
-                  <div className="assistant-confirm-actions">
-                    <button
-                      className="btn-emerald"
-                      style={{ padding: '8px 12px', fontSize: '0.8rem' }}
-                      onClick={() => void confirmPendingAction()}
-                    >
-                      تأیید و ارسال
-                    </button>
-                    {pendingConfirm.kind !== 'CALL' && (
-                      <button
-                        className="btn-ghost"
-                        style={{ padding: '8px 10px', fontSize: '0.78rem' }}
-                        onClick={() =>
-                          setPendingConfirm((prev) =>
-                            prev ? { ...prev, editing: !prev.editing } : null
-                          )
-                        }
-                      >
-                        {pendingConfirm.editing ? 'ذخیره' : 'ویرایش'}
-                      </button>
-                    )}
-                    <button
-                      className="btn-ghost"
-                      style={{ padding: '8px 10px', fontSize: '0.78rem' }}
-                      onClick={() => {
-                        clearInstantTimer();
-                        setPendingConfirm(null);
-                        setPhase('idle');
-                        respond('لغو شد.');
-                      }}
-                    >
-                      لغو
-                    </button>
-                  </div>
-                </motion.div>
-              )}
-
-              {/* گزینه‌های هوشمند وقتی دستور مبهم است (مثل سیری و جمنای) */}
-              {fallbackRaw && (
-                <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-                  <button
-                    className="prio-pill active"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <Button
+                    variant="glass"
+                    size="sm"
+                    icon={mode === 'VOICE' ? <Keyboard size={14} strokeWidth={1.5} /> : <Mic size={14} strokeWidth={1.5} />}
+                    aria-label="تغییر بین صوت و متن"
                     onClick={() => {
-                      window.open(`https://www.google.com/search?q=${encodeURIComponent(fallbackRaw)}`, '_blank');
-                      setFallbackRaw(null);
+                      soundEngine.tap();
+                      setMode((m) => (m === 'VOICE' ? 'TEXT' : 'VOICE'));
                     }}
-                  >
-                    <Globe size={13} />
-                    <span>جستجو در گوگل</span>
-                  </button>
-                  <button
-                    className="prio-pill"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                    onClick={async () => {
-                      await createTask({ title: fallbackRaw, priority: 'MEDIUM', scheduledAt: null });
-                      setFallbackRaw(null);
-                      respond(`«${fallbackRaw}» به عنوان تسک ثبت شد.`);
+                  />
+                  <Button
+                    variant="glass"
+                    size="sm"
+                    icon={<X size={14} strokeWidth={1.5} />}
+                    aria-label="بستن دستیار"
+                    onClick={() => {
+                      recognizerRef.current?.stop();
+                      setIsListening(false);
+                      onClose();
                     }}
-                  >
-                    <PlusCircle size={13} />
-                    <span>ثبت به عنوان تسک</span>
-                  </button>
+                  />
                 </div>
-              )}
-            </div>
+              </div>
 
-            {mode === 'VOICE' ? (
-              <div className="assistant-voice-stage">
-                {isListening && (
-                  <div className="voice-waves">
-                    {[0, 1, 2, 3, 4].map((i) => (
-                      <motion.span
-                        key={i}
-                        className="wave-bar"
-                        animate={{ scaleY: [0.3, 1.5, 0.4] }}
-                        transition={{
-                          repeat: Infinity,
-                          duration: 0.55,
-                          delay: i * 0.09,
-                          ease: 'easeInOut',
-                        }}
-                      />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {liveTranscript ? (
+                  <p style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-primary)' }}>«{liveTranscript}»</p>
+                ) : (
+                  <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                    {isListening
+                      ? 'گوش میدم... بگو: «سلام»، «ساعت چنده؟»، «تلگرام رو باز کن» یا «یادم بنداز...»'
+                      : 'دکمه میکروفون رو بزن یا دستورت رو بنویس'}
+                  </p>
+                )}
+
+                {replyText && (
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+                    <Volume2 size={15} strokeWidth={1.5} color="var(--accent-primary)" style={{ marginTop: 3, flexShrink: 0 }} />
+                    <span>{replyText}</span>
+                  </div>
+                )}
+
+                {agentSteps.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {agentSteps.map((st, idx) => (
+                      <span key={idx} className="nova-badge" style={{ fontSize: '0.68rem' }}>
+                        {st}
+                      </span>
                     ))}
                   </div>
                 )}
 
-                <motion.button
-                  whileHover={{ scale: 1.08 }}
-                  whileTap={{ scale: 0.82 }}
-                  className={`assistant-mic-orb ${isListening ? 'listening' : ''}`}
-                  onClick={toggleListening}
-                >
-                  <Mic size={22} />
-                </motion.button>
+                {richCard && (
+                  <SquircleCard gold style={{ padding: 12, maxHeight: 165, overflowY: 'auto' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <strong style={{ fontSize: '0.84rem', color: 'var(--luxury-gold)' }}>{richCard.title}</strong>
+                        <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{richCard.source}</span>
+                      </div>
+                      <p style={{ fontSize: '0.78rem', color: 'var(--text-primary)', lineHeight: 1.6 }}>
+                        {richCard.summary}
+                      </p>
+                      <Button
+                        variant="glass"
+                        size="sm"
+                        icon={<Globe size={12} strokeWidth={1.5} />}
+                        onClick={() => window.open(richCard.url, '_blank')}
+                      >
+                        مشاهده کامل
+                      </Button>
+                    </div>
+                  </SquircleCard>
+                )}
+
+                {pendingConfirm && (
+                  <SquircleCard gold style={{ padding: 12 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <strong style={{ fontSize: '0.86rem' }}>
+                        {pendingConfirm.kind === 'CALL'
+                          ? 'تماس تلفنی'
+                          : pendingConfirm.kind === 'SMS'
+                            ? 'ارسال پیامک'
+                            : `ارسال پیام (${pendingConfirm.app})`}
+                      </strong>
+                      <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                        مخاطب: {pendingConfirm.contactName}
+                        {pendingConfirm.phoneNumber ? ` (${pendingConfirm.phoneNumber})` : ''}
+                      </span>
+                      {pendingConfirm.kind !== 'CALL' &&
+                        (pendingConfirm.editing ? (
+                          <Input
+                            size="md"
+                            value={pendingConfirm.body}
+                            onValueChange={(v) =>
+                              setPendingConfirm((prev) => (prev ? { ...prev, body: v } : null))
+                            }
+                          />
+                        ) : (
+                          <span style={{ fontSize: '0.8rem' }}>متن: «{pendingConfirm.body || 'بدون متن'}»</span>
+                        ))}
+
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <Button variant="filled" size="sm" onClick={() => void confirmPendingAction()}>
+                          تأیید و ارسال
+                        </Button>
+                        {pendingConfirm.kind !== 'CALL' && (
+                          <Button
+                            variant="glass"
+                            size="sm"
+                            onClick={() =>
+                              setPendingConfirm((prev) => (prev ? { ...prev, editing: !prev.editing } : null))
+                            }
+                          >
+                            {pendingConfirm.editing ? 'ذخیره' : 'ویرایش'}
+                          </Button>
+                        )}
+                        <Button
+                          variant="glass"
+                          destructive
+                          size="sm"
+                          onClick={() => {
+                            clearInstantTimer();
+                            setPendingConfirm(null);
+                            setPhase('idle');
+                            respond('لغو شد.');
+                          }}
+                        >
+                          لغو
+                        </Button>
+                      </div>
+                    </div>
+                  </SquircleCard>
+                )}
+
+                {fallbackRaw && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Button
+                      variant="filled"
+                      size="sm"
+                      icon={<Globe size={13} strokeWidth={1.5} />}
+                      onClick={() => {
+                        window.open(`https://www.google.com/search?q=${encodeURIComponent(fallbackRaw)}`, '_blank');
+                        setFallbackRaw(null);
+                      }}
+                    >
+                      جستجو در گوگل
+                    </Button>
+                    <Button
+                      variant="glass"
+                      size="sm"
+                      icon={<PlusCircle size={13} strokeWidth={1.5} />}
+                      onClick={async () => {
+                        await createTask({ title: fallbackRaw, priority: 'MEDIUM', scheduledAt: null });
+                        setFallbackRaw(null);
+                        respond(`«${fallbackRaw}» به عنوان تسک ثبت شد.`);
+                      }}
+                    >
+                      ثبت به عنوان تسک
+                    </Button>
+                  </div>
+                )}
               </div>
-            ) : (
-              <form className="quick-add-row" onSubmit={handleManualSubmit}>
-                <input
-                  autoFocus
-                  className="quick-input"
-                  placeholder="هر چی می‌خوای بگو یا بپرس..."
-                  value={manualInput}
-                  onChange={(e) => setManualInput(e.target.value)}
-                />
-                <motion.button whileTap={{ scale: 0.82 }} type="submit" className="quick-submit">
-                  <Send size={16} />
-                </motion.button>
-              </form>
-            )}
+
+              {mode === 'VOICE' ? (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14, paddingTop: 4 }}>
+                  {phase === 'thinking' && <Spinner />}
+                  <Button
+                    variant="filled"
+                    size="lg"
+                    className="nova-circle-action"
+                    tint={isListening ? '#EF4444' : undefined}
+                    icon={<Mic size={20} strokeWidth={1.5} />}
+                    aria-label={isListening ? 'توقف شنیدن' : 'شروع شنیدن'}
+                    onClick={toggleListening}
+                  />
+                </div>
+              ) : (
+                <form onSubmit={handleManualSubmit} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ flex: 1 }}>
+                    <Input
+                      autoFocus
+                      size="lg"
+                      placeholder="هر چی می‌خوای بگو یا بپرس..."
+                      value={manualInput}
+                      onValueChange={setManualInput}
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="filled"
+                    size="lg"
+                    className="nova-circle-action"
+                    icon={<Send size={16} strokeWidth={1.5} className="rtl-mirror" />}
+                    aria-label="ارسال"
+                  />
+                </form>
+              )}
+            </Glass>
           </motion.div>
         ) : islandMessage ? (
           <motion.div
             key="island-toast"
-            initial={{ opacity: 0, y: -16, scale: 0.88 }}
+            initial={{ opacity: 0, y: -14, scale: 0.9 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -12, scale: 0.9 }}
-            transition={{ type: 'spring', stiffness: 440, damping: 28, mass: 0.75 }}
-            className="dynamic-island liquid-glass-refract"
+            exit={{ opacity: 0, y: -10, scale: 0.92 }}
+            transition={islandSpring}
           >
-            <Sparkles size={15} color="var(--emerald-primary)" />
-            <span>{islandMessage}</span>
+            <Glass
+              variant="regular"
+              style={{
+                borderRadius: 9999,
+                padding: '8px 16px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: '0.82rem',
+                fontWeight: 700,
+              }}
+            >
+              <Sparkles size={15} strokeWidth={1.5} color="var(--accent-primary)" />
+              <span>{islandMessage}</span>
+            </Glass>
           </motion.div>
         ) : mediaStatus.active ? (
           <motion.div
             key="island-music"
-            initial={{ opacity: 0, y: -14, scale: 0.9 }}
+            initial={{ opacity: 0, y: -12, scale: 0.92 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -12, scale: 0.9 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-            className={musicExpanded ? 'assistant-island-expanded liquid-glass-refract' : 'music-island-pill liquid-glass-refract'}
+            exit={{ opacity: 0, y: -10, scale: 0.92 }}
+            transition={islandSpring}
             onClick={() => {
               if (!musicExpanded) setMusicExpanded(true);
             }}
           >
-            {musicExpanded ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div className="assistant-top-row">
-                  <div className="nova-brand-row">
-                    <Music size={16} color="var(--emerald-primary)" />
-                    <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>در حال پخش</span>
+            <Glass
+              variant="regular"
+              interactive={!musicExpanded}
+              style={{
+                borderRadius: musicExpanded ? 24 : 9999,
+                padding: musicExpanded ? 14 : '7px 14px',
+                display: 'flex',
+                flexDirection: musicExpanded ? 'column' : 'row',
+                alignItems: musicExpanded ? 'stretch' : 'center',
+                gap: 10,
+                maxWidth: musicExpanded ? undefined : 250,
+              }}
+            >
+              {musicExpanded ? (
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Music size={15} strokeWidth={1.5} color="var(--accent-primary)" />
+                      <span style={{ fontWeight: 700, fontSize: '0.82rem' }}>در حال پخش</span>
+                    </div>
+                    <Button
+                      variant="glass"
+                      size="sm"
+                      icon={<X size={13} strokeWidth={1.5} />}
+                      aria-label="بستن کنترل پخش"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMusicExpanded(false);
+                      }}
+                    />
                   </div>
-                  <button
-                    className="icon-btn"
-                    style={{ width: 28, height: 28 }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMusicExpanded(false);
-                    }}
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <strong style={{ fontSize: '0.9rem' }}>{mediaStatus.title || 'موزیک'}</strong>
-                  {mediaStatus.artist && (
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                      {mediaStatus.artist}
-                    </span>
-                  )}
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'center', gap: 14 }}>
-                  <button
-                    className="icon-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void novaNative.controlMedia('previous');
-                    }}
-                  >
-                    <SkipForward size={16} />
-                  </button>
-                  <button
-                    className="assistant-mic-orb"
-                    style={{ width: 42, height: 42 }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void novaNative.controlMedia(mediaStatus.isPlaying ? 'pause' : 'play');
-                    }}
-                  >
-                    {mediaStatus.isPlaying ? <Pause size={18} /> : <Play size={18} />}
-                  </button>
-                  <button
-                    className="icon-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void novaNative.controlMedia('next');
-                    }}
-                  >
-                    <SkipBack size={16} />
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <>
-                <Music size={14} color="var(--emerald-primary)" />
-                <span
-                  style={{
-                    fontSize: '0.76rem',
-                    fontWeight: 600,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {mediaStatus.title || 'موزیک'}
-                </span>
-                {mediaStatus.isPlaying && (
-                  <div className="music-eq">
-                    {[0, 1, 2].map((i) => (
-                      <motion.span
-                        key={i}
-                        className="music-eq-bar"
-                        animate={{ scaleY: [0.35, 1, 0.45] }}
-                        transition={{ repeat: Infinity, duration: 0.6, delay: i * 0.14 }}
-                      />
-                    ))}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <strong style={{ fontSize: '0.9rem' }}>{mediaStatus.title || 'موزیک'}</strong>
+                    {mediaStatus.artist && (
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{mediaStatus.artist}</span>
+                    )}
                   </div>
-                )}
-              </>
-            )}
+                  <div style={{ display: 'flex', justifyContent: 'center', gap: 12 }}>
+                    <Button
+                      variant="glass"
+                      size="md"
+                      icon={<SkipForward size={16} strokeWidth={1.5} />}
+                      aria-label="قبلی"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void novaNative.controlMedia('previous');
+                      }}
+                    />
+                    <Button
+                      variant="filled"
+                      size="lg"
+                      className="nova-circle-action"
+                      icon={mediaStatus.isPlaying ? <Pause size={18} strokeWidth={1.5} /> : <Play size={18} strokeWidth={1.5} />}
+                      aria-label={mediaStatus.isPlaying ? 'توقف' : 'پخش'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void novaNative.controlMedia(mediaStatus.isPlaying ? 'pause' : 'play');
+                      }}
+                    />
+                    <Button
+                      variant="glass"
+                      size="md"
+                      icon={<SkipBack size={16} strokeWidth={1.5} />}
+                      aria-label="بعدی"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void novaNative.controlMedia('next');
+                      }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <Music size={14} strokeWidth={1.5} color="var(--accent-primary)" />
+                  <span
+                    style={{
+                      fontSize: '0.76rem',
+                      fontWeight: 600,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {mediaStatus.title || 'موزیک'}
+                  </span>
+                </>
+              )}
+            </Glass>
           </motion.div>
         ) : null}
       </AnimatePresence>
-      </div>
-    </>
+    </div>
   );
 }
