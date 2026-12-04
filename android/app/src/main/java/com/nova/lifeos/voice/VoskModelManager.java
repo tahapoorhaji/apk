@@ -17,11 +17,18 @@ public final class VoskModelManager {
 
     public static final String MODEL_FA_042 = "vosk-fa-0.42";
     public static final String MODEL_FA_05 = "vosk-fa-0.5";
+    public static final String MODEL_SHENAVA = "shenava-koochik";
 
     public static final String VOSK_FA_042_URL =
         "https://alphacephei.com/vosk/models/vosk-model-small-fa-0.42.zip";
     public static final String VOSK_FA_05_URL =
         "https://alphacephei.com/vosk/models/vosk-model-small-fa-0.5.zip";
+    public static final String SHENAVA_MODEL_URL =
+        "https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx/resolve/main/model.int8.onnx";
+    public static final String SHENAVA_TOKENS_URL =
+        "https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx/resolve/main/tokens.txt";
+    public static final String SILERO_VAD_URL =
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx";
 
     private static final String PREFS_NAME = "nova_model_prefs";
     private static final String KEY_ACTIVE_STT = "active_stt_model_id";
@@ -45,6 +52,7 @@ public final class VoskModelManager {
 
     public static String normalizeModelId(String modelId) {
         if (MODEL_FA_05.equalsIgnoreCase(modelId)) return MODEL_FA_05;
+        if (MODEL_SHENAVA.equalsIgnoreCase(modelId)) return MODEL_SHENAVA;
         return MODEL_FA_042;
     }
 
@@ -100,7 +108,14 @@ public final class VoskModelManager {
     }
 
     public static boolean isModelInstalled(Context context, String modelId) {
-        return hasValidVoskFiles(getModelDir(context, modelId));
+        String id = normalizeModelId(modelId);
+        File dir = getModelDir(context, id);
+        if (MODEL_SHENAVA.equals(id)) {
+            return dir != null && dir.exists()
+                && new File(dir, "model.int8.onnx").length() > 100_000
+                && new File(dir, "tokens.txt").length() > 0;
+        }
+        return hasValidVoskFiles(dir);
     }
 
     public static double getInstalledSizeMb(Context context) {
@@ -139,6 +154,10 @@ public final class VoskModelManager {
 
     public static void downloadAndInstall(Context context, String modelId, DownloadCallback callback) {
         final String id = normalizeModelId(modelId);
+        if (MODEL_SHENAVA.equals(id)) {
+            downloadShenavaBundle(context, callback);
+            return;
+        }
         final String downloadUrl = MODEL_FA_05.equals(id) ? VOSK_FA_05_URL : VOSK_FA_042_URL;
 
         new Thread(() -> {
@@ -238,6 +257,49 @@ public final class VoskModelManager {
                 if (conn != null) conn.disconnect();
             }
         }).start();
+    }
+
+    private static void downloadShenavaBundle(Context context, DownloadCallback callback) {
+        new Thread(() -> {
+            File targetDir = new File(getSttRoot(context), MODEL_SHENAVA);
+            if (!targetDir.exists()) targetDir.mkdirs();
+            try {
+                callback.onProgress(5, 0, 0, "connecting");
+                downloadSingleFile(SHENAVA_TOKENS_URL, new File(targetDir, "tokens.txt"));
+                callback.onProgress(15, 0, 0, "downloading");
+                downloadSingleFile(SILERO_VAD_URL, new File(targetDir, "silero_vad.onnx"));
+                callback.onProgress(30, 0, 0, "downloading");
+                downloadSingleFile(SHENAVA_MODEL_URL, new File(targetDir, "model.int8.onnx"));
+                setActiveModelId(context, MODEL_SHENAVA);
+                callback.onProgress(100, 1, 1, "ready");
+                callback.onComplete(true, "مدل شنوا کوچیک + Silero VAD با موفقیت نصب شد.");
+            } catch (Exception e) {
+                callback.onComplete(false, "خطا در دانلود مدل شنوا کوچیک: " + e.getMessage());
+            }
+        }).start();
+    }
+
+    private static void downloadSingleFile(String urlStr, File dest) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(45000);
+            conn.setInstanceFollowRedirects(true);
+            conn.connect();
+            if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
+                throw new IllegalStateException("HTTP " + conn.getResponseCode());
+            }
+            try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                 FileOutputStream out = new FileOutputStream(dest)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            }
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private static long folderSize(File dir) {

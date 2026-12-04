@@ -48,6 +48,13 @@ export const memoryRoutineStore = {
     }
   },
 
+  deleteMemory(id: string): void {
+    const next = this.getMemories().filter((m) => m.id !== id);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(MEMORIES_KEY, JSON.stringify(next));
+    }
+  },
+
   saveMemory(key: string, value: string, rawText: string): NovaMemoryItem {
     const list = this.getMemories();
     const cleanKey = key.trim();

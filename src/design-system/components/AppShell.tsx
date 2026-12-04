@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { ArrowLeft, Menu, Sparkles } from 'lucide-react';
+import { Button, Glass } from 'glisse';
+import { Menu, MessageSquare } from 'lucide-react';
 import type { NovaPage } from '../../app/store';
 
 interface AppShellProps {
@@ -17,64 +18,69 @@ export function AppShell({
   onBackToHub,
   children,
 }: AppShellProps) {
-  const showBackToHub = activePage !== 'HUB';
+  const isHub = activePage === 'HUB';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
-      {showBackToHub && (
-        <header
-          className="liquid-glass-refract"
+    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100dvh', position: 'relative', zIndex: 1 }}>
+      <header
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 40,
+          paddingTop: 'calc(var(--safe-top) + 8px)',
+          paddingBottom: 8,
+          paddingLeft: 14,
+          paddingRight: 14,
+        }}
+      >
+        <Glass
+          variant="regular"
           style={{
-            position: 'sticky',
-            top: 0,
-            zIndex: 40,
+            borderRadius: 24,
+            padding: '6px 10px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 10,
-            padding: '10px 14px',
-            borderRadius: 0,
-            borderTop: 'none',
-            borderLeft: 'none',
-            borderRight: 'none',
-            borderBottom: '1px solid rgba(255,255,255,0.08)',
-            backdropFilter: 'blur(20px)',
+            minHeight: 52,
           }}
         >
-          <button
-            type="button"
-            className="icon-btn"
+          {/* Start (Right in RTL): Circular Glisse Menu Button */}
+          <Button
+            variant="glass"
+            size="lg"
+            icon={<Menu size={18} strokeWidth={1.5} />}
+            aria-label="منو"
             onClick={onOpenDrawer}
-            aria-label="منوی ناوبری"
-          >
-            <Menu size={18} />
-          </button>
+          />
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Sparkles size={15} color="var(--emerald-primary)" />
-            <span style={{ fontWeight: 800, fontSize: '0.92rem' }}>{title}</span>
-          </div>
-
-          <button
-            type="button"
-            className="btn-glass"
-            onClick={onBackToHub}
+          {/* Center: Crisp Page Title */}
+          <span
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '6px 10px',
-              fontSize: '0.78rem',
-              fontWeight: 700,
-              color: 'var(--emerald-primary)',
+              fontWeight: 800,
+              fontSize: '0.96rem',
+              color: 'var(--text-primary)',
+              letterSpacing: 0,
             }}
           >
-            <span>بازگشت به چت NOVA</span>
-            <ArrowLeft size={14} />
-          </button>
-        </header>
-      )}
-      <div style={{ flex: 1 }}>{children}</div>
+            {title}
+          </span>
+
+          {/* End (Left in RTL): On sub-pages ONLY, matching circular Chat return button */}
+          {!isHub ? (
+            <Button
+              variant="glass"
+              size="lg"
+              icon={<MessageSquare size={18} strokeWidth={1.5} />}
+              aria-label="بازگشت به چت"
+              onClick={onBackToHub}
+            />
+          ) : (
+            <div style={{ width: 40, height: 40 }} aria-hidden="true" />
+          )}
+        </Glass>
+      </header>
+
+      <main style={{ flex: 1, position: 'relative' }}>{children}</main>
     </div>
   );
 }

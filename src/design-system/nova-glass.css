@@ -1,0 +1,60 @@
+/* Glisse Liquid Glass + NOVA Obsidian/Emerald/Gold Overrides */
+
+.nova-ambient-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse 80% 50% at 18% 22%, rgba(16, 185, 129, 0.28), transparent 55%),
+    radial-gradient(ellipse 55% 38% at 85% 78%, rgba(212, 175, 55, 0.14), transparent 50%),
+    radial-gradient(ellipse 65% 45% at 50% 50%, rgba(15, 23, 42, 0.55), transparent 70%),
+    linear-gradient(165deg, #05070B 0%, #0B0F16 48%, #071915 100%);
+}
+
+html[data-glisse-refraction='off'] {
+  --lg-blur: 0px;
+  --lg-glass-bend: 0;
+  --lg-glass-dispersion: 0;
+}
+
+/* Tonal Dark Obsidian Cards for high-frequency scrolling list items */
+.obsidian-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.obsidian-card-gold {
+  background: linear-gradient(145deg, rgba(17, 23, 34, 0.96), rgba(11, 15, 22, 0.98));
+  border: 1px solid var(--luxury-gold-border);
+  border-radius: var(--radius-xl);
+}
+
+/* Circular 42x42 Concentric Composer Action Buttons */
+.nova-circle-action {
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  min-height: 42px;
+  border-radius: 9999px !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+/* RTL Icon Mirroring for Directional Icons */
+[dir='rtl'] .rtl-mirror {
+  transform: scaleX(-1);
+}
+
+/* Inline Waveform Bars (GPU transform only) */
+.nova-wave-bar {
+  width: 3px;
+  height: 22px;
+  border-radius: 9999px;
+  background: var(--accent-primary);
+  transform-origin: center;
+  transition: transform 0.08s linear;
+}

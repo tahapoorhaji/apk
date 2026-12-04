@@ -1,13 +1,12 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Download, Flame, Phone, Search, Settings, Sparkles, Upload } from 'lucide-react';
+import { Progress, SearchField, SegmentedControl } from 'glisse';
+import { Flame } from 'lucide-react';
 import { useNovaStore, type TaskFilterTab } from '../../../app/store';
 import type { Task } from '../../../domain/entities/Task';
 import { formatJalaliDate, nowUtcIso } from '../../../core/utils/date';
 import { xpNeededForLevel } from '../../gamification/gamificationEngine';
 import { NextActionCard } from '../components/NextActionCard';
-import { SettingsModal } from '../components/SettingsModal';
-import { QuickCommsDrawer } from '../../comms/components/QuickCommsDrawer';
 import { TaskCard } from '../../tasks/components/TaskCard';
 import { QuickAddBar } from '../../tasks/components/QuickAddBar';
 import { BlockTaskModal } from '../../tasks/components/BlockTaskModal';
@@ -49,16 +48,11 @@ export function DashboardPage() {
     reopenTask,
     setTaskBlocked,
     deleteTask,
-    exportBackup,
-    importBackup,
   } = useNovaStore();
 
   const [blockingTask, setBlockingTask] = useState<Task | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [commsOpen, setCommsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const todayJalali = useMemo(() => formatJalaliDate(nowUtcIso()), []);
   const rootTasks = useMemo(() => tasks.filter((t) => !t.parentTaskId), [tasks]);
@@ -124,94 +118,26 @@ export function DashboardPage() {
       initial="hidden"
       animate="show"
     >
-      <motion.header variants={cascadeItem} className="nova-header liquid-glass-refract">
-        <div className="nova-header-top">
-          <div className="nova-brand">
-            <div
-              className="nova-brand-row"
-              style={{ cursor: 'pointer' }}
-              onClick={() => useNovaStore.getState().setActivePage('HUB')}
-              title="بازگشت به مرکز فرماندهی NOVA"
-            >
-              <Sparkles size={19} color="var(--emerald-primary)" />
-              <span className="nova-brand-title">NOVA</span>
-            </div>
-            <span className="nova-date">{todayJalali}</span>
+      <motion.div variants={cascadeItem} className="obsidian-card-gold" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <span style={{ fontWeight: 800, fontSize: '0.9rem' }}>سطح {gamification.level}</span>
+            <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>{todayJalali}</span>
           </div>
-
-          <div className="hud-pills">
-            <motion.div
-              key={gamification.streak}
-              initial={{ scale: 1.3 }}
-              animate={{ scale: 1 }}
-              className="streak-chip"
-              title="استریک روزانه"
-            >
-              <Flame size={15} />
-              <span>{gamification.streak} روز</span>
-            </motion.div>
-            <motion.button
-              whileTap={{ scale: 0.78 }}
-              className="icon-btn"
-              onClick={() => setCommsOpen(true)}
-              title="تلفن و پیامک سریع"
-            >
-              <Phone size={15} />
-            </motion.button>
-            <motion.button
-              whileTap={{ scale: 0.78 }}
-              className="icon-btn"
-              onClick={() => setSettingsOpen(true)}
-              title="تنظیمات و مدل‌های آفلاین"
-            >
-              <Settings size={15} />
-            </motion.button>
-            <motion.button
-              whileTap={{ scale: 0.78 }}
-              className="icon-btn"
-              onClick={() => void exportBackup()}
-              title="بکاپ JSON"
-            >
-              <Download size={15} />
-            </motion.button>
-            <motion.button
-              whileTap={{ scale: 0.78 }}
-              className="icon-btn"
-              onClick={() => fileInputRef.current?.click()}
-              title="بازیابی بکاپ"
-            >
-              <Upload size={15} />
-            </motion.button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/json"
-              style={{ display: 'none' }}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void importBackup(file);
-                e.target.value = '';
-              }}
-            />
+          <div className="streak-chip" title="استریک روزانه">
+            <Flame size={15} strokeWidth={1.5} />
+            <span>{gamification.streak} روز</span>
           </div>
         </div>
-
-        <div className="xp-row">
-          <span className="level-tag">سطح {gamification.level}</span>
-          <div className="nova-progress-track">
-            <motion.div
-              className="nova-progress-fill"
-              style={{ width: '100%', transformOrigin: 'right center', willChange: 'transform' }}
-              initial={false}
-              animate={{ scaleX: Math.max(0, Math.min(1, xpPercent / 100)) }}
-              transition={{ type: 'spring', stiffness: 280, damping: 26 }}
-            />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ flex: 1 }}>
+            <Progress aria-label="پیشرفت سطح" value={xpPercent} max={100} />
           </div>
-          <span className="xp-numbers">
+          <span className="xp-numbers" style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
             {gamification.xp} / {neededXP} XP
           </span>
         </div>
-      </motion.header>
+      </motion.div>
 
       <motion.div variants={cascadeItem}>
         <NextActionCard
@@ -221,38 +147,25 @@ export function DashboardPage() {
         />
       </motion.div>
 
-      <motion.div variants={cascadeItem} className="search-bar">
-        <Search size={15} color="var(--text-muted)" />
-        <input
-          className="search-input"
+      <motion.div variants={cascadeItem}>
+        <SearchField
+          aria-label="جستجو در ماموریت‌ها"
+          size="lg"
           placeholder="جستجوی سریع در ماموریت‌ها..."
           value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
+          onValueChange={setSearchQuery}
         />
       </motion.div>
 
-      <motion.nav variants={cascadeItem} className="nova-tabs">
-        {tabs.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <motion.button
-              whileTap={{ scale: 0.9 }}
-              key={tab.id}
-              className={`nova-tab ${isActive ? 'active' : ''}`}
-              onClick={() => setActiveTab(tab.id)}
-            >
-              {isActive && (
-                <motion.span
-                  layoutId="nova-active-tab-pill"
-                  className="nova-tab-pill"
-                  transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                />
-              )}
-              {tab.label}
-            </motion.button>
-          );
-        })}
-      </motion.nav>
+      <motion.div variants={cascadeItem}>
+        <SegmentedControl
+          aria-label="فیلتر ماموریت‌ها"
+          size="lg"
+          value={activeTab}
+          onValueChange={(v) => setActiveTab(v as TaskFilterTab)}
+          items={tabs.map((t) => ({ value: t.id, label: t.label }))}
+        />
+      </motion.div>
 
       <motion.section variants={cascadeItem} className="task-list">
         <AnimatePresence mode="popLayout">
@@ -289,11 +202,6 @@ export function DashboardPage() {
           )}
         </AnimatePresence>
       </motion.section>
-
-      <AnimatePresence>
-        {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
-        {commsOpen && <QuickCommsDrawer onClose={() => setCommsOpen(false)} />}
-      </AnimatePresence>
 
       <QuickAddBar onAdd={createTask} />
 

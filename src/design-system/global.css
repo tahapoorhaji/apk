@@ -1,4 +1,5 @@
 @import './tokens.css';
+@import './nova-glass.css';
 
 *,
 *::before,
@@ -12,20 +13,29 @@
 html,
 body {
   height: 100%;
-  background-color: var(--bg-obsidian);
+  background-color: var(--surface-0);
   color: var(--text-primary);
   font-family: var(--font-sans);
   direction: rtl;
+  line-height: 1.7;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
 
-button,
-input,
-textarea,
-select {
-  font-family: inherit;
+/* Strict reset for any raw non-Glisse controls so ZERO white browser buttons ever appear */
+button:not([class*='lg-']),
+input:not([class*='lg-']),
+textarea:not([class*='lg-']),
+select:not([class*='lg-']) {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
   color: inherit;
+  border: none;
+  font-family: inherit;
+  letter-spacing: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -289,16 +289,34 @@ public class NovaAccessibilityService extends AccessibilityService {
     }
 
     private static void collectNodes(AccessibilityNodeInfo node, JSONArray out, int depth) {
-        if (node == null || depth > 12 || out.length() >= 80) return;
+        if (node == null || depth > 10 || out.length() >= 100) return;
         try {
-            CharSequence text = node.getText();
-            CharSequence desc = node.getContentDescription();
-            if (node.isClickable() || node.isEditable() || text != null || desc != null) {
+            if (!node.isVisibleToUser()) return;
+            CharSequence textCs = node.getText();
+            CharSequence descCs = node.getContentDescription();
+            String text = textCs != null ? textCs.toString().trim() : "";
+            String desc = descCs != null ? descCs.toString().trim() : "";
+            boolean clk = node.isClickable();
+            boolean edt = node.isEditable();
+            boolean chk = node.isCheckable();
+
+            if (clk || edt || chk || !text.isEmpty() || !desc.isEmpty()) {
                 JSONObject obj = new JSONObject();
-                obj.put("text", text != null ? text.toString() : "");
-                obj.put("desc", desc != null ? desc.toString() : "");
-                obj.put("clickable", node.isClickable());
-                obj.put("editable", node.isEditable());
+                obj.put("i", out.length());
+                CharSequence cls = node.getClassName();
+                if (cls != null) {
+                    String s = cls.toString();
+                    int dot = s.lastIndexOf('.');
+                    obj.put("c", dot >= 0 ? s.substring(dot + 1) : s);
+                }
+                if (!text.isEmpty()) obj.put("t", text);
+                if (!desc.isEmpty()) obj.put("d", desc);
+                android.graphics.Rect rect = new android.graphics.Rect();
+                node.getBoundsInScreen(rect);
+                obj.put("b", rect.left + "," + rect.top + "," + rect.right + "," + rect.bottom);
+                if (clk) obj.put("clk", true);
+                if (edt) obj.put("edt", true);
+                if (chk) obj.put("chk", node.isChecked());
                 out.put(obj);
             }
             for (int i = 0; i < node.getChildCount(); i++) {

@@ -385,6 +385,15 @@ public class NovaNativePlugin extends Plugin {
             VoskModelManager.getInstalledSizeMb(ctx, VoskModelManager.MODEL_FA_05)
         ));
         models.put(buildModelPkg(
+            VoskModelManager.MODEL_SHENAVA, "stt",
+            "شنوا کوچیک + Silero VAD (اختیاری)",
+            "مدل فشرده NeMo CTC int8 (نیاز به فضای بیشتر)",
+            95,
+            VoskModelManager.isModelInstalled(ctx, VoskModelManager.MODEL_SHENAVA),
+            VoskModelManager.MODEL_SHENAVA.equals(activeStt),
+            VoskModelManager.getInstalledSizeMb(ctx, VoskModelManager.MODEL_SHENAVA)
+        ));
+        models.put(buildModelPkg(
             SherpaTtsModelManager.VOICE_AMIR, "tts",
             "صدای امیر (Amir Medium)",
             "صدای مردانه طبیعی و استاندارد فارسی",

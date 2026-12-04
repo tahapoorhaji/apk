@@ -1,9 +1,19 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { motion } from 'motion/react';
-import { CalendarDays, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Plus } from 'lucide-react';
+import { toGregorian, toJalaali, jalaaliMonthLength } from 'jalaali-js';
+import { Button, Glass, Input } from 'glisse';
+import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, Plus, Sparkles } from 'lucide-react';
+import { toast } from 'sonner';
 import { useNovaStore } from '../../../app/store';
 import { TaskCard } from '../../tasks/components/TaskCard';
 import { soundEngine } from '../../../platform/audio/soundEngine';
+import { detectScheduleConflict, planOverdueReschedule } from '../../../platform/planning/adaptiveScheduler';
+
+const JALALI_MONTHS = [
+  'فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور',
+  'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند',
+];
+
+const WEEKDAYS_SHORT = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
 
 function toLocalDayKey(d: Date): string {
   const y = d.getFullYear();
@@ -12,136 +22,134 @@ function toLocalDayKey(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function getJalaliDayNumber(d: Date): string {
-  return new Intl.DateTimeFormat('fa-IR-u-ca-persian', { day: 'numeric' }).format(d);
-}
-
-function getJalaliWeekdayShort(d: Date): string {
-  return new Intl.DateTimeFormat('fa-IR-u-ca-persian', { weekday: 'short' }).format(d);
-}
-
-function getJalaliMonthYear(d: Date): string {
-  return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
-    month: 'long',
-    year: 'numeric',
-  }).format(d);
-}
-
-const containerVars = {
-  hidden: { opacity: 0 },
-  show: { opacity: 1, transition: { staggerChildren: 0.07 } },
-};
-
-const itemVars = {
-  hidden: { opacity: 0, y: 20, scale: 0.95 },
-  show: { opacity: 1, y: 0, scale: 1 },
-};
-
 export function CalendarPage() {
-  const { tasks, createTask, completeTask, reopenTask, deleteTask, setTaskBlocked } = useNovaStore();
-  const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
-  const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
+  const { tasks, createTask, updateTask, completeTask, reopenTask, deleteTask, setTaskBlocked } = useNovaStore();
+  const today = useMemo(() => new Date(), []);
+  const todayJalali = useMemo(() => toJalaali(today), [today]);
+
+  const [viewJy, setViewJy] = useState(todayJalali.jy);
+  const [viewJm, setViewJm] = useState(todayJalali.jm);
+  const [selectedDate, setSelectedDate] = useState<Date>(() => today);
   const [newTitle, setNewTitle] = useState('');
 
-  const shiftDays = (days: number) => {
+  const monthDays = useMemo(() => {
+    const len = jalaaliMonthLength(viewJy, viewJm);
+    const firstG = toGregorian(viewJy, viewJm, 1);
+    const firstDate = new Date(firstG.gy, firstG.gm - 1, firstG.gd);
+    // Saturday = 0 in Persian week
+    const startOffset = (firstDate.getDay() + 1) % 7;
+
+    const cells: Array<{ date: Date | null; jd?: number }> = [];
+    for (let i = 0; i < startOffset; i++) cells.push({ date: null });
+    for (let jd = 1; jd <= len; jd++) {
+      const g = toGregorian(viewJy, viewJm, jd);
+      cells.push({ date: new Date(g.gy, g.gm - 1, g.gd), jd });
+    }
+    return cells;
+  }, [viewJy, viewJm]);
+
+  const shiftMonth = (delta: number) => {
     soundEngine.tap();
-    const next = new Date(anchorDate);
-    next.setDate(next.getDate() + days);
-    setAnchorDate(next);
-    setSelectedDate(next);
+    let m = viewJm + delta;
+    let y = viewJy;
+    if (m < 1) {
+      m = 12;
+      y -= 1;
+    } else if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    setViewJy(y);
+    setViewJm(m);
   };
 
-  // شبکه ۲۱ روزه حول تاریخ انتخاب‌شده برای انتخاب راحت و سریع
-  const daysGrid = useMemo(() => {
-    const start = new Date(anchorDate);
-    start.setDate(start.getDate() - 7);
-    return Array.from({ length: 21 }, (_, i) => {
-      const d = new Date(start);
-      d.setDate(start.getDate() + i);
-      return d;
-    });
-  }, [anchorDate]);
-
   const selectedKey = toLocalDayKey(selectedDate);
-  const todayKey = toLocalDayKey(new Date());
+  const todayKey = toLocalDayKey(today);
 
   const tasksByDay = useMemo(() => {
     const map = new Map<string, number>();
     for (const t of tasks) {
-      if (!t.scheduledAt || t.parentTaskId) continue;
+      if (t.parentTaskId || !t.scheduledAt) continue;
       const key = toLocalDayKey(new Date(t.scheduledAt));
       map.set(key, (map.get(key) ?? 0) + 1);
     }
     return map;
   }, [tasks]);
 
-  const selectedDayTasks = useMemo(
+  const dayTasks = useMemo(
     () =>
-      tasks.filter(
-        (t) => !t.parentTaskId && t.scheduledAt && toLocalDayKey(new Date(t.scheduledAt)) === selectedKey
-      ),
+      tasks.filter((t) => {
+        if (t.parentTaskId || !t.scheduledAt) return false;
+        return toLocalDayKey(new Date(t.scheduledAt)) === selectedKey;
+      }),
     [tasks, selectedKey]
   );
 
-  const handleScheduleForDay = async (e: FormEvent) => {
+  const overduePlan = useMemo(() => planOverdueReschedule(tasks), [tasks]);
+
+  const handleCreateForDay = async (e: FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
-    const target = new Date(selectedDate);
-    target.setHours(10, 0, 0, 0);
-    await createTask({
-      title: newTitle,
+    const d = new Date(selectedDate);
+    d.setHours(9, 0, 0, 0);
+    const iso = d.toISOString();
+    const conflict = detectScheduleConflict(tasks, iso);
+    if (conflict) {
+      toast.warning(`تداخل زمانی با «${conflict.title}» — اما ثبت شد.`);
+    }
+    const ok = await createTask({
+      title: newTitle.trim(),
       priority: 'MEDIUM',
-      scheduledAt: target.toISOString(),
+      scheduledAt: iso,
     });
-    setNewTitle('');
+    if (ok) setNewTitle('');
   };
 
+  const handleAutoReschedule = async () => {
+    if (overduePlan.length === 0) return;
+    for (const item of overduePlan) {
+      await updateTask({ id: item.task.id, scheduledAt: item.newScheduledAt });
+    }
+    toast.success(`${overduePlan.length} کار عقب‌افتاده در زمان‌های آزاد چیده شد.`);
+  };
+
+  const selectedJ = toJalaali(selectedDate);
+
   return (
-    <motion.div className="nova-shell" variants={containerVars} initial="hidden" animate="show">
-      <motion.header variants={itemVars} className="page-title-bar">
-        <div className="nova-brand-row">
-          <CalendarDays size={20} color="var(--emerald-primary)" />
-          <h1 className="page-heading">تقویم شمسی</h1>
-        </div>
-        <span className="nova-date">{getJalaliMonthYear(selectedDate)}</span>
-      </motion.header>
-
-      <motion.section variants={itemVars} className="surface-card">
-        <div className="cal-nav-row">
-          <div style={{ display: 'flex', gap: 5 }}>
-            <button className="icon-btn" onClick={() => shiftDays(-365)} title="سال قبل">
-              <ChevronsRight size={15} />
-            </button>
-            <button className="icon-btn" onClick={() => shiftDays(-30)} title="ماه قبل">
-              <ChevronRight size={15} />
-            </button>
+    <div style={{ maxWidth: 680, margin: '0 auto', padding: '10px 14px 40px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <Glass variant="regular" style={{ borderRadius: 24, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Button
+            variant="glass"
+            size="md"
+            icon={<ChevronRight size={16} strokeWidth={1.5} />}
+            aria-label="ماه قبل"
+            onClick={() => shiftMonth(-1)}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <CalendarDays size={17} strokeWidth={1.5} color="var(--accent-primary)" />
+            <span style={{ fontWeight: 800, fontSize: '0.96rem' }}>
+              {JALALI_MONTHS[viewJm - 1]} {viewJy}
+            </span>
           </div>
-
-          <button
-            className="prio-pill active"
-            onClick={() => {
-              soundEngine.tap();
-              const now = new Date();
-              setAnchorDate(now);
-              setSelectedDate(now);
-            }}
-          >
-            امروز
-          </button>
-
-          <div style={{ display: 'flex', gap: 5 }}>
-            <button className="icon-btn" onClick={() => shiftDays(30)} title="ماه بعد">
-              <ChevronLeft size={15} />
-            </button>
-            <button className="icon-btn" onClick={() => shiftDays(365)} title="سال بعد">
-              <ChevronsLeft size={15} />
-            </button>
-          </div>
+          <Button
+            variant="glass"
+            size="md"
+            icon={<ChevronLeft size={16} strokeWidth={1.5} />}
+            aria-label="ماه بعد"
+            onClick={() => shiftMonth(1)}
+          />
         </div>
 
-        <div className="cal-grid">
-          {daysGrid.map((d) => {
-            const key = toLocalDayKey(d);
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4, textAlign: 'center' }}>
+          {WEEKDAYS_SHORT.map((w) => (
+            <span key={w} style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', paddingBottom: 4 }}>
+              {w}
+            </span>
+          ))}
+          {monthDays.map((cell, idx) => {
+            if (!cell.date) return <div key={`empty_${idx}`} />;
+            const key = toLocalDayKey(cell.date);
             const isSelected = key === selectedKey;
             const isToday = key === todayKey;
             const count = tasksByDay.get(key) ?? 0;
@@ -149,62 +157,100 @@ export function CalendarPage() {
             return (
               <button
                 key={key}
-                className={`cal-day-cell ${isSelected ? 'selected' : ''} ${isToday ? 'today' : ''}`}
+                type="button"
                 onClick={() => {
                   soundEngine.tap();
-                  setSelectedDate(d);
+                  setSelectedDate(cell.date!);
+                }}
+                style={{
+                  height: 44,
+                  borderRadius: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 2,
+                  cursor: 'pointer',
+                  background: isSelected
+                    ? 'var(--accent-primary-muted)'
+                    : isToday
+                      ? 'rgba(212,175,55,0.12)'
+                      : 'rgba(255,255,255,0.03)',
+                  border: isSelected
+                    ? '1px solid rgba(16,185,129,0.5)'
+                    : isToday
+                      ? '1px solid var(--luxury-gold-border)'
+                      : '1px solid transparent',
                 }}
               >
-                {isSelected && (
-                  <motion.span
-                    layoutId="cal-liquid-day-pill"
-                    className="cal-day-morph-pill"
-                    transition={{ type: 'spring', stiffness: 450, damping: 30 }}
-                  />
+                <span style={{ fontSize: '0.84rem', fontWeight: isSelected || isToday ? 800 : 500 }}>
+                  {cell.jd}
+                </span>
+                {count > 0 && (
+                  <span style={{ width: 5, height: 5, borderRadius: 9999, background: 'var(--accent-primary)' }} />
                 )}
-                <span className="cal-weekday">{getJalaliWeekdayShort(d)}</span>
-                <span className="cal-daynum">{getJalaliDayNumber(d)}</span>
-                {count > 0 && <span className="cal-dot" />}
               </button>
             );
           })}
         </div>
-      </motion.section>
+      </Glass>
 
-      <motion.form variants={itemVars} className="surface-card" onSubmit={handleScheduleForDay}>
-        <div className="quick-add-row">
-          <input
-            className="quick-input"
-            placeholder="برنامه‌ریزی تسک برای این روز..."
-            value={newTitle}
-            onChange={(e) => setNewTitle(e.target.value)}
-          />
-          <button type="submit" className="quick-submit">
-            <Plus size={20} />
-          </button>
+      {overduePlan.length > 0 && (
+        <div className="obsidian-card-gold" style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <AlertTriangle size={16} strokeWidth={1.5} color="var(--luxury-gold)" />
+            <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+              {overduePlan.length} کار عقب‌افتاده داری
+            </span>
+          </div>
+          <Button
+            variant="glass"
+            size="sm"
+            icon={<Sparkles size={13} strokeWidth={1.5} />}
+            onClick={() => void handleAutoReschedule()}
+          >
+            چینش هوشمند
+          </Button>
         </div>
-      </motion.form>
+      )}
 
-      <motion.section variants={itemVars} className="task-list">
-        {selectedDayTasks.length === 0 ? (
-          <div className="empty-box surface-card">
-            برای این روز هنوز تسک زمان‌بندی‌شده‌ای ثبت نشده.
+      <form onSubmit={handleCreateForDay} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div style={{ flex: 1 }}>
+          <Input
+            size="lg"
+            placeholder={`ماموریت برای ${selectedJ.jd} ${JALALI_MONTHS[selectedJ.jm - 1]}...`}
+            value={newTitle}
+            onValueChange={setNewTitle}
+          />
+        </div>
+        <Button
+          type="submit"
+          variant="filled"
+          size="lg"
+          icon={<Plus size={18} strokeWidth={1.5} />}
+          aria-label="افزودن به تقویم"
+        />
+      </form>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {dayTasks.length === 0 ? (
+          <div className="obsidian-card" style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
+            برای این روز ماموریتی ثبت نشده است.
           </div>
         ) : (
-          selectedDayTasks.map((task) => (
+          dayTasks.map((t) => (
             <TaskCard
-              key={task.id}
-              task={task}
+              key={t.id}
+              task={t}
+              onOpenDetail={() => {}}
               onComplete={completeTask}
               onReopen={reopenTask}
-              onBlock={(t) =>
-                void setTaskBlocked(t.id, 'WAITING', { reason: 'تأخیر در برنامه روزانه' })
-              }
+              onBlock={(task) => void setTaskBlocked(task.id, 'WAITING', { reason: 'تأخیر' })}
               onDelete={deleteTask}
             />
           ))
         )}
-      </motion.section>
-    </motion.div>
+      </div>
+    </div>
   );
 }

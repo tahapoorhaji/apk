@@ -17,6 +17,7 @@ export interface AiBrainConfig {
 export interface UserSettings {
   hapticsEnabled: boolean;
   reducedAnimations: boolean;
+  liquidGlassRefraction: boolean;
   preferOfflineStt: boolean;
   sttMode: SttMode;
   instantMode: boolean;
@@ -31,6 +32,7 @@ export interface UserSettings {
 const DEFAULT_SETTINGS: UserSettings = {
   hapticsEnabled: true,
   reducedAnimations: false,
+  liquidGlassRefraction: true,
   preferOfflineStt: false,
   sttMode: 'auto',
   instantMode: false,

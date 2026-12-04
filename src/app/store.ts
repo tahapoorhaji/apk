@@ -26,6 +26,8 @@ export type NovaPage =
   | 'PROJECTS'
   | 'CALENDAR'
   | 'COMMS'
+  | 'MESSAGES'
+  | 'SOS'
   | 'CAPABILITIES'
   | 'MODELS'
   | 'SETTINGS';
