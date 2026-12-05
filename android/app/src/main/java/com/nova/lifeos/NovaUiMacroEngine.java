@@ -6,39 +6,72 @@ import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
- * Deterministic Cross-App UI Automation Macro Engine (Android Accessibility MCP).
+ * Priority Action Router + Deterministic Accessibility Macro State Machine.
+ * Priority: 1. Public API / ACTION_SEND / Deep Link -> 2. Accessibility Macro Fallback.
  */
 public final class NovaUiMacroEngine {
 
-    private static volatile boolean armed = false;
+    public enum MacroState {
+        IDLE, LAUNCHING, WAITING_FOR_WINDOW, OBSERVING, MATCHING, EXECUTING, VERIFYING, COMPLETED, ABORTED
+    }
+
+    private static volatile MacroState state = MacroState.IDLE;
     private static volatile String activeMacro = null;
     private static volatile String activeQuery = "";
+    private static volatile Set<String> expectedPackages = new HashSet<>();
     private static volatile int stepIndex = 0;
     private static volatile long armedUntilMs = 0L;
 
     private NovaUiMacroEngine() {}
 
     public static boolean isArmed() {
-        if (!armed) return false;
+        if (state == MacroState.IDLE || state == MacroState.COMPLETED || state == MacroState.ABORTED) {
+            return false;
+        }
         if (System.currentTimeMillis() > armedUntilMs) {
-            disarm();
+            disarm(MacroState.ABORTED);
             return false;
         }
         return true;
     }
 
     public static void disarm() {
-        armed = false;
+        disarm(MacroState.IDLE);
+    }
+
+    private static void disarm(MacroState endState) {
+        state = endState;
         activeMacro = null;
         activeQuery = "";
+        expectedPackages = new HashSet<>();
         stepIndex = 0;
         armedUntilMs = 0L;
     }
 
     public static MacroLaunchResult launchMacro(Context ctx, String macroName, String query) {
+        String q = query != null ? query.trim() : "";
+
+        // Priority 1: Public Android Intents (ACTION_SEND prompt delivery to AI apps when query is present)
+        if ("chatgpt".equals(macroName) && !q.isEmpty()) {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, q);
+            send.setPackage("com.openai.chatgpt");
+            send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (send.resolveActivity(ctx.getPackageManager()) != null) {
+                try {
+                    ctx.startActivity(send);
+                    return new MacroLaunchResult(true, false, "متن سوال مستقیم به ChatGPT ارسال شد.");
+                } catch (Throwable ignored) {}
+            }
+        }
+
         if (!NovaAccessibilityService.isServiceConnected()) {
             return new MacroLaunchResult(false, true, "سرویس دسترسی‌پذیری NOVA فعال نیست.");
         }
@@ -46,7 +79,7 @@ public final class NovaUiMacroEngine {
         String[] candidatePackages;
         switch (macroName) {
             case "chatgpt":
-                candidatePackages = new String[]{"com.openai.chatgpt"};
+                candidatePackages = new String[]{"com.openai.chatgpt", "com.google.android.apps.bard", "com.anthropic.claude"};
                 break;
             case "duolingo":
                 candidatePackages = new String[]{"com.duolingo"};
@@ -82,10 +115,11 @@ public final class NovaUiMacroEngine {
         }
 
         activeMacro = macroName;
-        activeQuery = query != null ? query.trim() : "";
+        activeQuery = q;
+        expectedPackages = new HashSet<>(Arrays.asList(candidatePackages));
         stepIndex = 0;
-        armedUntilMs = System.currentTimeMillis() + 11_000L;
-        armed = true;
+        armedUntilMs = System.currentTimeMillis() + 12_000L;
+        state = MacroState.WAITING_FOR_WINDOW;
 
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         ctx.startActivity(launchIntent);
@@ -96,6 +130,13 @@ public final class NovaUiMacroEngine {
     public static void onWindowStateOrContentChanged(AccessibilityNodeInfo root) {
         if (!isArmed() || root == null || activeMacro == null) return;
 
+        CharSequence pkgCs = root.getPackageName();
+        String pkg = pkgCs != null ? pkgCs.toString() : "";
+        if (!expectedPackages.isEmpty() && !expectedPackages.contains(pkg)) {
+            return;
+        }
+
+        state = MacroState.OBSERVING;
         switch (activeMacro) {
             case "chatgpt":
                 runChatGptMacro(root);
@@ -108,58 +149,66 @@ public final class NovaUiMacroEngine {
                 runSearchMacro(root);
                 break;
             default:
-                disarm();
+                disarm(MacroState.ABORTED);
                 break;
         }
     }
 
     private static void runChatGptMacro(AccessibilityNodeInfo root) {
         if (activeQuery.isEmpty()) {
-            disarm();
+            disarm(MacroState.COMPLETED);
             return;
         }
+        state = MacroState.MATCHING;
         if (stepIndex == 0) {
             AccessibilityNodeInfo input = findEditableNode(root);
-            if (input != null) {
+            if (input != null && input.isVisibleToUser() && input.isEnabled()) {
+                state = MacroState.EXECUTING;
                 Bundle args = new Bundle();
                 args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, activeQuery);
-                input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
-                stepIndex = 1;
+                if (input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    stepIndex = 1;
+                    state = MacroState.VERIFYING;
+                }
             }
         } else if (stepIndex == 1) {
+            state = MacroState.EXECUTING;
             if (clickAny(root, new String[]{"Send", "Send message", "ارسال"})) {
-                disarm();
+                disarm(MacroState.COMPLETED);
             }
         }
     }
 
     private static void runDuolingoMacro(AccessibilityNodeInfo root) {
+        state = MacroState.EXECUTING;
         if (clickAny(root, new String[]{"Start", "Continue", "Practice", "شروع", "ادامه", "تمرین"})) {
-            disarm();
+            disarm(MacroState.COMPLETED);
         }
     }
 
     private static void runSearchMacro(AccessibilityNodeInfo root) {
         if (activeQuery.isEmpty()) {
-            disarm();
+            disarm(MacroState.COMPLETED);
             return;
         }
-        if (stepIndex == 0) {
-            AccessibilityNodeInfo input = findEditableNode(root);
-            if (input != null) {
-                Bundle args = new Bundle();
-                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, activeQuery);
-                input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
-                disarm();
-            } else {
-                clickAny(root, new String[]{"Search", "جستجو", "Search files", "Search photos"});
+        state = MacroState.MATCHING;
+        AccessibilityNodeInfo input = findEditableNode(root);
+        if (input != null && input.isVisibleToUser() && input.isEnabled()) {
+            state = MacroState.EXECUTING;
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, activeQuery);
+            if (input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                disarm(MacroState.COMPLETED);
             }
+        } else {
+            clickAny(root, new String[]{"Search", "جستجو", "Search files", "Search photos"});
         }
     }
 
     private static AccessibilityNodeInfo findEditableNode(AccessibilityNodeInfo node) {
         if (node == null) return null;
-        if (node.isEditable() || "android.widget.EditText".equals(String.valueOf(node.getClassName()))) {
+        if ((node.isEditable() || "android.widget.EditText".equals(String.valueOf(node.getClassName())))
+            && node.isVisibleToUser() && node.isEnabled()) {
             return node;
         }
         for (int i = 0; i < node.getChildCount(); i++) {
@@ -177,7 +226,7 @@ public final class NovaUiMacroEngine {
             List<AccessibilityNodeInfo> byText = root.findAccessibilityNodeInfosByText(label);
             if (byText != null) {
                 for (AccessibilityNodeInfo n : byText) {
-                    if (clickSelfOrParent(n)) return true;
+                    if (n != null && n.isVisibleToUser() && clickSelfOrParent(n)) return true;
                 }
             }
             if (clickByContentDescription(root, label)) return true;
@@ -186,7 +235,7 @@ public final class NovaUiMacroEngine {
     }
 
     private static boolean clickByContentDescription(AccessibilityNodeInfo node, String label) {
-        if (node == null) return false;
+        if (node == null || !node.isVisibleToUser()) return false;
         CharSequence desc = node.getContentDescription();
         if (desc != null && desc.toString().toLowerCase().contains(label.toLowerCase())) {
             if (clickSelfOrParent(node)) return true;
@@ -200,7 +249,7 @@ public final class NovaUiMacroEngine {
     private static boolean clickSelfOrParent(AccessibilityNodeInfo node) {
         AccessibilityNodeInfo cur = node;
         while (cur != null) {
-            if (cur.isClickable()) {
+            if (cur.isClickable() && cur.isVisibleToUser() && cur.isEnabled()) {
                 return cur.performAction(AccessibilityNodeInfo.ACTION_CLICK);
             }
             cur = cur.getParent();

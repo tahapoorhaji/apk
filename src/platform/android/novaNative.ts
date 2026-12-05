@@ -55,6 +55,24 @@ export interface CallContactResult {
   candidates?: ContactCandidate[];
 }
 
+export interface DiscoveredMessenger {
+  id: string;
+  packageName: string;
+  label: string;
+  appVersion: string;
+  status: 'verified' | 'available' | 'declared';
+  requiresConfirmation?: boolean;
+}
+
+export interface DiscoveredCapabilities {
+  scannedAt: number;
+  messengers: DiscoveredMessenger[];
+  aiApps: Array<{ id: string; packageName: string; label: string; appVersion: string; status: string }>;
+  mediaServices: Array<{ packageName: string; label: string; status: string }>;
+  verifiedLinks: Array<{ url: string; status: string }>;
+  shortcuts: Array<{ packageName: string; id: string; label: string }>;
+}
+
 export interface ModelPackageInfo {
   id: string;
   type: 'stt' | 'tts';
@@ -213,6 +231,9 @@ export interface NovaNativePlugin {
   setTimer(options: { seconds: number; message?: string }): Promise<void>;
   addCalendarEvent(options: { title: string; startMs: number }): Promise<{ launched: boolean }>;
   runUiMacro(options: { macroName: string; query?: string }): Promise<{ ok: boolean; message?: string; needsAccessibility?: boolean }>;
+  discoverDeviceCapabilities(options?: { forceRefresh?: boolean }): Promise<DiscoveredCapabilities>;
+  launchAppShortcut(options: { packageName: string; shortcutId: string }): Promise<{ ok: boolean }>;
+  findContactAppActions(options: { name: string; number: string }): Promise<{ videoApp: string | null }>;
   getModelPackagesStatus(): Promise<ModelPackagesStatus>;
   selectModelPackage(options: { type: 'stt' | 'tts'; modelId: string }): Promise<{ ok: boolean; message?: string }>;
   downloadModelPackage(options: { type: 'stt' | 'tts'; modelId: string }): Promise<{ success: boolean; message: string }>;
@@ -311,6 +332,31 @@ export const novaNative = {
   }): Promise<{ ok: boolean; message?: string; needsAccessibility?: boolean }> {
     if (!isAndroidNative()) return { ok: false, message: 'فقط روی اندروید در دسترس است.' };
     return NovaNative.runUiMacro(options);
+  },
+
+  async discoverDeviceCapabilities(forceRefresh = false): Promise<DiscoveredCapabilities> {
+    if (!isAndroidNative()) {
+      return {
+        scannedAt: Date.now(),
+        messengers: [],
+        aiApps: [],
+        mediaServices: [],
+        verifiedLinks: [],
+        shortcuts: [],
+      };
+    }
+    return NovaNative.discoverDeviceCapabilities({ forceRefresh });
+  },
+
+  async launchAppShortcut(packageName: string, shortcutId: string): Promise<boolean> {
+    if (!isAndroidNative()) return false;
+    const res = await NovaNative.launchAppShortcut({ packageName, shortcutId });
+    return Boolean(res?.ok);
+  },
+
+  async findContactAppActions(name: string, number: string): Promise<{ videoApp: string | null }> {
+    if (!isAndroidNative()) return { videoApp: null };
+    return NovaNative.findContactAppActions({ name, number });
   },
 
   async getModelPackagesStatus(): Promise<ModelPackagesStatus> {

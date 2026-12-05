@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
-import { Button, Glass, Input, SegmentedControl, Select } from 'glisse';
+import { useEffect, useMemo, useState } from 'react';
+import { Button, Glass, Input } from 'glisse';
 import { Send } from 'lucide-react';
 import { toast } from 'sonner';
-import { novaNative, type SocialAppType } from '../../../platform/android/novaNative';
+import { novaNative, type DiscoveredMessenger, type SocialAppType } from '../../../platform/android/novaNative';
 import { useNovaStore } from '../../../app/store';
+import { NovaSegmentedControl } from '../../../design-system/components/NovaSegmentedControl';
+import { NovaMenuSelect } from '../../../design-system/components/NovaMenuSelect';
 
-const MESSENGERS: Array<{ value: SocialAppType; label: string }> = [
+const FALLBACK_MESSENGERS: Array<{ value: SocialAppType; label: string }> = [
   { value: 'telegram', label: 'تلگرام' },
   { value: 'whatsapp', label: 'واتساپ' },
   { value: 'eitaa', label: 'ایتا' },
@@ -21,6 +23,7 @@ const MESSENGERS: Array<{ value: SocialAppType; label: string }> = [
 export function MessagesPage() {
   const { draftMessageRecipient, setDraftMessageRecipient } = useNovaStore();
   const [channel, setChannel] = useState<'sms' | 'app'>('sms');
+  const [discovered, setDiscovered] = useState<DiscoveredMessenger[]>([]);
   const [app, setApp] = useState<SocialAppType>('telegram');
   const [recipient, setRecipient] = useState('');
   const [body, setBody] = useState('');
@@ -32,6 +35,23 @@ export function MessagesPage() {
       setDraftMessageRecipient(null);
     }
   }, [draftMessageRecipient, setDraftMessageRecipient]);
+
+  useEffect(() => {
+    if (!novaNative.isAvailable()) return;
+    void novaNative.discoverDeviceCapabilities().then((caps) => {
+      if (caps.messengers && caps.messengers.length > 0) {
+        setDiscovered(caps.messengers);
+        setApp(caps.messengers[0].id as SocialAppType);
+      }
+    });
+  }, []);
+
+  const messengerOptions = useMemo(() => {
+    if (discovered.length > 0) {
+      return discovered.map((m) => ({ value: m.id, label: m.label }));
+    }
+    return FALLBACK_MESSENGERS;
+  }, [discovered]);
 
   const handleSend = async () => {
     if (!body.trim()) {
@@ -59,7 +79,7 @@ export function MessagesPage() {
       } else {
         if (novaNative.isAvailable()) {
           await novaNative.sendAppMessage(app, recipient.trim(), body.trim());
-          toast.success(`پیام در ${MESSENGERS.find((m) => m.value === app)?.label ?? app} آماده شد.`);
+          toast.success(`پیام در ${messengerOptions.find((m) => m.value === app)?.label ?? app} آماده شد.`);
         } else {
           toast('ارسال پیام از طریق پیام‌رسان‌ها فقط در نسخه اندروید فعال است.');
         }
@@ -71,27 +91,28 @@ export function MessagesPage() {
 
   return (
     <div className="nova-page-shell nova-pan-y">
-      <SegmentedControl
+      <NovaSegmentedControl
         aria-label="کانال ارسال پیام"
         size="lg"
         value={channel}
         onValueChange={(v) => setChannel(v as 'sms' | 'app')}
         items={[
-          { value: 'sms', label: 'پیامک مستقیم (SMS)' },
-          { value: 'app', label: 'پیام‌رسان‌ها' },
+          { value: 'sms', label: 'پیامک' },
+          { value: 'app', label: 'پیام‌رسان' },
         ]}
       />
 
       <Glass variant="regular" style={{ borderRadius: 24, padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
         {channel === 'app' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>انتخاب پیام‌رسان</span>
-            <Select
+            <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+              {discovered.length > 0 ? `پیام‌رسان‌های نصب‌شده (${discovered.length})` : 'انتخاب پیام‌رسان'}
+            </span>
+            <NovaMenuSelect
               aria-label="انتخاب پیام‌رسان"
-              size="lg"
               value={app}
               onValueChange={(v) => setApp(v as SocialAppType)}
-              items={MESSENGERS}
+              items={messengerOptions}
             />
           </div>
         )}

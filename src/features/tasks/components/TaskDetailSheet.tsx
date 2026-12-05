@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { Button, Checkbox, Dialog, Input, SegmentedControl, Sheet } from 'glisse';
+import { Button, Checkbox, Dialog, Input, Sheet } from 'glisse';
+import { NovaSegmentedControl } from '../../../design-system/components/NovaSegmentedControl';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import type { Task, TaskPriority } from '../../../domain/entities/Task';
 import { useNovaStore } from '../../../app/store';
@@ -66,7 +67,7 @@ export function TaskDetailSheet({ task, subtasks, onClose }: TaskDetailSheetProp
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}>اولویت</span>
-            <SegmentedControl
+            <NovaSegmentedControl
               aria-label="اولویت"
               size="md"
               value={priority}

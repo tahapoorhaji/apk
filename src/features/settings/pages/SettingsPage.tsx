@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Dialog, Glass, Input, Progress, SegmentedControl, Select, Slider, Switch } from 'glisse';
+import { Button, Dialog, Glass, Input, Progress, Slider, Switch } from 'glisse';
+import { NovaSegmentedControl } from '../../../design-system/components/NovaSegmentedControl';
+import { NovaMenuSelect } from '../../../design-system/components/NovaMenuSelect';
 import {
   Brain,
   CheckCircle2,
@@ -170,15 +172,15 @@ export function SettingsPage({ initialSection = 'general' }: SettingsPageProps) 
 
   return (
     <div className="nova-page-shell nova-pan-y">
-      <SegmentedControl
+      <NovaSegmentedControl
         aria-label="بخش‌های تنظیمات"
         size="lg"
         value={section}
         onValueChange={(v) => setSection(v as 'general' | 'ai' | 'models')}
         items={[
-          { value: 'general', label: 'عمومی و شیشه' },
-          { value: 'ai', label: 'مغز هوش مصنوعی' },
-          { value: 'models', label: 'مدل‌های آفلاین' },
+          { value: 'general', label: 'عمومی' },
+          { value: 'ai', label: 'هوش' },
+          { value: 'models', label: 'مدل‌ها' },
         ]}
       />
 
@@ -225,14 +227,14 @@ export function SettingsPage({ initialSection = 'general' }: SettingsPageProps) 
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
               <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>موتور تشخیص گفتار (STT)</span>
-              <SegmentedControl
+              <NovaSegmentedControl
                 aria-label="انتخاب موتور STT"
                 size="md"
                 value={settings.sttMode}
                 onValueChange={(v) => updateField('sttMode', v as SttMode)}
                 items={[
-                  { value: 'auto', label: 'هوشمند (هیبریدی)' },
-                  { value: 'vosk', label: '۱۰۰٪ آفلاین (Vosk)' },
+                  { value: 'auto', label: 'هیبریدی' },
+                  { value: 'vosk', label: 'آفلاین' },
                 ]}
               />
             </div>
@@ -374,9 +376,8 @@ export function SettingsPage({ initialSection = 'general' }: SettingsPageProps) 
               <span style={{ fontWeight: 800, fontSize: '0.94rem' }}>پیکربندی مغز هوش مصنوعی</span>
             </div>
 
-            <Select
+            <NovaMenuSelect
               aria-label="ارائه‌دهنده هوش مصنوعی"
-              size="lg"
               value={settings.aiBrain.provider}
               onValueChange={(v) =>
                 updateField('aiBrain', {

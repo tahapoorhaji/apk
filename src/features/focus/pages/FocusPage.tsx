@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Glass, SegmentedControl, Select, Stepper } from 'glisse';
+import { Button, Glass, Stepper } from 'glisse';
+import { NovaSegmentedControl } from '../../../design-system/components/NovaSegmentedControl';
+import { NovaMenuSelect } from '../../../design-system/components/NovaMenuSelect';
 import { CheckCircle2, Pause, Play, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
 import { useNovaStore } from '../../../app/store';
@@ -109,7 +111,7 @@ export function FocusPage() {
           </div>
         </div>
 
-        <SegmentedControl
+        <NovaSegmentedControl
           aria-label="مدت زمان فوکوس"
           size="md"
           value={PRESETS.some((p) => Number(p.value) === minutes) ? String(minutes) : null}
@@ -161,9 +163,8 @@ export function FocusPage() {
             </span>
           ) : (
             <>
-              <Select
+              <NovaMenuSelect
                 aria-label="انتخاب ماموریت فوکوس"
-                size="lg"
                 value={effectiveTaskId}
                 onValueChange={setSelectedTaskId}
                 items={activeTasks.map((t) => ({ value: t.id, label: t.title }))}

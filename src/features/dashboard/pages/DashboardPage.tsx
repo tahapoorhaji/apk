@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Progress, SearchField, SegmentedControl } from 'glisse';
+import { Progress, SearchField } from 'glisse';
+import { NovaSegmentedControl } from '../../../design-system/components/NovaSegmentedControl';
 import { Flame } from 'lucide-react';
 import { useNovaStore, type TaskFilterTab } from '../../../app/store';
 import type { Task } from '../../../domain/entities/Task';
@@ -134,7 +135,7 @@ export function DashboardPage() {
         onValueChange={setMissionSearchQuery}
       />
 
-      <SegmentedControl
+      <NovaSegmentedControl
         aria-label="فیلتر ماموریت‌ها"
         size="lg"
         value={activeTab}

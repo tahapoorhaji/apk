@@ -1,14 +1,17 @@
-import { useMemo, useState } from 'react';
-import { Button, SearchField, SegmentedControl } from 'glisse';
-import { Brain, Calendar, Globe, Phone, Play, Sliders, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, SearchField } from 'glisse';
+import { Brain, Cpu, Globe, Phone, Play, RefreshCw, Sliders, Sparkles } from 'lucide-react';
+import { toast } from 'sonner';
 import { SquircleCard } from '../../../design-system/components/SquircleCard';
+import { NovaSegmentedControl } from '../../../design-system/components/NovaSegmentedControl';
+import { novaNative, type DiscoveredCapabilities } from '../../../platform/android/novaNative';
 
 interface CapabilitiesPageProps {
   onOpenDrawer?: () => void;
   onTestCommand: (cmd: string) => void;
 }
 
-type CapCategory = 'all' | 'comms' | 'device' | 'web' | 'life';
+type CapCategory = 'all' | 'comms' | 'device' | 'ai';
 
 const CAPABILITY_GROUPS: Array<{
   category: Exclude<CapCategory, 'all'>;
@@ -30,40 +33,27 @@ const CAPABILITY_GROUPS: Array<{
   },
   {
     category: 'device',
-    title: 'کنترل گوشی، مدیا و ماکروهای اپ',
+    title: 'کنترل گوشی، مدیا و ماکروها',
     icon: Sliders,
     items: [
       { label: 'پخش موزیک و کنترل پلیر', cmd: 'موزیک پلی کن' },
       { label: 'کنترل مستقیم صدا', cmd: 'صدا رو کم کن' },
       { label: 'بلوتوث و وای‌فای خودکار', cmd: 'بلوتوث رو روشن کن' },
       { label: 'اسکرین‌شات و قفل صفحه', cmd: 'اسکرین‌شات بگیر' },
-      { label: 'ماکروی پرسش از ChatGPT', cmd: 'تو ChatGPT بپرس بهترین کتاب پایتون چیه' },
       { label: 'ماکروی تمرین Duolingo', cmd: 'تمرین دولینگو رو شروع کن' },
     ],
   },
   {
-    category: 'web',
-    title: 'بازارها، مسیریابی، قیمت و دانش',
+    category: 'ai',
+    title: 'هوش، بازارها، مسیریابی و برنامه',
     icon: Globe,
     items: [
-      { label: 'جستجو در دیوار', cmd: 'تو دیوار دنبال آیفون ۱۳ بگرد' },
-      { label: 'مقایسه قیمت در ترب و دیجیکالا', cmd: 'قیمت گوشی در ترب' },
+      { label: 'پرسش مستقیم از ChatGPT', cmd: 'تو ChatGPT بپرس بهترین کتاب پایتون چیه' },
+      { label: 'جستجو در دیوار و ترب', cmd: 'تو دیوار دنبال آیفون ۱۳ بگرد' },
       { label: 'مسیریابی گوگل مپس', cmd: 'مسیر به میدان آزادی با گوگل مپس' },
       { label: 'قیمت لحظه‌ای کریپتو و طلا', cmd: 'قیمت بیت کوین چنده' },
       { label: 'خلاصه ویکی‌پدیای فارسی', cmd: 'ابوعلی سینا کی بود؟' },
-      { label: 'آب‌وهوای زنده', cmd: 'آب و هوا چطوره؟' },
-    ],
-  },
-  {
-    category: 'life',
-    title: 'کارها، فوکوس، تقویم و حافظه',
-    icon: Calendar,
-    items: [
-      { label: 'ثبت یادآور هوشمند', cmd: 'فردا ساعت ۱۰ صبح زنگ بزنم به بانک یادم بنداز' },
-      { label: 'تایمر فوکوس', cmd: 'تایمر ۲۵ دقیقه بذار' },
-      { label: 'گزارش امروز', cmd: 'برنامه امروز چیه؟' },
-      { label: 'ذخیره در حافظه شخصی', cmd: 'یادت بمونه رمز وای‌فای خونه ۱۲۳۴ هست' },
-      { label: 'روتین شب بخیر / مطالعه', cmd: 'حالت مطالعه' },
+      { label: 'ثبت یادآور و فوکوس', cmd: 'فردا ساعت ۱۰ صبح زنگ بزنم به بانک یادم بنداز' },
     ],
   },
 ];
@@ -71,6 +61,23 @@ const CAPABILITY_GROUPS: Array<{
 export function CapabilitiesPage({ onTestCommand }: CapabilitiesPageProps) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<CapCategory>('all');
+  const [caps, setCaps] = useState<DiscoveredCapabilities | null>(null);
+  const [scanning, setScanning] = useState(false);
+
+  const runScan = useCallback(async (force = false) => {
+    setScanning(true);
+    try {
+      const res = await novaNative.discoverDeviceCapabilities(force);
+      setCaps(res);
+      if (force) toast.success('اسکن قابلیت‌های گوشی انجام شد.');
+    } finally {
+      setScanning(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void runScan(false);
+  }, [runScan]);
 
   const filteredGroups = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -86,6 +93,54 @@ export function CapabilitiesPage({ onTestCommand }: CapabilitiesPageProps) {
 
   return (
     <div className="nova-page-shell nova-pan-y">
+      {/* Auto-Discovered Device Capabilities */}
+      <SquircleCard gold style={{ padding: 14 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <Cpu size={16} strokeWidth={1.5} color="var(--luxury-gold)" />
+              <strong style={{ fontSize: '0.88rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                قابلیت‌های کشف‌شدهٔ این گوشی
+              </strong>
+            </div>
+            <Button
+              variant="glass"
+              size="sm"
+              loading={scanning}
+              icon={<RefreshCw size={13} strokeWidth={1.5} />}
+              onClick={() => void runScan(true)}
+            >
+              اسکن مجدد
+            </Button>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            <span className="nova-badge">
+              پیام‌رسان: {caps?.messengers.length ?? 0}
+            </span>
+            <span className="nova-badge gold">
+              اپ هوشمند: {caps?.aiApps.length ?? 0}
+            </span>
+            <span className="nova-badge">
+              میانبر: {caps?.shortcuts.length ?? 0}
+            </span>
+            <span className="nova-badge">
+              سرویس مدیا: {caps?.mediaServices.length ?? 0}
+            </span>
+          </div>
+
+          {caps && caps.messengers.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+              {caps.messengers.map((m) => (
+                <span key={m.packageName} className="nova-badge" style={{ fontSize: '0.7rem' }}>
+                  {m.label}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </SquircleCard>
+
       <SearchField
         aria-label="جستجو در قابلیت‌ها"
         size="lg"
@@ -94,7 +149,7 @@ export function CapabilitiesPage({ onTestCommand }: CapabilitiesPageProps) {
         onValueChange={setSearch}
       />
 
-      <SegmentedControl
+      <NovaSegmentedControl
         aria-label="دسته‌بندی قابلیت‌ها"
         size="md"
         value={category}
@@ -102,9 +157,8 @@ export function CapabilitiesPage({ onTestCommand }: CapabilitiesPageProps) {
         items={[
           { value: 'all', label: 'همه' },
           { value: 'comms', label: 'ارتباط' },
-          { value: 'device', label: 'گوشی' },
-          { value: 'web', label: 'وب و بازار' },
-          { value: 'life', label: 'برنامه' },
+          { value: 'device', label: 'دستگاه' },
+          { value: 'ai', label: 'هوش' },
         ]}
       />
 
@@ -141,17 +195,18 @@ export function CapabilitiesPage({ onTestCommand }: CapabilitiesPageProps) {
                         border: '1px solid var(--border-subtle)',
                       }}
                     >
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                        <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>{item.label}</span>
-                        <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>«{item.cmd}»</span>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
+                        <span style={{ fontSize: '0.84rem', fontWeight: 700, overflowWrap: 'anywhere' }}>{item.label}</span>
+                        <span style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>«{item.cmd}»</span>
                       </div>
                       <Button
                         variant="glass"
                         size="sm"
                         icon={<Play size={12} strokeWidth={1.5} />}
                         onClick={() => onTestCommand(item.cmd)}
+                        style={{ flexShrink: 0 }}
                       >
-                        امتحان کن
+                        تست
                       </Button>
                     </div>
                   ))}
@@ -164,7 +219,7 @@ export function CapabilitiesPage({ onTestCommand }: CapabilitiesPageProps) {
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, color: 'var(--text-muted)', fontSize: '0.74rem' }}>
         <Brain size={14} strokeWidth={1.5} />
-        <span>تمام دستورات هم به صورت صوتی و هم متنی در چت نوا قابل اجرا هستند.</span>
+        <span>تمام دستورات به صورت صوتی و متنی در چت نوا قابل اجرا هستند.</span>
       </div>
     </div>
   );

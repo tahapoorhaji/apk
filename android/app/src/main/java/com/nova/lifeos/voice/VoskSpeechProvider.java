@@ -21,9 +21,8 @@ import java.util.concurrent.Executors;
 public class VoskSpeechProvider implements SpeechRecognitionProvider {
 
     private static final int SAMPLE_RATE = 16000;
-    private static final long AUTO_FINALIZE_SILENCE_MS = 1500L;
-    private static final long RMS_SILENCE_MS = 1300L;
-    private static final long NO_SPEECH_TIMEOUT_MS = 6500L;
+    private static final long AUTO_FINALIZE_SILENCE_MS = 1600L;
+    private static final long NO_SPEECH_TIMEOUT_MS = 7000L;
     private static final long MAX_UTTERANCE_MS = 20000L;
 
     private final Context context;
@@ -32,15 +31,16 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
 
     private static volatile Model cachedModel;
     private static final Object MODEL_LOCK = new Object();
+    public static volatile String lastNativeError = "";
 
     private volatile boolean active = false;
+    private volatile boolean stopRequested = false;
+    private volatile boolean cancelRequested = false;
     private volatile boolean hasDetectedSpeech = false;
     private volatile long sessionStartMs = 0L;
     private volatile long lastPartialChangeMs = 0L;
-    private volatile long lastRmsAboveFloorMs = 0L;
     private volatile String lastPartialText = "";
-    private Recognizer activeRecognizer;
-    private Listener activeListener;
+    private volatile Listener activeListener;
 
     private final Runnable endpointWatchdog = new Runnable() {
         @Override
@@ -48,37 +48,22 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
             if (!active) return;
             long now = System.currentTimeMillis();
             if (now - sessionStartMs >= MAX_UTTERANCE_MS) {
-                if (hasDetectedSpeech && !lastPartialText.isEmpty()) {
-                    finalizeNow();
-                } else {
-                    Listener l = activeListener;
-                    stopInternal();
-                    if (l != null) {
-                        l.onError(-4, "زمان ضبط به پایان رسید");
-                        l.onState("ended");
-                    }
-                }
+                stopRequested = true;
                 return;
             }
             if (hasDetectedSpeech) {
-                boolean partialStale = (now - lastPartialChangeMs >= AUTO_FINALIZE_SILENCE_MS);
-                boolean rmsSilent = (now - lastRmsAboveFloorMs >= RMS_SILENCE_MS) && !lastPartialText.isEmpty();
-                if (partialStale || rmsSilent) {
-                    finalizeNow();
+                if (now - lastPartialChangeMs >= AUTO_FINALIZE_SILENCE_MS) {
+                    stopRequested = true;
                     return;
                 }
             } else {
                 if (now - sessionStartMs >= NO_SPEECH_TIMEOUT_MS) {
-                    Listener l = activeListener;
-                    stopInternal();
-                    if (l != null) {
-                        l.onError(-4, "صدایی شنیده نشد، دوباره امتحان کن");
-                        l.onState("ended");
-                    }
+                    cancelRequested = true;
+                    stopRequested = true;
                     return;
                 }
             }
-            mainHandler.postDelayed(this, 200L);
+            mainHandler.postDelayed(this, 180L);
         }
     };
 
@@ -98,7 +83,9 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                 if (cachedModel == null && VoskModelManager.isModelInstalled(context)) {
                     try {
                         cachedModel = new Model(VoskModelManager.getVoskModelDir(context).getAbsolutePath());
-                    } catch (Exception ignored) {}
+                    } catch (Throwable t) {
+                        recordError("warmUpModel", t);
+                    }
                 }
             }
         });
@@ -109,21 +96,36 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
             if (cachedModel != null) {
                 try {
                     cachedModel.close();
-                } catch (Exception ignored) {}
+                } catch (Throwable ignored) {}
                 cachedModel = null;
             }
         }
     }
 
+    private static void recordError(String where, Throwable t) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(where).append(": ").append(t.getClass().getSimpleName()).append(": ").append(t.getMessage());
+        StackTraceElement[] st = t.getStackTrace();
+        for (int i = 0; i < Math.min(3, st.length); i++) {
+            sb.append(" | ").append(st[i].getClassName()).append(".").append(st[i].getMethodName()).append(":").append(st[i].getLineNumber());
+        }
+        lastNativeError = sb.toString();
+    }
+
     @Override
     public void start(boolean preferOffline, Listener listener) {
-        stopInternal();
+        // Signal any previous session to stop cleanly on the single executor thread
+        stopRequested = true;
+        cancelRequested = true;
+        mainHandler.removeCallbacks(endpointWatchdog);
+
         active = true;
+        stopRequested = false;
+        cancelRequested = false;
         hasDetectedSpeech = false;
         lastPartialText = "";
         sessionStartMs = System.currentTimeMillis();
         lastPartialChangeMs = sessionStartMs;
-        lastRmsAboveFloorMs = sessionStartMs;
         activeListener = listener;
         listener.onState("ready");
 
@@ -137,6 +139,7 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
 
         executor.execute(() -> {
             AudioRecord record = null;
+            Recognizer recognizer = null;
             NoiseSuppressor ns = null;
             AutomaticGainControl agc = null;
             AcousticEchoCanceler aec = null;
@@ -147,9 +150,9 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                         cachedModel = new Model(modelDir.getAbsolutePath());
                     }
                 }
-                if (!active || cachedModel == null) return;
+                if (!active || stopRequested || cachedModel == null) return;
 
-                activeRecognizer = new Recognizer(cachedModel, (float) SAMPLE_RATE);
+                recognizer = new Recognizer(cachedModel, (float) SAMPLE_RATE);
 
                 int minBuf = AudioRecord.getMinBufferSize(
                     SAMPLE_RATE,
@@ -178,85 +181,126 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                 }
 
                 record.startRecording();
+                sessionStartMs = System.currentTimeMillis();
+                lastPartialChangeMs = sessionStartMs;
+
                 mainHandler.post(() -> {
-                    if (active && activeListener != null) {
-                        activeListener.onState("listening");
+                    Listener l = activeListener;
+                    if (active && !stopRequested && l != null) {
+                        l.onState("listening");
                         mainHandler.removeCallbacks(endpointWatchdog);
-                        mainHandler.postDelayed(endpointWatchdog, 220L);
+                        mainHandler.postDelayed(endpointWatchdog, 180L);
                     }
                 });
 
-                short[] buffer = new short[1600]; // 100ms chunks at 16kHz
+                short[] buffer = new short[1600]; // 100ms chunks
                 double ambientRmsSum = 0;
                 int ambientChunks = 0;
-                double adaptiveThreshold = 350.0;
+                double adaptiveThreshold = 420.0;
+                int sustainedVoiceChunks = 0;
+                String finalEmitted = "";
 
-                while (active) {
+                while (active && !stopRequested) {
                     int read = record.read(buffer, 0, buffer.length);
                     if (read <= 0) continue;
 
                     double rms = computeRms(buffer, read);
-                    if (ambientChunks < 3) {
+                    if (ambientChunks < 4) {
                         ambientRmsSum += rms;
                         ambientChunks++;
-                        if (ambientChunks == 3) {
-                            double floor = ambientRmsSum / 3.0;
-                            adaptiveThreshold = Math.max(floor * 2.1, 300.0);
+                        if (ambientChunks == 4) {
+                            double floor = ambientRmsSum / 4.0;
+                            adaptiveThreshold = Math.max(floor * 2.4, 380.0);
                         }
                     } else if (rms > adaptiveThreshold) {
-                        hasDetectedSpeech = true;
-                        lastRmsAboveFloorMs = System.currentTimeMillis();
+                        sustainedVoiceChunks++;
+                        if (sustainedVoiceChunks >= 3) {
+                            hasDetectedSpeech = true;
+                        }
+                    } else {
+                        sustainedVoiceChunks = 0;
                     }
 
-                    if (activeRecognizer == null) break;
-                    boolean isFinal = activeRecognizer.acceptWaveForm(buffer, read);
+                    boolean isFinal = recognizer.acceptWaveForm(buffer, read);
                     if (isFinal) {
-                        String txt = extractField(activeRecognizer.getResult(), "text");
+                        String txt = extractField(recognizer.getResult(), "text");
                         if (!txt.isEmpty()) {
-                            Listener l = activeListener;
-                            stopInternal();
-                            mainHandler.post(() -> {
-                                if (l != null) {
-                                    l.onResult(txt);
-                                    l.onState("ended");
-                                }
-                            });
+                            finalEmitted = txt;
                             break;
                         }
                     } else {
-                        String partial = extractField(activeRecognizer.getPartialResult(), "partial");
+                        String partial = extractField(recognizer.getPartialResult(), "partial");
                         if (!partial.isEmpty()) {
                             hasDetectedSpeech = true;
                             if (!partial.equals(lastPartialText)) {
                                 lastPartialText = partial;
                                 lastPartialChangeMs = System.currentTimeMillis();
                             }
+                            final String partialCopy = partial;
                             mainHandler.post(() -> {
-                                if (active && activeListener != null) activeListener.onPartial(partial);
+                                Listener l = activeListener;
+                                if (active && !stopRequested && l != null) {
+                                    l.onPartial(partialCopy);
+                                }
                             });
                         }
                     }
                 }
-            } catch (Throwable t) {
-                if (active) {
-                    Listener l = activeListener;
-                    stopInternal();
-                    mainHandler.post(() -> {
-                        if (l != null) {
-                            l.onError(-5, "خطا در تشخیص گفتار آفلاین");
-                            l.onState("ended");
-                        }
-                    });
+
+                // Flush final result STRICTLY on this same executor thread (zero JNI race!)
+                if (finalEmitted.isEmpty() && !cancelRequested) {
+                    try {
+                        finalEmitted = extractField(recognizer.getFinalResult(), "text");
+                    } catch (Throwable ignored) {}
+                    if (finalEmitted.isEmpty()) {
+                        finalEmitted = lastPartialText;
+                    }
                 }
+
+                final String resolved = finalEmitted.trim();
+                final boolean wasCancelled = cancelRequested;
+                final Listener l = activeListener;
+                active = false;
+                activeListener = null;
+
+                mainHandler.post(() -> {
+                    mainHandler.removeCallbacks(endpointWatchdog);
+                    if (l != null) {
+                        if (!resolved.isEmpty()) {
+                            l.onResult(resolved);
+                        } else if (wasCancelled || !hasDetectedSpeech) {
+                            l.onError(-4, "صدایی شنیده نشد، دوباره امتحان کن");
+                        }
+                        l.onState("ended");
+                    }
+                });
+            } catch (Throwable t) {
+                recordError("VoskSpeechProvider", t);
+                final Listener l = activeListener;
+                active = false;
+                activeListener = null;
+                mainHandler.post(() -> {
+                    mainHandler.removeCallbacks(endpointWatchdog);
+                    if (l != null) {
+                        l.onError(-5, "خطا در تشخیص گفتار آفلاین: " + t.getMessage());
+                        l.onState("ended");
+                    }
+                });
             } finally {
-                if (ns != null) try { ns.release(); } catch (Exception ignored) {}
-                if (agc != null) try { agc.release(); } catch (Exception ignored) {}
-                if (aec != null) try { aec.release(); } catch (Exception ignored) {}
+                mainHandler.removeCallbacks(endpointWatchdog);
+                if (recognizer != null) {
+                    try { recognizer.close(); } catch (Throwable ignored) {}
+                }
+                if (ns != null) try { ns.release(); } catch (Throwable ignored) {}
+                if (agc != null) try { agc.release(); } catch (Throwable ignored) {}
+                if (aec != null) try { aec.release(); } catch (Throwable ignored) {}
                 if (record != null) {
                     try {
                         record.stop();
+                    } catch (Throwable ignored) {}
+                    try {
                         record.release();
-                    } catch (Exception ignored) {}
+                    } catch (Throwable ignored) {}
                 }
             }
         });
@@ -283,7 +327,7 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                 rec.release();
             } catch (SecurityException se) {
                 throw se;
-            } catch (Exception ignored) {}
+            } catch (Throwable ignored) {}
         }
         return null;
     }
@@ -297,58 +341,19 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
         return Math.sqrt(sum / (double) Math.max(1, len));
     }
 
-    private void finalizeNow() {
-        if (!active) return;
-        String finalTxt = "";
-        try {
-            if (activeRecognizer != null) {
-                finalTxt = extractField(activeRecognizer.getFinalResult(), "text");
-            }
-        } catch (Exception ignored) {}
-        if (finalTxt.isEmpty()) {
-            finalTxt = lastPartialText;
-        }
-        final String resolved = finalTxt.trim();
-        Listener l = activeListener;
-        stopInternal();
-        mainHandler.post(() -> {
-            if (l != null) {
-                if (!resolved.isEmpty()) {
-                    l.onResult(resolved);
-                } else {
-                    l.onError(-4, "صدایی شنیده نشد، دوباره امتحان کن");
-                }
-                l.onState("ended");
-            }
-        });
-    }
-
     @Override
     public void stop() {
-        if (active && hasDetectedSpeech && !lastPartialText.isEmpty()) {
-            finalizeNow();
-        } else {
-            Listener l = activeListener;
-            stopInternal();
-            if (l != null) l.onState("ended");
-        }
-    }
-
-    private void stopInternal() {
-        active = false;
-        mainHandler.removeCallbacks(endpointWatchdog);
-        if (activeRecognizer != null) {
-            try {
-                activeRecognizer.reset();
-            } catch (Exception ignored) {}
-            activeRecognizer = null;
-        }
-        activeListener = null;
+        // Request stop; executor thread flushes getFinalResult() safely without JNI race
+        cancelRequested = false;
+        stopRequested = true;
     }
 
     @Override
     public void destroy() {
-        stopInternal();
+        cancelRequested = true;
+        stopRequested = true;
+        active = false;
+        mainHandler.removeCallbacks(endpointWatchdog);
         executor.shutdownNow();
     }
 
@@ -357,7 +362,7 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
         try {
             JSONObject obj = new JSONObject(json);
             return obj.optString(field, "").trim();
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return "";
         }
     }

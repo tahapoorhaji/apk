@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Button, Glass, Input, SegmentedControl } from 'glisse';
+import { Button, Glass, Input } from 'glisse';
+import { NovaSegmentedControl } from '../../../design-system/components/NovaSegmentedControl';
 import { Plus, X } from 'lucide-react';
 import type { TaskPriority } from '../../../domain/entities/Task';
 
@@ -87,7 +88,7 @@ export function QuickAddBar({ onAdd }: QuickAddBarProps) {
                 onClick={() => setExpanded(false)}
               />
             </div>
-            <SegmentedControl
+            <NovaSegmentedControl
               aria-label="اولویت ماموریت"
               size="sm"
               value={priority}

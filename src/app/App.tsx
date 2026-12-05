@@ -23,6 +23,7 @@ import {
   subscribeUserSettings,
 } from '../platform/settings/userSettings';
 import { pageSpring } from '../design-system/motion';
+import { motionPresets } from '../design-system/motion/presets';
 
 const PAGE_TITLES: Record<NovaPage, string> = {
   HUB: 'نوا',
@@ -160,7 +161,7 @@ export function App() {
   };
 
   return (
-    <MotionConfig reducedMotion={motionMode} transition={pageSpring}>
+    <MotionConfig reducedMotion="user" transition={motionPresets.iosSpring}>
       <NovaGlassBackdrop />
       <Toaster
         position="top-center"

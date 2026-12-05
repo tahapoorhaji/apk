@@ -41,6 +41,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
+import com.nova.lifeos.mcp.CapabilityDiscovery;
 import com.nova.lifeos.voice.AndroidSpeechProvider;
 import com.nova.lifeos.voice.AndroidTtsProvider;
 import com.nova.lifeos.voice.NovaAudioRouter;
@@ -165,12 +166,15 @@ public class NovaNativePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        if (audioRouter != null) audioRouter.releaseRouting();
-        if (musicPlayer != null) musicPlayer.releasePlayer();
-        if (voskProvider != null) voskProvider.destroy();
-        if (androidSpeechProvider != null) androidSpeechProvider.destroy();
-        if (sherpaTtsProvider != null) sherpaTtsProvider.shutdown();
-        if (androidTtsProvider != null) androidTtsProvider.shutdown();
+        try {
+            if (audioRouter != null) audioRouter.releaseRouting();
+            if (musicPlayer != null) musicPlayer.releasePlayer();
+            if (voskProvider != null) voskProvider.destroy();
+            if (sherpaSttProvider != null) sherpaSttProvider.destroy();
+            if (androidSpeechProvider != null) androidSpeechProvider.destroy();
+            if (sherpaTtsProvider != null) sherpaTtsProvider.shutdown();
+            if (androidTtsProvider != null) androidTtsProvider.shutdown();
+        } catch (Throwable ignored) {}
         super.handleOnDestroy();
     }
 
@@ -199,62 +203,73 @@ public class NovaNativePlugin extends Plugin {
     }
 
     private void startSpeechInternal(PluginCall call) {
-        // قطع فوری پخش قبلی هنگام Barge-in کاربر
-        latestTurnId++;
-        if (sherpaTtsProvider != null) sherpaTtsProvider.stop();
-        if (androidTtsProvider != null) androidTtsProvider.stop();
+        try {
+            // قطع فوری پخش قبلی هنگام Barge-in کاربر
+            latestTurnId++;
+            if (sherpaTtsProvider != null) sherpaTtsProvider.stop();
+            if (androidTtsProvider != null) androidTtsProvider.stop();
 
-        if (audioRouter != null) {
-            audioRouter.routeToHandsfreeIfConnected();
+            if (audioRouter != null) {
+                try {
+                    audioRouter.routeToHandsfreeIfConnected();
+                } catch (Throwable ignored) {}
+            }
+            String sttMode = call.getString("sttMode", "auto");
+            boolean preferOffline = call.getBoolean("preferOffline", false);
+            String activeSttId = VoskModelManager.getActiveModelId(getContext());
+            boolean offlineReady = VoskModelManager.isModelInstalled(getContext(), activeSttId);
+            boolean useOffline = "vosk".equalsIgnoreCase(sttMode) && offlineReady;
+            if (useOffline) {
+                activeSpeechProvider = (VoskModelManager.MODEL_SHENAVA.equals(activeSttId) && sherpaSttProvider != null)
+                    ? sherpaSttProvider
+                    : voskProvider;
+            } else {
+                activeSpeechProvider = androidSpeechProvider;
+            }
+
+            activeSpeechProvider.start(preferOffline, new SpeechRecognitionProvider.Listener() {
+                @Override
+                public void onState(String state) {
+                    JSObject data = new JSObject();
+                    data.put("state", state);
+                    data.put("provider", activeSpeechProvider != null ? activeSpeechProvider.getProviderName() : "unknown");
+                    notifyListeners("speechState", data);
+                }
+
+                @Override
+                public void onPartial(String text) {
+                    JSObject data = new JSObject();
+                    data.put("text", text);
+                    notifyListeners("speechPartial", data);
+                }
+
+                @Override
+                public void onResult(String text) {
+                    JSObject data = new JSObject();
+                    data.put("text", text);
+                    notifyListeners("speechResult", data);
+                }
+
+                @Override
+                public void onError(int code, String message) {
+                    JSObject data = new JSObject();
+                    data.put("code", code);
+                    data.put("message", message);
+                    notifyListeners("speechError", data);
+                }
+            });
+
+            JSObject ret = new JSObject();
+            ret.put("provider", activeSpeechProvider.getProviderName());
+            call.resolve(ret);
+        } catch (Throwable t) {
+            VoskSpeechProvider.lastNativeError = "startSpeechInternal: " + t.getClass().getSimpleName() + ": " + t.getMessage();
+            JSObject data = new JSObject();
+            data.put("code", -5);
+            data.put("message", "خطا در شروع میکروفون: " + t.getMessage());
+            notifyListeners("speechError", data);
+            call.reject("خطا در شروع میکروفون: " + t.getMessage());
         }
-        String sttMode = call.getString("sttMode", "auto");
-        boolean preferOffline = call.getBoolean("preferOffline", false);
-        String activeSttId = VoskModelManager.getActiveModelId(getContext());
-        boolean offlineReady = VoskModelManager.isModelInstalled(getContext(), activeSttId);
-        boolean useOffline = "vosk".equalsIgnoreCase(sttMode) && offlineReady;
-        if (useOffline) {
-            activeSpeechProvider = (VoskModelManager.MODEL_SHENAVA.equals(activeSttId) && sherpaSttProvider != null)
-                ? sherpaSttProvider
-                : voskProvider;
-        } else {
-            activeSpeechProvider = androidSpeechProvider;
-        }
-
-        activeSpeechProvider.start(preferOffline, new SpeechRecognitionProvider.Listener() {
-            @Override
-            public void onState(String state) {
-                JSObject data = new JSObject();
-                data.put("state", state);
-                data.put("provider", activeSpeechProvider.getProviderName());
-                notifyListeners("speechState", data);
-            }
-
-            @Override
-            public void onPartial(String text) {
-                JSObject data = new JSObject();
-                data.put("text", text);
-                notifyListeners("speechPartial", data);
-            }
-
-            @Override
-            public void onResult(String text) {
-                JSObject data = new JSObject();
-                data.put("text", text);
-                notifyListeners("speechResult", data);
-            }
-
-            @Override
-            public void onError(int code, String message) {
-                JSObject data = new JSObject();
-                data.put("code", code);
-                data.put("message", message);
-                notifyListeners("speechError", data);
-            }
-        });
-
-        JSObject ret = new JSObject();
-        ret.put("provider", activeSpeechProvider.getProviderName());
-        call.resolve(ret);
     }
 
     @PluginMethod
@@ -1692,6 +1707,29 @@ public class NovaNativePlugin extends Plugin {
         ContactMatch best = top.get(0);
         // Strict threshold prevents false positive matches like unrelated contacts
         return best.score >= 0.62 ? best : null;
+    }
+
+    @PluginMethod
+    public void discoverDeviceCapabilities(PluginCall call) {
+        boolean force = call.getBoolean("forceRefresh", false);
+        call.resolve(CapabilityDiscovery.discover(getContext(), force));
+    }
+
+    @PluginMethod
+    public void launchAppShortcut(PluginCall call) {
+        String pkg = call.getString("packageName", "");
+        String id = call.getString("shortcutId", "");
+        boolean ok = CapabilityDiscovery.launchAppShortcut(getContext(), pkg, id);
+        JSObject ret = new JSObject();
+        ret.put("ok", ok);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void findContactAppActions(PluginCall call) {
+        String name = call.getString("name", "");
+        String number = call.getString("number", "");
+        call.resolve(CapabilityDiscovery.findContactAppActions(getContext(), name, number));
     }
 
     @PluginMethod
