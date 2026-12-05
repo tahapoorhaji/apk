@@ -1,11 +1,41 @@
-/* RTL Overrides for Glisse Switch (SegmentedControl uses native LTR track + reversed items in NovaSegmentedControl) */
+/* Clean Glisse RTL Support (No JS Patches — Native Glisse Physics Preserved) */
 
-[dir='rtl'] .lg-switch-thumb {
-  left: auto;
-  right: calc(-21.95px * var(--lg-scale));
-  transform: translate(0, -50%) scale(0.65);
+.persian-segments {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  direction: ltr;
+  padding: 0;
 }
 
-[dir='rtl'] .lg-switch[aria-checked='true'] .lg-switch-thumb {
-  transform: translate(calc(-57.9px * var(--lg-scale)), -50%) scale(0.65);
+.persian-segments > .lg-tab-labels:not(.lg-tab-lensed) {
+  width: 100%;
+}
+
+.segment-fa {
+  direction: rtl;
+  unicode-bidi: isolate;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  max-width: 100%;
+}
+
+/* Setting row with RTL label and LTR-native Glisse Switch (Right=ON/Emerald, Left=OFF/White) */
+.setting-row {
+  display: flex;
+  direction: rtl;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+
+.setting-row-switch {
+  direction: ltr;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
 }

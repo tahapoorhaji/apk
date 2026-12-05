@@ -157,12 +157,14 @@ export function SosPage() {
           onChange={(e) => setSosMessage(e.target.value)}
         />
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0' }}>
+        <div className="setting-row" style={{ padding: '6px 0' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <MapPin size={16} strokeWidth={1.5} color="var(--accent-primary)" />
             <span style={{ fontSize: '0.86rem', fontWeight: 600 }}>پیوست خودکار لینک موقعیت GPS</span>
           </div>
-          <Switch aria-label="پیوست موقعیت GPS" checked={includeLocation} onCheckedChange={handleToggleLocation} />
+          <div className="setting-row-switch">
+            <Switch aria-label="پیوست موقعیت GPS" checked={includeLocation} onCheckedChange={handleToggleLocation} />
+          </div>
         </div>
 
         <Button variant="filled" size="lg" onClick={saveConfig}>

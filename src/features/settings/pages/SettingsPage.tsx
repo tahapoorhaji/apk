@@ -12,11 +12,11 @@ import {
   RotateCcw,
   Shield,
   Sparkles,
-  Trash2,
   Upload,
   Volume2,
   XCircle,
 } from 'lucide-react';
+import { LivingTrashIcon } from '../../../design-system/icons/LivingIcons';
 import { toast } from 'sonner';
 import {
   novaNative,
@@ -38,6 +38,7 @@ import { speakPersian } from '../../../platform/speech/voiceAssistant';
 import { memoryRoutineStore, type NovaMemoryItem } from '../../../data/repositories/MemoryRoutineStore';
 import { useNovaStore } from '../../../app/store';
 import { SquircleCard } from '../../../design-system/components/SquircleCard';
+import { clearPersonalLearning, getPersonalLearningSnapshot } from '../../../platform/nlu/personalLearning';
 
 interface SettingsPageProps {
   initialSection?: 'general' | 'ai' | 'models';
@@ -49,6 +50,7 @@ export function SettingsPage({ initialSection = 'general' }: SettingsPageProps) 
   const [settings, setSettings] = useState<UserSettings>(() => getUserSettings());
   const [perms, setPerms] = useState<PermissionsStatus | null>(null);
   const [memories, setMemories] = useState<NovaMemoryItem[]>(() => memoryRoutineStore.getMemories());
+  const [, setLearningTick] = useState(0);
 
   const [models, setModels] = useState<ModelPackageInfo[]>([]);
   const [baseDir, setBaseDir] = useState('');
@@ -189,40 +191,46 @@ export function SettingsPage({ initialSection = 'general' }: SettingsPageProps) 
           <Glass variant="regular" style={{ borderRadius: 24, padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <span style={{ fontWeight: 800, fontSize: '0.94rem' }}>تجربه کاربری و رفتار دستیار</span>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="setting-row">
               <div>
                 <div style={{ fontSize: '0.86rem', fontWeight: 700 }}>حالت فوری (Instant Mode)</div>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>اجرای تماس و پیام بدون تاییدیه اضافه</div>
               </div>
-              <Switch
-                aria-label="حالت فوری"
-                checked={settings.instantMode}
-                onCheckedChange={(v) => updateField('instantMode', v)}
-              />
+              <div className="setting-row-switch">
+                <Switch
+                  aria-label="حالت فوری"
+                  checked={settings.instantMode}
+                  onCheckedChange={(v) => updateField('instantMode', v)}
+                />
+              </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="setting-row">
               <div>
                 <div style={{ fontSize: '0.86rem', fontWeight: 700 }}>مکالمه پیوسته</div>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>شنیدن خودکار دستور بعدی پس از پاسخ</div>
               </div>
-              <Switch
-                aria-label="مکالمه پیوسته"
-                checked={settings.continuousMode}
-                onCheckedChange={(v) => updateField('continuousMode', v)}
-              />
+              <div className="setting-row-switch">
+                <Switch
+                  aria-label="مکالمه پیوسته"
+                  checked={settings.continuousMode}
+                  onCheckedChange={(v) => updateField('continuousMode', v)}
+                />
+              </div>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="setting-row">
               <div>
                 <div style={{ fontSize: '0.86rem', fontWeight: 700 }}>بازخورد لمسی (Haptics)</div>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>لرزش ظریف هنگام لمس کنترل‌ها</div>
               </div>
-              <Switch
-                aria-label="بازخورد لمسی"
-                checked={settings.hapticsEnabled}
-                onCheckedChange={(v) => updateField('hapticsEnabled', v)}
-              />
+              <div className="setting-row-switch">
+                <Switch
+                  aria-label="بازخورد لمسی"
+                  checked={settings.hapticsEnabled}
+                  onCheckedChange={(v) => updateField('hapticsEnabled', v)}
+                />
+              </div>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
@@ -257,13 +265,15 @@ export function SettingsPage({ initialSection = 'general' }: SettingsPageProps) 
               </Button>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="setting-row">
               <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>شیشه مایع زنده (WebGL2)</span>
-              <Switch
-                aria-label="شیشه مایع زنده"
-                checked={settings.liquidGlassRefraction}
-                onCheckedChange={(v) => updateField('liquidGlassRefraction', v)}
-              />
+              <div className="setting-row-switch">
+                <Switch
+                  aria-label="شیشه مایع زنده"
+                  checked={settings.liquidGlassRefraction}
+                  onCheckedChange={(v) => updateField('liquidGlassRefraction', v)}
+                />
+              </div>
             </div>
 
             {settings.liquidGlassRefraction && (
@@ -370,7 +380,7 @@ export function SettingsPage({ initialSection = 'general' }: SettingsPageProps) 
 
       {section === 'ai' && (
         <>
-          <Glass variant="regular" style={{ borderRadius: 24, padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <Glass variant="regular" className="nova-stack-owner" style={{ borderRadius: 24, padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Brain size={18} strokeWidth={1.5} color="var(--luxury-gold)" />
               <span style={{ fontWeight: 800, fontSize: '0.94rem' }}>پیکربندی مغز هوش مصنوعی</span>
@@ -446,12 +456,56 @@ export function SettingsPage({ initialSection = 'general' }: SettingsPageProps) 
                         setMemories(memoryRoutineStore.getMemories());
                       }}
                     >
-                      <Trash2 size={14} strokeWidth={1.5} />
+                      <LivingTrashIcon size={14} />
                     </button>
                   </div>
                 </SquircleCard>
               ))
             )}
+          </Glass>
+
+          <Glass variant="regular" style={{ borderRadius: 24, padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontWeight: 800, fontSize: '0.94rem' }}>حافظه و یادگیری شخصی (NLU)</span>
+              <Button
+                variant="glass"
+                destructive
+                size="sm"
+                onClick={() => {
+                  clearPersonalLearning();
+                  setLearningTick((t) => t + 1);
+                  toast.success('حافظه یادگیری شخصی پاک شد');
+                }}
+              >
+                پاک‌سازی یادگیری
+              </Button>
+            </div>
+            {(() => {
+              const snap = getPersonalLearningSnapshot();
+              return (
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div>
+                    الگوهای آموخته‌شده: <b>{snap.examples.length}</b> مورد · واژگان شخصی: <b>{snap.lexicon.length}</b> · عادت‌ها: <b>{snap.habits.length}</b>
+                  </div>
+                  {snap.examples.slice(0, 4).map((ex) => (
+                    <div
+                      key={ex.id}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: 12,
+                        background: 'rgba(255,255,255,0.05)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <span>{ex.text}</span>
+                      <span style={{ color: 'var(--accent-primary)', fontSize: '0.72rem' }}>{ex.intent}</span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </Glass>
         </>
       )}
@@ -545,7 +599,7 @@ export function SettingsPage({ initialSection = 'general' }: SettingsPageProps) 
                                 destructive
                                 size="sm"
                                 disabled={busyId !== null}
-                                icon={<Trash2 size={14} strokeWidth={1.5} />}
+                                icon={<LivingTrashIcon size={14} />}
                                 aria-label="حذف مدل"
                                 onClick={() => setDeleteConfirmModel(m)}
                               />

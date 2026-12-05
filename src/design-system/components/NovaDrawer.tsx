@@ -88,6 +88,7 @@ export function NovaDrawer({ isOpen, activePage, onClose, onNavigate }: NovaDraw
           onClick={onClose}
         >
           <motion.aside
+            data-qa="overlay"
             style={{
               width: 'min(84vw, 330px)',
               height: '100%',
@@ -155,6 +156,7 @@ export function NovaDrawer({ isOpen, activePage, onClose, onNavigate }: NovaDraw
                         <button
                           key={item.id}
                           type="button"
+                          data-qa-nav={item.id}
                           onClick={() => {
                             void haptics.light();
                             onNavigate(item.id);

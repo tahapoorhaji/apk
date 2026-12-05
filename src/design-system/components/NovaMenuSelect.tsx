@@ -29,6 +29,7 @@ export function NovaMenuSelect({
 
   return (
     <div
+      className="nova-stack-owner"
       style={{
         display: 'flex',
         alignItems: 'center',

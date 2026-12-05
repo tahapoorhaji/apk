@@ -28,6 +28,18 @@ html[data-glisse-refraction='off'] {
   box-sizing: border-box;
 }
 
+/* Stacking context elevation so Glisse <Menu> dropdowns ALWAYS float above adjacent cards */
+.squircle-card,
+.nova-stack-owner {
+  position: relative;
+  z-index: 0;
+}
+
+.squircle-card:has(.lg-menu-card[data-phase='open'], .lg-menu-card[data-phase='leaving']),
+.nova-stack-owner:has(.lg-menu-card[data-phase='open'], .lg-menu-card[data-phase='leaving']) {
+  z-index: 100;
+}
+
 /* Ensure Glisse controls never overflow or shrink inside flex/grid parents */
 .lg-input,
 .lg-segmented,

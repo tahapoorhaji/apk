@@ -7,6 +7,8 @@ export interface VoiceSessionCallbacks {
   onFinal: (text: string) => void;
   onError: (msg: string) => void;
   onEnd: () => void;
+  onCaptureStarted?: () => void;
+  onRmsLevel?: (rms: number) => void;
 }
 
 class VoiceSessionManager {
@@ -58,6 +60,16 @@ class VoiceSessionManager {
           this.activeHandle = null;
           this.activeConsumer = null;
           callbacks.onEnd();
+        }
+      },
+      onCaptureStarted: () => {
+        if (this.sessionSeq === seq && this.activeConsumer === consumer) {
+          callbacks.onCaptureStarted?.();
+        }
+      },
+      onRmsLevel: (rms) => {
+        if (this.sessionSeq === seq && this.activeConsumer === consumer) {
+          callbacks.onRmsLevel?.(rms);
         }
       },
     });

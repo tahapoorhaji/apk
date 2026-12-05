@@ -1,16 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Button, Glass, Input, SearchField, Sheet } from 'glisse';
-import {
-  Copy,
-  Delete,
-  MessageSquare,
-  Phone,
-  Send,
-  ShieldAlert,
-  UserPlus,
-  Video,
-} from 'lucide-react';
+import { Button, Glass, SearchField } from 'glisse';
+import { Clock, Delete, MessageSquare, Phone, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { novaNative, type ContactEntry } from '../../../platform/android/novaNative';
 import { getUserSettings, updateUserSettings } from '../../../platform/settings/userSettings';
@@ -18,6 +9,8 @@ import { useNovaStore } from '../../../app/store';
 import { SquircleCard } from '../../../design-system/components/SquircleCard';
 import { NovaSegmentedControl } from '../../../design-system/components/NovaSegmentedControl';
 import { hapticService } from '../../../platform/haptics/hapticService';
+import { ContactDetailSheet } from '../components/ContactDetailSheet';
+import { ContactFormSheet } from '../components/ContactFormSheet';
 
 const KEYPAD_KEYS: Array<{ digit: string; sub: string }> = [
   { digit: '1', sub: '' },
@@ -34,23 +27,103 @@ const KEYPAD_KEYS: Array<{ digit: string; sub: string }> = [
   { digit: '#', sub: '' },
 ];
 
+const T9_MAP: Record<string, string> = {
+  a: '2', b: '2', c: '2',
+  d: '3', e: '3', f: '3',
+  g: '4', h: '4', i: '4',
+  j: '5', k: '5', l: '5',
+  m: '6', n: '6', o: '6',
+  p: '7', q: '7', r: '7', s: '7',
+  t: '8', u: '8', v: '8',
+  w: '9', x: '9', y: '9', z: '9',
+};
+
+function toT9Digits(text: string): string {
+  return text
+    .toLowerCase()
+    .split('')
+    .map((ch) => T9_MAP[ch] ?? '')
+    .join('');
+}
+
+interface RecentCallEntry {
+  id: string;
+  name: string;
+  number: string;
+  timestamp: number;
+}
+
+const RECENT_CALLS_KEY = 'nova_recent_calls_v1';
+const LOCAL_CONTACTS_KEY = 'nova_local_contacts_v1';
+
+function loadRecentCalls(): RecentCallEntry[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_CALLS_KEY);
+    return raw ? (JSON.parse(raw) as RecentCallEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentCall(name: string, number: string): RecentCallEntry[] {
+  const next: RecentCallEntry[] = [
+    { id: `${Date.now()}`, name: name || number, number, timestamp: Date.now() },
+    ...loadRecentCalls().filter((r) => r.number !== number),
+  ].slice(0, 30);
+  try {
+    window.localStorage.setItem(RECENT_CALLS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return next;
+}
+
+function loadLocalContacts(): ContactEntry[] {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_CONTACTS_KEY);
+    return raw ? (JSON.parse(raw) as ContactEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalContacts(list: ContactEntry[]): void {
+  try {
+    window.localStorage.setItem(LOCAL_CONTACTS_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore
+  }
+}
+
+const faCollator = new Intl.Collator('fa', { sensitivity: 'base' });
+
 export function PhonePage() {
   const { setActivePage, setDraftMessageRecipient } = useNovaStore();
-  const [tab, setTab] = useState<'KEYPAD' | 'CONTACTS'>('KEYPAD');
-  const [contacts, setContacts] = useState<ContactEntry[]>([]);
+  const [tab, setTab] = useState<'KEYPAD' | 'CONTACTS' | 'RECENTS'>('KEYPAD');
+  const [contacts, setContacts] = useState<ContactEntry[]>(() => loadLocalContacts());
+  const [recentCalls, setRecentCalls] = useState<RecentCallEntry[]>(() => loadRecentCalls());
   const [search, setSearch] = useState('');
   const [dialNumber, setDialNumber] = useState('');
   const [emergencyPrimary, setEmergencyPrimary] = useState(() => getUserSettings().emergencyPrimary);
   const [selectedContact, setSelectedContact] = useState<ContactEntry | null>(null);
   const [contactVideoHint, setContactVideoHint] = useState<string | null>(null);
-  const [addSheetOpen, setAddSheetOpen] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newNumber, setNewNumber] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingContact, setEditingContact] = useState<ContactEntry | null>(null);
   const parentRef = useRef<HTMLDivElement | null>(null);
 
   const loadContacts = () => {
-    if (!novaNative.isAvailable()) return;
-    void novaNative.getContacts().then(setContacts);
+    const local = loadLocalContacts();
+    if (!novaNative.isAvailable()) {
+      setContacts(local);
+      return;
+    }
+    void novaNative.getContacts().then((nativeList) => {
+      const merged = new Map<string, ContactEntry>();
+      for (const c of [...local, ...nativeList]) {
+        merged.set(c.number.replace(/[\s-]/g, ''), c);
+      }
+      setContacts(Array.from(merged.values()));
+    });
   };
 
   useEffect(() => {
@@ -64,397 +137,430 @@ export function PhonePage() {
     }
     void novaNative
       .findContactAppActions(selectedContact.name, selectedContact.number)
-      .then((res) => {
-        setContactVideoHint(res.videoApp || null);
-      })
+      .then((res) => setContactVideoHint(res.videoApp || null))
       .catch(() => setContactVideoHint(null));
   }, [selectedContact]);
 
+  const sortedContacts = useMemo(
+    () => [...contacts].sort((a, b) => faCollator.compare(a.name, b.name)),
+    [contacts]
+  );
+
   const filteredContacts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return contacts;
-    return contacts.filter((c) => c.name.toLowerCase().includes(q) || c.number.includes(q));
-  }, [contacts, search]);
+    if (!q) return sortedContacts;
+    return sortedContacts.filter((c) => c.name.toLowerCase().includes(q) || c.number.includes(q));
+  }, [sortedContacts, search]);
 
   const dialMatches = useMemo(() => {
     const q = dialNumber.replace(/\s+/g, '');
     if (q.length < 2) return [];
-    return contacts.filter((c) => c.number.replace(/[\s-]/g, '').includes(q)).slice(0, 3);
-  }, [contacts, dialNumber]);
+    return sortedContacts
+      .filter((c) => {
+        const cleanNum = c.number.replace(/[\s-]/g, '');
+        return cleanNum.includes(q) || toT9Digits(c.name).includes(q);
+      })
+      .slice(0, 2);
+  }, [sortedContacts, dialNumber]);
 
   const rowVirtualizer = useVirtualizer({
     count: filteredContacts.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 68,
-    overscan: 10,
+    overscan: 8,
   });
 
-  const handleCall = async (name: string, number: string) => {
-    if (!number.trim()) return;
+  const handleDial = async (number: string, name?: string) => {
+    const clean = number.trim();
+    if (!clean) return;
     hapticService.trigger('medium');
+    setRecentCalls(saveRecentCall(name || clean, clean));
     if (novaNative.isAvailable()) {
-      await novaNative.callContact(name, number);
-      toast.success(`در حال تماس با ${name || number}...`);
+      const res = await novaNative.callContact(name || clean, clean);
+      if (!res.matched) {
+        toast.error('شماره‌گیری انجام نشد.');
+      }
     } else {
-      window.location.href = `tel:${number}`;
+      window.location.href = `tel:${clean}`;
     }
   };
 
-  const toggleEmergency = (c: ContactEntry) => {
-    hapticService.trigger('selection');
-    const current = getUserSettings().emergencyContacts;
-    const isPrimary = emergencyPrimary?.number === c.number;
-    if (isPrimary) {
-      updateUserSettings({ emergencyPrimary: null });
-      setEmergencyPrimary(null);
-      toast(`«${c.name}» از مخاطب اضطراری حذف شد.`);
-    } else {
-      const nextList = current.some((x) => x.number === c.number) ? current : [...current, c];
-      updateUserSettings({ emergencyPrimary: c, emergencyContacts: nextList });
-      setEmergencyPrimary(c);
-      toast.success(`«${c.name}» به عنوان مخاطب اضطراری (SOS) تنظیم شد.`);
+  const handleSaveContact = async (name: string, number: string) => {
+    if (novaNative.isAvailable()) {
+      const res = await novaNative.saveContact(name, number);
+      if (!res.saved) {
+        toast.error(res.permissionDenied ? 'مجوز ذخیره مخاطب داده نشده است.' : 'ذخیره مخاطب انجام نشد.');
+      }
     }
+    const local = loadLocalContacts().filter(
+      (c) => c.number.replace(/[\s-]/g, '') !== (editingContact?.number || number).replace(/[\s-]/g, '')
+    );
+    const updated = [{ name, number }, ...local];
+    saveLocalContacts(updated);
+    setEditingContact(null);
+    loadContacts();
+    toast.success(`«${name}» ذخیره شد.`);
   };
 
-  const handleSaveNewContact = async () => {
-    if (!newName.trim() || !newNumber.trim()) {
-      toast.error('نام و شماره تلفن را وارد کن.');
-      return;
-    }
-    if (novaNative.isAvailable()) {
-      await novaNative.saveContact(newName.trim(), newNumber.trim());
-      toast.success(`مخاطب «${newName.trim()}» ذخیره شد.`);
-      loadContacts();
-    } else {
-      toast('ذخیره مخاطب فقط در نسخه اندروید فعال است.');
-    }
-    setAddSheetOpen(false);
-    setNewName('');
-    setNewNumber('');
+  const handleDeleteContact = (contact: ContactEntry) => {
+    const updated = loadLocalContacts().filter(
+      (c) => c.number.replace(/[\s-]/g, '') !== contact.number.replace(/[\s-]/g, '')
+    );
+    saveLocalContacts(updated);
+    setContacts((prev) =>
+      prev.filter((c) => c.number.replace(/[\s-]/g, '') !== contact.number.replace(/[\s-]/g, ''))
+    );
+    setSelectedContact(null);
+    toast.success(`«${contact.name}» از لیست محلی حذف شد.`);
   };
+
+  const dialFontSize =
+    dialNumber.length > 14 ? '1.45rem' : dialNumber.length > 10 ? '1.85rem' : '2.25rem';
 
   return (
-    <div className="nova-page-shell nova-pan-y">
+    <div className="nova-page-shell nova-pan-y" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <NovaSegmentedControl
-        aria-label="حالت تلفن"
-        size="lg"
+        aria-label="بخش‌های تلفن"
+        items={[
+          { value: 'KEYPAD', label: 'شماره‌گیر' },
+          { value: 'CONTACTS', label: 'مخاطبین' },
+          { value: 'RECENTS', label: 'اخیر' },
+        ]}
         value={tab}
         onValueChange={(v) => {
           hapticService.trigger('selection');
-          setTab(v as 'KEYPAD' | 'CONTACTS');
+          setTab(v as 'KEYPAD' | 'CONTACTS' | 'RECENTS');
         }}
-        items={[
-          { value: 'KEYPAD', label: 'شماره‌گیر' },
-          { value: 'CONTACTS', label: `مخاطبین (${contacts.length})` },
-        ]}
       />
 
-      {tab === 'KEYPAD' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {/* Smart Contact Match Strip */}
-          {dialMatches.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
-              {dialMatches.map((m) => (
-                <Button
-                  key={`${m.name}_${m.number}`}
-                  variant="glass"
-                  size="sm"
-                  icon={<Phone size={12} strokeWidth={1.5} />}
-                  onClick={() => void handleCall(m.name, m.number)}
-                  style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-                >
-                  {m.name}
-                </Button>
-              ))}
-            </div>
-          )}
-
-          {/* Dialed Number Display */}
-          <SquircleCard style={{ padding: '14px 16px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-              <span
-                style={{
-                  fontSize: '1.7rem',
-                  fontWeight: 800,
-                  direction: 'ltr',
-                  fontVariantNumeric: 'tabular-nums',
-                  minHeight: 38,
-                  color: dialNumber ? 'var(--text-primary)' : 'var(--text-muted)',
-                }}
-              >
-                {dialNumber || 'شماره را وارد کن'}
-              </span>
-              {dialNumber.length >= 4 && dialMatches.length === 0 && (
-                <Button
-                  variant="glass"
-                  size="sm"
-                  icon={<UserPlus size={13} strokeWidth={1.5} />}
-                  onClick={() => {
-                    setNewNumber(dialNumber);
-                    setAddSheetOpen(true);
-                  }}
-                >
-                  افزودن مخاطب
-                </Button>
-              )}
-            </div>
-          </SquircleCard>
-
-          {/* Classic iOS 3x4 Circular Dialpad */}
-          <Glass variant="regular" style={{ borderRadius: 28, padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {tab === 'KEYPAD' && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            minHeight: 'calc(100dvh - 220px)',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, paddingTop: 6 }}>
             <div
               style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                gap: 12,
+                minHeight: 48,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: dialFontSize,
+                fontWeight: 700,
+                letterSpacing: '0.03em',
+                fontVariantNumeric: 'tabular-nums',
                 direction: 'ltr',
-                justifyItems: 'center',
+                maxWidth: '100%',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
               }}
             >
-              {KEYPAD_KEYS.map((k) => (
-                <Button
-                  key={k.digit}
-                  variant="glass"
-                  size="lg"
-                  onClick={() => {
-                    hapticService.trigger('light');
-                    setDialNumber((p) => p + k.digit);
-                  }}
-                  style={{
-                    width: 68,
-                    height: 68,
-                    borderRadius: 9999,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    lineHeight: 1.1,
-                  }}
-                >
-                  <span style={{ fontSize: '1.35rem', fontWeight: 700 }}>{k.digit}</span>
-                  {k.sub && (
-                    <span style={{ fontSize: '0.58rem', color: 'var(--text-muted)', letterSpacing: '0.08em' }}>
-                      {k.sub}
-                    </span>
-                  )}
-                </Button>
-              ))}
+              {dialNumber || ' '}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 12, direction: 'ltr' }}>
-              <div />
-              <Button
-                variant="filled"
-                size="lg"
-                icon={<Phone size={22} strokeWidth={1.5} />}
-                aria-label="برقراری تماس"
-                disabled={!dialNumber.trim()}
-                onClick={() => void handleCall(dialNumber, dialNumber)}
-                style={{ width: 68, height: 68, borderRadius: 9999 }}
-              />
-              <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-                {dialNumber && (
+            {dialMatches.length > 0 && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                {dialMatches.map((m) => (
                   <Button
+                    key={`${m.name}-${m.number}`}
                     variant="glass"
-                    size="lg"
-                    icon={<Delete size={18} strokeWidth={1.5} />}
-                    aria-label="پاک کردن رقم"
-                    onClick={() => {
-                      hapticService.trigger('light');
-                      setDialNumber((p) => p.slice(0, -1));
-                    }}
-                    style={{ width: 48, height: 48, borderRadius: 9999 }}
-                  />
-                )}
+                    size="sm"
+                    onClick={() => setDialNumber(m.number)}
+                  >
+                    {m.name}
+                  </Button>
+                ))}
               </div>
-            </div>
-          </Glass>
-        </div>
-      ) : (
-        <>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <SearchField
-                aria-label="جستجوی مخاطب"
+            )}
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, 74px)',
+              justifyContent: 'center',
+              gap: '12px 18px',
+              direction: 'ltr',
+              paddingBottom: 6,
+            }}
+          >
+            {KEYPAD_KEYS.map((k) => (
+              <button
+                key={k.digit}
+                type="button"
+                aria-label={k.digit}
+                className="nova-glass-interactive"
+                onClick={() => {
+                  hapticService.trigger('selection');
+                  setDialNumber((prev) => (prev + k.digit).slice(0, 20));
+                }}
+                style={{
+                  width: 74,
+                  height: 74,
+                  borderRadius: '50%',
+                  border: '1px solid rgba(255,255,255,0.16)',
+                  background: 'rgba(255,255,255,0.08)',
+                  backdropFilter: 'blur(16px)',
+                  WebkitBackdropFilter: 'blur(16px)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'inherit',
+                  cursor: 'pointer',
+                }}
+              >
+                <span style={{ fontSize: '1.65rem', fontWeight: 500, lineHeight: 1.05 }}>{k.digit}</span>
+                {k.sub && (
+                  <span style={{ fontSize: '0.62rem', letterSpacing: '0.1em', color: 'var(--text-muted)', marginTop: 2 }}>
+                    {k.sub}
+                  </span>
+                )}
+              </button>
+            ))}
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Button
+                variant="glass"
                 size="lg"
-                placeholder="جستجوی نام یا شماره..."
-                value={search}
-                onValueChange={setSearch}
+                className="nova-circle-action"
+                icon={<UserPlus size={18} strokeWidth={1.5} />}
+                aria-label="افزودن شماره به مخاطبین"
+                disabled={!dialNumber}
+                onClick={() => {
+                  setEditingContact(null);
+                  setFormOpen(true);
+                }}
               />
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <button
+                type="button"
+                aria-label="تماس"
+                onClick={() => void handleDial(dialNumber)}
+                style={{
+                  width: 74,
+                  height: 74,
+                  borderRadius: '50%',
+                  border: 'none',
+                  background: '#22C55E',
+                  color: '#fff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  boxShadow: '0 8px 24px rgba(34, 197, 94, 0.38)',
+                }}
+              >
+                <Phone size={28} strokeWidth={1.75} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Button
+                variant="glass"
+                size="lg"
+                className="nova-circle-action"
+                icon={<Delete size={18} strokeWidth={1.5} />}
+                aria-label="پاک کردن رقم"
+                disabled={!dialNumber}
+                onClick={() => {
+                  hapticService.trigger('selection');
+                  setDialNumber((prev) => prev.slice(0, -1));
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'CONTACTS' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ flex: 1 }}>
+              <SearchField placeholder="جستجو در مخاطبین..." value={search} onValueChange={setSearch} />
             </div>
             <Button
               variant="filled"
-              size="lg"
-              icon={<UserPlus size={17} strokeWidth={1.5} />}
+              size="md"
+              className="nova-circle-action"
+              icon={<UserPlus size={18} strokeWidth={1.5} />}
               aria-label="مخاطب جدید"
-              onClick={() => setAddSheetOpen(true)}
+              onClick={() => {
+                setEditingContact(null);
+                setFormOpen(true);
+              }}
             />
           </div>
 
-          {filteredContacts.length === 0 ? (
-            <SquircleCard style={{ padding: 24 }}>
-              <div style={{ textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
-                {novaNative.isAvailable() ? 'مخاطبی یافت نشد.' : 'لیست مخاطبین فقط در نسخه اندروید در دسترس است.'}
-              </div>
-            </SquircleCard>
-          ) : (
-            <div
-              ref={parentRef}
-              className="nova-pan-y"
-              style={{
-                height: 'calc(100dvh - 230px - var(--safe-top) - var(--safe-bottom))',
-                overflowY: 'auto',
-                position: 'relative',
-              }}
-            >
-              <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
+          <div
+            ref={parentRef}
+            style={{
+              height: 'calc(100dvh - 290px)',
+              minHeight: 280,
+              overflowY: 'auto',
+              position: 'relative',
+            }}
+          >
+            {filteredContacts.length === 0 ? (
+              <Glass variant="regular" style={{ borderRadius: 22, padding: 20, textAlign: 'center', color: 'var(--text-secondary)' }}>
+                مخاطبی یافت نشد. با دکمه + مخاطب جدید بساز.
+              </Glass>
+            ) : (
+              <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative', width: '100%' }}>
                 {rowVirtualizer.getVirtualItems().map((vRow) => {
                   const c = filteredContacts[vRow.index];
-                  const isSos = emergencyPrimary?.number === c.number;
                   return (
                     <div
-                      key={`${c.name}_${c.number}_${vRow.index}`}
+                      key={`${c.name}-${c.number}-${vRow.index}`}
                       style={{
                         position: 'absolute',
                         top: 0,
                         left: 0,
-                        width: '100%',
+                        right: 0,
+                        height: `${vRow.size - 6}px`,
                         transform: `translateY(${vRow.start}px)`,
-                        paddingBottom: 8,
                       }}
                     >
-                      <SquircleCard onClick={() => setSelectedContact(c)} style={{ padding: '10px 14px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <span style={{ fontWeight: 700, fontSize: '0.9rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {c.name}
-                              </span>
-                              {isSos && <span className="nova-badge danger">SOS</span>}
-                            </div>
-                            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', direction: 'ltr', textAlign: 'right' }}>
-                              {c.number}
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            className="nova-row-action primary"
-                            aria-label="تماس سریع"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleCall(c.name, c.number);
-                            }}
-                          >
-                            <Phone size={15} strokeWidth={1.5} />
-                          </button>
+                      <SquircleCard
+                        onClick={() => setSelectedContact(c)}
+                        style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 12 }}
+                      >
+                        <div
+                          style={{
+                            width: 38,
+                            height: 38,
+                            borderRadius: '50%',
+                            background: 'rgba(59, 130, 246, 0.24)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 700,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {c.name.slice(0, 1)}
                         </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: '0.88rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {c.name}
+                          </div>
+                          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', direction: 'ltr', textAlign: 'right' }}>
+                            {c.number}
+                          </div>
+                        </div>
+                        <Button
+                          variant="glass"
+                          size="sm"
+                          className="nova-circle-action"
+                          icon={<Phone size={15} strokeWidth={1.5} />}
+                          aria-label={`تماس با ${c.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleDial(c.number, c.name);
+                          }}
+                        />
                       </SquircleCard>
                     </div>
                   );
                 })}
               </div>
-            </div>
-          )}
-        </>
+            )}
+          </div>
+        </div>
       )}
 
-      {/* Contact Detail Action Sheet */}
-      <Sheet
-        open={Boolean(selectedContact)}
-        onOpenChange={(open) => {
-          if (!open) setSelectedContact(null);
-        }}
-        title={selectedContact?.name || 'مخاطب'}
-        closeButton
-      >
-        {selectedContact && (
-          <div style={{ padding: '6px 16px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div style={{ textAlign: 'center', fontSize: '1.15rem', fontWeight: 700, direction: 'ltr', color: 'var(--text-secondary)' }}>
-              {selectedContact.number}
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-              <Button
-                variant="filled"
-                size="lg"
-                icon={<Phone size={16} strokeWidth={1.5} />}
-                onClick={() => void handleCall(selectedContact.name, selectedContact.number)}
+      {tab === 'RECENTS' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {recentCalls.length === 0 ? (
+            <Glass variant="regular" style={{ borderRadius: 22, padding: 20, textAlign: 'center', color: 'var(--text-secondary)' }}>
+              هنوز تماسی ثبت نشده است.
+            </Glass>
+          ) : (
+            recentCalls.map((item) => (
+              <SquircleCard
+                key={item.id}
+                style={{ padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
               >
-                تماس
-              </Button>
-              <Button
-                variant="glass"
-                size="lg"
-                icon={<MessageSquare size={16} strokeWidth={1.5} />}
-                onClick={() => {
-                  setDraftMessageRecipient({ name: selectedContact.name, number: selectedContact.number });
-                  setSelectedContact(null);
-                  setActivePage('MESSAGES');
-                }}
-              >
-                پیامک
-              </Button>
-              <Button
-                variant="glass"
-                size="lg"
-                icon={<Send size={16} strokeWidth={1.5} />}
-                onClick={() => {
-                  setDraftMessageRecipient({ name: selectedContact.name, number: selectedContact.number });
-                  setSelectedContact(null);
-                  setActivePage('MESSAGES');
-                }}
-              >
-                پیام‌رسان
-              </Button>
-              {contactVideoHint && (
-                <Button
-                  variant="glass"
-                  size="lg"
-                  icon={<Video size={16} strokeWidth={1.5} />}
-                  onClick={() => {
-                    void novaNative.sendAppMessage('whatsapp', selectedContact.number, '');
-                    toast.success(`در حال باز کردن ${contactVideoHint}...`);
-                  }}
-                >
-                  تماس ویدیویی
-                </Button>
-              )}
-              <Button
-                variant="glass"
-                size="lg"
-                tint={emergencyPrimary?.number === selectedContact.number ? '#EF4444' : undefined}
-                icon={<ShieldAlert size={16} strokeWidth={1.5} />}
-                onClick={() => toggleEmergency(selectedContact)}
-              >
-                {emergencyPrimary?.number === selectedContact.number ? 'حذف SOS' : 'تنظیم SOS'}
-              </Button>
-              <Button
-                variant="glass"
-                size="lg"
-                icon={<Copy size={16} strokeWidth={1.5} />}
-                onClick={() => {
-                  void navigator.clipboard?.writeText(selectedContact.number);
-                  toast.success('شماره کپی شد.');
-                }}
-              >
-                کپی شماره
-              </Button>
-            </div>
-          </div>
-        )}
-      </Sheet>
-
-      {/* Add New Contact Sheet */}
-      <Sheet open={addSheetOpen} onOpenChange={setAddSheetOpen} title="مخاطب جدید" closeButton>
-        <div style={{ padding: '6px 16px 24px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <Input size="lg" placeholder="نام و نام خانوادگی" value={newName} onValueChange={setNewName} />
-          <Input size="lg" placeholder="شماره تلفن" value={newNumber} onValueChange={setNewNumber} />
-          <Button variant="filled" size="lg" onClick={() => void handleSaveNewContact()}>
-            ذخیره مخاطب
-          </Button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                  <Clock size={16} strokeWidth={1.5} color="var(--text-muted)" />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{item.name}</div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', direction: 'ltr', textAlign: 'right' }}>
+                      {item.number}
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <Button
+                    variant="glass"
+                    size="sm"
+                    className="nova-circle-action"
+                    icon={<MessageSquare size={15} strokeWidth={1.5} />}
+                    aria-label={`پیام به ${item.name}`}
+                    onClick={() => {
+                      setDraftMessageRecipient({ name: item.name, number: item.number });
+                      setActivePage('MESSAGES');
+                    }}
+                  />
+                  <Button
+                    variant="filled"
+                    tint="#22C55E"
+                    size="sm"
+                    className="nova-circle-action"
+                    icon={<Phone size={15} strokeWidth={1.5} />}
+                    aria-label={`تماس مجدد با ${item.name}`}
+                    onClick={() => void handleDial(item.number, item.name)}
+                  />
+                </div>
+              </SquircleCard>
+            ))
+          )}
         </div>
-      </Sheet>
+      )}
+
+      <ContactDetailSheet
+        contact={selectedContact}
+        videoHint={contactVideoHint}
+        isEmergencyPrimary={Boolean(
+          selectedContact && emergencyPrimary && selectedContact.number === emergencyPrimary.number
+        )}
+        onClose={() => setSelectedContact(null)}
+        onCall={(c) => void handleDial(c.number, c.name)}
+        onMessage={(c) => {
+          setSelectedContact(null);
+          setDraftMessageRecipient({ name: c.name, number: c.number });
+          setActivePage('MESSAGES');
+        }}
+        onEdit={(c) => {
+          setSelectedContact(null);
+          setEditingContact(c);
+          setFormOpen(true);
+        }}
+        onDelete={handleDeleteContact}
+        onSetEmergency={(c) => {
+          const next = { name: c.name, number: c.number };
+          updateUserSettings({ emergencyPrimary: next });
+          setEmergencyPrimary(next);
+          toast.success(`«${c.name}» به عنوان مخاطب اضطراری ذخیره شد.`);
+        }}
+      />
+
+      <ContactFormSheet
+        open={formOpen}
+        title={editingContact ? 'ویرایش مخاطب' : 'مخاطب جدید'}
+        initialName={editingContact?.name ?? ''}
+        initialNumber={editingContact?.number ?? dialNumber}
+        onOpenChange={setFormOpen}
+        onSubmit={handleSaveContact}
+      />
     </div>
   );
 }

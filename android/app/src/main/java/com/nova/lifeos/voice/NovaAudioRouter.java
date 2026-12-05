@@ -56,7 +56,7 @@ public final class NovaAudioRouter {
             boolean hasWired = false;
             for (AudioDeviceInfo dev : outputs) {
                 int type = dev.getType();
-                if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
+                if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
                     hasBt = true;
                 } else if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET || type == AudioDeviceInfo.TYPE_USB_HEADSET) {
                     hasWired = true;

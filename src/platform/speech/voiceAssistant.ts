@@ -12,6 +12,8 @@ import { getUserSettings } from '../settings/userSettings';
 import { replacePersianWordNumbers } from './persianNumbers';
 import { preparePersianForPiperTts } from './persianPronunciation';
 import { prepareTextForNlu } from './voicePipeline';
+import { classifySemanticIntent } from '../nlu/semanticRouter';
+import { applyPersonalLexicon, recordHabitEvent } from '../nlu/personalLearning';
 
 export type AssistantIntent =
   | { type: 'CHITCHAT'; reply: string }
@@ -72,6 +74,7 @@ export type AssistantIntent =
   | { type: 'CALCULATE'; expression: string; result: number }
   | { type: 'EXPORT_BACKUP' }
   | { type: 'WEATHER' }
+  | { type: 'CLARIFY_INTENT'; raw: string; options: Array<{ intent: string; labelFa: string }> }
   | { type: 'FALLBACK'; raw: string };
 
 interface SpeechRecognitionEventLike {
@@ -231,6 +234,8 @@ export function createPersianRecognizer(callbacks: {
   onFinal: (text: string) => void;
   onError: (msg: string) => void;
   onEnd: () => void;
+  onCaptureStarted?: () => void;
+  onRmsLevel?: (rms: number) => void;
 }): PersianRecognizerHandle | null {
   // 1. مسیر نیتیو اندروید (SpeechRecognizer واقعی بدون محدودیت WebView)
   if (novaNative.isAvailable()) {
@@ -262,6 +267,8 @@ export function createPersianRecognizer(callbacks: {
           onState: (state) => {
             if (state === 'ended') finish();
           },
+          onCaptureStarted: () => callbacks.onCaptureStarted?.(),
+          onRmsLevel: (rms) => callbacks.onRmsLevel?.(rms),
         });
 
         const { sttMode } = getUserSettings();
@@ -1123,6 +1130,46 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
   matches.sort((a, b) => b.confidence - a.confidence);
   if (matches.length > 0 && matches[0].confidence >= 70) {
     return matches[0].intent;
+  }
+
+  // لایه معنایی آفلاین + یادگیری شخصی (TF-IDF char n-gram + prototype scoring)
+  const semantic = classifySemanticIntent(applyPersonalLexicon(rawText));
+  if (semantic) {
+    if (!semantic.ambiguous && semantic.confidence >= 0.42) {
+      recordHabitEvent(semantic.intent);
+      switch (semantic.intent) {
+        case 'knowledge':
+          return { type: 'KNOWLEDGE_QUERY', query: rawText.trim() };
+        case 'weather':
+          return { type: 'WEATHER' };
+        case 'time':
+          return { type: 'TIME_DATE' };
+        case 'battery':
+          return { type: 'BATTERY_STATUS' };
+        case 'sos':
+          return { type: 'SOS_CALL' };
+        case 'flashlight':
+          return { type: 'TOGGLE_FLASHLIGHT' };
+        case 'wifi':
+          return { type: 'TOGGLE_CONNECTIVITY', target: 'wifi', enabled: !/خاموش|قطع/.test(text) };
+        case 'bluetooth':
+          return { type: 'TOGGLE_CONNECTIVITY', target: 'bluetooth', enabled: !/خاموش|قطع/.test(text) };
+        case 'task_create':
+          return {
+            type: 'CREATE_TASK',
+            title: rawText.trim(),
+            priority: 'MEDIUM',
+            scheduledAt: null,
+          };
+      }
+    }
+    if (semantic.alternatives.length > 0) {
+      return {
+        type: 'CLARIFY_INTENT',
+        raw: rawText.trim(),
+        options: semantic.alternatives.map((a) => ({ intent: a.intent, labelFa: a.labelFa })),
+      };
+    }
   }
 
   // اگر هیچ مهارتی مطمئن نبود، الکی تسک نساز!

@@ -1,37 +1,93 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Button, Glass, Input } from 'glisse';
-import { Send } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Glass } from 'glisse';
+import { Mic, X } from 'lucide-react';
+import { LivingSendIcon } from '../../../design-system/icons/LivingIcons';
 import { toast } from 'sonner';
-import { novaNative, type DiscoveredMessenger, type SocialAppType } from '../../../platform/android/novaNative';
+import {
+  novaNative,
+  type ContactEntry,
+  type DiscoveredMessenger,
+  type SocialAppType,
+} from '../../../platform/android/novaNative';
 import { useNovaStore } from '../../../app/store';
-import { NovaSegmentedControl } from '../../../design-system/components/NovaSegmentedControl';
-import { NovaMenuSelect } from '../../../design-system/components/NovaMenuSelect';
+import { SquircleCard } from '../../../design-system/components/SquircleCard';
+import { voiceSessionManager } from '../../../platform/speech/voiceSessionManager';
+import { soundEngine } from '../../../platform/audio/soundEngine';
 
-const FALLBACK_MESSENGERS: Array<{ value: SocialAppType; label: string }> = [
-  { value: 'telegram', label: 'تلگرام' },
-  { value: 'whatsapp', label: 'واتساپ' },
-  { value: 'eitaa', label: 'ایتا' },
-  { value: 'bale', label: 'بله' },
-  { value: 'soroush', label: 'سروش‌پلاس' },
-  { value: 'rubika', label: 'روبیکا' },
-  { value: 'shad', label: 'شاد' },
-  { value: 'gap', label: 'گپ' },
-  { value: 'igap', label: 'آی‌گپ' },
-  { value: 'instagram', label: 'اینستاگرام' },
+const FALLBACK_MESSENGERS: Array<{ id: string; label: string }> = [
+  { id: 'telegram', label: 'تلگرام' },
+  { id: 'whatsapp', label: 'واتساپ' },
+  { id: 'eitaa', label: 'ایتا' },
+  { id: 'bale', label: 'بله' },
+  { id: 'rubika', label: 'روبیکا' },
+  { id: 'instagram', label: 'اینستاگرام' },
 ];
+
+const QUICK_REPLIES = [
+  'الان می‌رسم',
+  'در حال رانندگی هستم، بعداً تماس می‌گیرم',
+  'باشه، حتماً',
+  'لطفاً لوکیشن بفرست',
+];
+
+interface SentMessageEntry {
+  id: string;
+  recipient: string;
+  channelLabel: string;
+  body: string;
+  sentAt: number;
+}
+
+const SENT_MESSAGES_KEY = 'nova_sent_messages_v1';
+const LOCAL_CONTACTS_KEY = 'nova_local_contacts_v1';
+
+function loadLocalContacts(): ContactEntry[] {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_CONTACTS_KEY);
+    return raw ? (JSON.parse(raw) as ContactEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadSentMessages(): SentMessageEntry[] {
+  try {
+    const raw = window.localStorage.getItem(SENT_MESSAGES_KEY);
+    return raw ? (JSON.parse(raw) as SentMessageEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSentMessage(entry: SentMessageEntry): SentMessageEntry[] {
+  const next = [entry, ...loadSentMessages()].slice(0, 24);
+  try {
+    window.localStorage.setItem(SENT_MESSAGES_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return next;
+}
 
 export function MessagesPage() {
   const { draftMessageRecipient, setDraftMessageRecipient } = useNovaStore();
-  const [channel, setChannel] = useState<'sms' | 'app'>('sms');
+  const [channel, setChannel] = useState<string>('sms');
   const [discovered, setDiscovered] = useState<DiscoveredMessenger[]>([]);
-  const [app, setApp] = useState<SocialAppType>('telegram');
-  const [recipient, setRecipient] = useState('');
+  const [contacts, setContacts] = useState<ContactEntry[]>(() => loadLocalContacts());
+  const [recipients, setRecipients] = useState<Array<{ name: string; number: string }>>([]);
+  const [recipientInput, setRecipientInput] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
+  const [isDictating, setIsDictating] = useState(false);
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
+  const [history, setHistory] = useState<SentMessageEntry[]>(() => loadSentMessages());
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     if (draftMessageRecipient) {
-      setRecipient(draftMessageRecipient.number || draftMessageRecipient.name || '');
+      const label = draftMessageRecipient.name || draftMessageRecipient.number;
+      setRecipients([{ name: label, number: draftMessageRecipient.number || label }]);
       setDraftMessageRecipient(null);
     }
   }, [draftMessageRecipient, setDraftMessageRecipient]);
@@ -39,117 +95,343 @@ export function MessagesPage() {
   useEffect(() => {
     if (!novaNative.isAvailable()) return;
     void novaNative.discoverDeviceCapabilities().then((caps) => {
-      if (caps.messengers && caps.messengers.length > 0) {
-        setDiscovered(caps.messengers);
-        setApp(caps.messengers[0].id as SocialAppType);
-      }
+      if (caps.messengers?.length) setDiscovered(caps.messengers);
     });
+    void novaNative.getContacts().then(setContacts);
   }, []);
 
-  const messengerOptions = useMemo(() => {
-    if (discovered.length > 0) {
-      return discovered.map((m) => ({ value: m.id, label: m.label }));
-    }
-    return FALLBACK_MESSENGERS;
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedQuery(recipientInput.trim().toLowerCase()), 150);
+    return () => window.clearTimeout(t);
+  }, [recipientInput]);
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => {
+      const off = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKeyboardOffset(off > 80 ? off : 0);
+    };
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    };
+  }, []);
+
+  const channels = useMemo(() => {
+    const apps =
+      discovered.length > 0
+        ? discovered.map((m) => ({ id: m.id, label: m.label }))
+        : FALLBACK_MESSENGERS;
+    return [{ id: 'sms', label: 'پیامک' }, ...apps];
   }, [discovered]);
+
+  const suggestions = useMemo(() => {
+    if (!debouncedQuery) return [];
+    return contacts
+      .filter(
+        (c) =>
+          c.name.toLowerCase().includes(debouncedQuery) || c.number.includes(debouncedQuery)
+      )
+      .slice(0, 4);
+  }, [contacts, debouncedQuery]);
+
+  const addRecipientChip = (name: string, number: string) => {
+    setRecipients((prev) =>
+      prev.some((r) => r.number === number) ? prev : [...prev, { name, number }]
+    );
+    setRecipientInput('');
+  };
+
+  const activeTarget = recipients[0]?.number || recipientInput.trim();
+  const activeChannelLabel = channels.find((c) => c.id === channel)?.label ?? channel;
+
+  const toggleDictation = () => {
+    if (isDictating) {
+      voiceSessionManager.stop('CHAT_INLINE');
+      setIsDictating(false);
+      return;
+    }
+    soundEngine.tap();
+    setIsDictating(true);
+    voiceSessionManager.start('CHAT_INLINE', {
+      onInterim: (txt) => setBody(txt),
+      onFinal: (txt) => {
+        setIsDictating(false);
+        if (txt.trim()) setBody(txt.trim());
+      },
+      onError: (msg) => {
+        setIsDictating(false);
+        if (msg) toast.error(msg);
+      },
+      onEnd: () => setIsDictating(false),
+    });
+  };
 
   const handleSend = async () => {
     if (!body.trim()) {
       toast.error('متن پیام را وارد کن.');
       return;
     }
+    if (!activeTarget) {
+      toast.error('گیرنده را انتخاب یا شماره را وارد کن.');
+      return;
+    }
+
     setSending(true);
     try {
-      if (channel === 'sms') {
-        if (!recipient.trim()) {
-          toast.error('شماره یا نام مخاطب را وارد کن.');
-          return;
-        }
-        if (novaNative.isAvailable()) {
-          const isNum = /^\+?\d[\d\s-]{5,}$/.test(recipient.trim());
-          const res = await novaNative.sendSms(recipient.trim(), body.trim(), {
-            number: isNum ? recipient.trim() : undefined,
-            sendDirect: true,
-          });
-          toast.success(res.sentDirect ? 'پیامک مستقیم ارسال شد.' : 'اپ پیامک با متن آماده باز شد.');
-          if (res.sentDirect) setBody('');
-        } else {
-          window.location.href = `sms:${recipient.trim()}?body=${encodeURIComponent(body.trim())}`;
-        }
-      } else {
-        if (novaNative.isAvailable()) {
-          await novaNative.sendAppMessage(app, recipient.trim(), body.trim());
-          toast.success(`پیام در ${messengerOptions.find((m) => m.value === app)?.label ?? app} آماده شد.`);
-        } else {
-          toast('ارسال پیام از طریق پیام‌رسان‌ها فقط در نسخه اندروید فعال است.');
+      const targets =
+        recipients.length > 0 ? recipients : [{ name: activeTarget, number: activeTarget }];
+
+      for (const target of targets) {
+        if (channel === 'sms') {
+          if (novaNative.isAvailable()) {
+            const isNum = /^\+?\d[\d\s-]{5,}$/.test(target.number);
+            await novaNative.sendSms(target.number, body.trim(), {
+              number: isNum ? target.number : undefined,
+              sendDirect: true,
+            });
+          } else {
+            window.location.href = `sms:${target.number}?body=${encodeURIComponent(body.trim())}`;
+          }
+        } else if (novaNative.isAvailable()) {
+          await novaNative.sendAppMessage(channel as SocialAppType, target.number, body.trim());
         }
       }
+
+      setHistory(
+        saveSentMessage({
+          id: `${Date.now()}`,
+          recipient: targets.map((t) => t.name).join('، '),
+          channelLabel: activeChannelLabel,
+          body: body.trim(),
+          sentAt: Date.now(),
+        })
+      );
+      toast.success(`پیام از طریق ${activeChannelLabel} آماده/ارسال شد.`);
+      setBody('');
+      if (textareaRef.current) textareaRef.current.style.height = 'auto';
     } finally {
       setSending(false);
     }
   };
 
   return (
-    <div className="nova-page-shell nova-pan-y">
-      <NovaSegmentedControl
-        aria-label="کانال ارسال پیام"
-        size="lg"
-        value={channel}
-        onValueChange={(v) => setChannel(v as 'sms' | 'app')}
-        items={[
-          { value: 'sms', label: 'پیامک' },
-          { value: 'app', label: 'پیام‌رسان' },
-        ]}
-      />
-
-      <Glass variant="regular" style={{ borderRadius: 24, padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {channel === 'app' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-              {discovered.length > 0 ? `پیام‌رسان‌های نصب‌شده (${discovered.length})` : 'انتخاب پیام‌رسان'}
+    <div
+      className="nova-page-shell nova-pan-y"
+      style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 148 }}
+    >
+      {/* نوار گیرنده با چیپ‌های توکنی */}
+      <Glass variant="regular" style={{ borderRadius: 22, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+          <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>به:</span>
+          {recipients.map((r) => (
+            <span
+              key={r.number}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '4px 10px',
+                borderRadius: 999,
+                background: 'rgba(59, 130, 246, 0.22)',
+                border: '1px solid rgba(59, 130, 246, 0.38)',
+                fontSize: '0.76rem',
+                fontWeight: 600,
+              }}
+            >
+              {r.name}
+              <button
+                type="button"
+                aria-label={`حذف ${r.name}`}
+                onClick={() => setRecipients((prev) => prev.filter((x) => x.number !== r.number))}
+                style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, display: 'flex' }}
+              >
+                <X size={13} />
+              </button>
             </span>
-            <NovaMenuSelect
-              aria-label="انتخاب پیام‌رسان"
-              value={app}
-              onValueChange={(v) => setApp(v as SocialAppType)}
-              items={messengerOptions}
-            />
+          ))}
+          <input
+            value={recipientInput}
+            onChange={(e) => setRecipientInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && recipientInput.trim()) {
+                e.preventDefault();
+                addRecipientChip(recipientInput.trim(), recipientInput.trim());
+              }
+            }}
+            placeholder="نام مخاطب یا شماره..."
+            style={{
+              flex: 1,
+              minWidth: 120,
+              background: 'transparent',
+              border: 'none',
+              outline: 'none',
+              color: 'inherit',
+              fontSize: '0.86rem',
+            }}
+          />
+        </div>
+
+        {suggestions.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {suggestions.map((c) => (
+              <Button
+                key={`${c.name}-${c.number}`}
+                variant="glass"
+                size="sm"
+                onClick={() => addRecipientChip(c.name, c.number)}
+              >
+                {c.name} ({c.number})
+              </Button>
+            ))}
           </div>
         )}
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
-            {channel === 'sms' ? 'گیرنده (نام مخاطب یا شماره)' : 'نام یا شماره گیرنده (اختیاری)'}
-          </span>
-          <Input
-            size="lg"
-            placeholder={channel === 'sms' ? 'مثلاً 0912... یا علی' : 'مثلاً 0912...'}
-            value={recipient}
-            onValueChange={setRecipient}
-          />
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>متن پیام</span>
-          <textarea
-            className="nova-glass-textarea"
-            rows={4}
-            placeholder="پیامت رو اینجا بنویس..."
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-          />
-        </div>
-
-        <Button
-          variant="filled"
-          size="lg"
-          loading={sending}
-          icon={<Send size={16} strokeWidth={1.5} className="rtl-mirror" />}
-          onClick={() => void handleSend()}
-        >
-          ارسال پیام
-        </Button>
       </Glass>
+
+      {/* ریل افقی کانال‌های نصب‌شده */}
+      <div
+        data-qa-overflow-ok="true"
+        style={{
+          display: 'flex',
+          gap: 8,
+          overflowX: 'auto',
+          paddingBottom: 4,
+          WebkitOverflowScrolling: 'touch',
+        }}
+      >
+        {channels.map((ch) => {
+          const active = channel === ch.id;
+          return (
+            <Button
+              key={ch.id}
+              variant={active ? 'filled' : 'glass'}
+              size="sm"
+              onClick={() => setChannel(ch.id)}
+              style={{ flexShrink: 0 }}
+            >
+              {ch.label}
+            </Button>
+          );
+        })}
+      </div>
+
+      {/* پاسخ‌های سریع */}
+      <div
+        data-qa-overflow-ok="true"
+        style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}
+      >
+        {QUICK_REPLIES.map((qr) => (
+          <Button
+            key={qr}
+            variant="glass"
+            size="sm"
+            onClick={() => setBody(qr)}
+            style={{ flexShrink: 0 }}
+          >
+            {qr}
+          </Button>
+        ))}
+      </div>
+
+      {/* تاریخچه ۲ ستونه پیام‌های ارسالی */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
+          gap: 10,
+        }}
+      >
+        {history.map((item) => (
+          <SquircleCard
+            key={item.id}
+            onClick={() => {
+              setRecipients([{ name: item.recipient, number: item.recipient }]);
+              setBody(item.body);
+            }}
+            style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 6 }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.72rem' }}>
+              <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {item.recipient}
+              </span>
+              <span style={{ color: 'var(--accent-primary)' }}>{item.channelLabel}</span>
+            </div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              {item.body}
+            </div>
+          </SquircleCard>
+        ))}
+      </div>
+
+      {/* نوار نوشتن و ارسال چسبیده به پایین با همگام‌سازی کیبورد */}
+      <div
+        style={{
+          position: 'fixed',
+          left: 12,
+          right: 12,
+          bottom: keyboardOffset > 0 ? keyboardOffset + 8 : 82,
+          zIndex: 40,
+        }}
+      >
+        <Glass
+          variant="regular"
+          style={{
+            borderRadius: 26,
+            padding: '8px 10px',
+            display: 'flex',
+            alignItems: 'flex-end',
+            gap: 8,
+          }}
+        >
+          <Button
+            type="button"
+            variant={isDictating ? 'filled' : 'glass'}
+            tint={isDictating ? '#EF4444' : undefined}
+            size="md"
+            className="nova-circle-action"
+            icon={<Mic size={17} strokeWidth={1.5} />}
+            aria-label={isDictating ? 'توقف دیکته صوتی' : 'دیکته صوتی پیام'}
+            onClick={toggleDictation}
+          />
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={body}
+            onChange={(e) => {
+              setBody(e.target.value);
+              e.target.style.height = 'auto';
+              e.target.style.height = `${Math.min(110, e.target.scrollHeight)}px`;
+            }}
+            placeholder={`پیام در ${activeChannelLabel}...`}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              background: 'transparent',
+              border: 'none',
+              outline: 'none',
+              resize: 'none',
+              color: 'inherit',
+              fontSize: '0.9rem',
+              lineHeight: 1.5,
+              padding: '6px 4px',
+              maxHeight: 110,
+            }}
+          />
+          <Button
+            type="button"
+            variant="filled"
+            size="md"
+            className="nova-circle-action"
+            disabled={sending}
+            icon={<LivingSendIcon active={sending} size={16} />}
+            aria-label="ارسال پیام"
+            onClick={() => void handleSend()}
+          />
+        </Glass>
+      </div>
     </div>
   );
 }

@@ -17,10 +17,10 @@ interface NovaSegmentedControlProps {
 }
 
 /**
- * RTL-safe wrapper around Glisse SegmentedControl.
- * Renders Glisse's track in physical LTR with items reversed when in RTL so
- * item 0 sits visually on the right and Glisse's live WebGL2 lens & refraction
- * align 100% pixel-for-pixel under the user's finger.
+ * Source-exact RTL wrapper around untouched Glisse SegmentedControl.
+ * Sets --lg-tab-width to calc(100% / items.length) and reverses items in data
+ * so item 0 sits visually on the right while Glisse's native LTR lens physics
+ * and live WebGL2 refraction align pixel-for-pixel under the user's finger.
  */
 export function NovaSegmentedControl({
   items,
@@ -36,16 +36,7 @@ export function NovaSegmentedControl({
       [...items].reverse().map((item) => ({
         value: item.value,
         label: (
-          <span
-            dir="rtl"
-            style={{
-              display: 'block',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              maxWidth: '100%',
-            }}
-          >
+          <span dir="rtl" className="segment-fa">
             {item.label}
           </span>
         ),
@@ -53,8 +44,14 @@ export function NovaSegmentedControl({
     [items]
   );
 
+  const count = Math.max(1, items.length);
+
   return (
-    <div dir="ltr" style={{ width: '100%', maxWidth: '100%', minWidth: 0, ...style }}>
+    <div
+      dir="ltr"
+      data-qa="segmented-control"
+      style={{ width: '100%', maxWidth: '100%', minWidth: 0, ...style }}
+    >
       <SegmentedControl
         aria-label={ariaLabel}
         size={size}
@@ -62,7 +59,14 @@ export function NovaSegmentedControl({
         defaultValue={defaultValue}
         onValueChange={onValueChange}
         items={rtlItems}
-        style={{ width: '100%', maxWidth: '100%' }}
+        className="persian-segments"
+        style={
+          {
+            '--lg-tab-width': `calc(100% / ${count})`,
+            width: '100%',
+            maxWidth: '100%',
+          } as CSSProperties
+        }
       />
     </div>
   );

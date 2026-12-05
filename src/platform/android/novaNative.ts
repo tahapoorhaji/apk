@@ -260,6 +260,14 @@ export interface NovaNativePlugin {
     listenerFunc: (event: SpeechStateEvent) => void
   ): Promise<PluginListenerHandle>;
   addListener(
+    eventName: 'captureStarted',
+    listenerFunc: (event: { timestampNs?: number; sampleRate?: number }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'speechLevel',
+    listenerFunc: (event: { rms?: number }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
     eventName: 'modelDownloadProgress',
     listenerFunc: (event: ModelDownloadProgressEvent) => void
   ): Promise<PluginListenerHandle>;
@@ -679,6 +687,8 @@ export const novaNative = {
     onResult: (text: string) => void;
     onError: (message: string) => void;
     onState?: (state: SpeechStateEvent['state']) => void;
+    onCaptureStarted?: () => void;
+    onRmsLevel?: (rms: number) => void;
   }): () => void {
     if (!isAndroidNative()) return () => {};
     let active = true;
@@ -697,10 +707,16 @@ export const novaNative = {
       const h4 = await NovaNative.addListener('speechState', (e) => {
         if (active && handlers.onState && e?.state) handlers.onState(e.state);
       });
+      const h5 = await NovaNative.addListener('captureStarted', () => {
+        if (active && handlers.onCaptureStarted) handlers.onCaptureStarted();
+      });
+      const h6 = await NovaNative.addListener('speechLevel', (e) => {
+        if (active && handlers.onRmsLevel && typeof e?.rms === 'number') handlers.onRmsLevel(e.rms);
+      });
       if (!active) {
-        await Promise.all([h1.remove(), h2.remove(), h3.remove(), h4.remove()]);
+        await Promise.all([h1.remove(), h2.remove(), h3.remove(), h4.remove(), h5.remove(), h6.remove()]);
       } else {
-        handles.push(h1, h2, h3, h4);
+        handles.push(h1, h2, h3, h4, h5, h6);
       }
     };
 

@@ -7,8 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview",
-    "postinstall": "node scripts/patch-glisse-rtl.mjs"
+    "preview": "vite preview"
   },
   "dependencies": {
     "@capacitor-community/sqlite": "^6.0.2",
@@ -30,6 +29,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^6.2.3",
+    "@playwright/test": "^1.65.2",
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

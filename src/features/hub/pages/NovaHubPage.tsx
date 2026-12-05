@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
 import { Button, Glass } from 'glisse';
-import { Globe, Mic, Send, Sparkles, X } from 'lucide-react';
+import { Globe, Mic, Sparkles, X } from 'lucide-react';
+import { LivingSendIcon } from '../../../design-system/icons/LivingIcons';
 import { toast } from 'sonner';
 import { useNovaStore } from '../../../app/store';
 import { soundEngine } from '../../../platform/audio/soundEngine';
 import { voiceSessionManager } from '../../../platform/speech/voiceSessionManager';
 import { SquircleCard } from '../../../design-system/components/SquircleCard';
 import { InlineVoiceWaveform } from '../components/InlineVoiceWaveform';
-import { SiriFluidOrb } from '../../../design-system/components/SiriFluidOrb';
+import { UnifiedVoiceOrb, type VoiceOrbState } from '../../../design-system/components/UnifiedVoiceOrb';
 import { ShimmerTranscript } from '../../../design-system/components/ShimmerTranscript';
 import { snappySpring } from '../../../design-system/motion';
 
@@ -28,6 +29,8 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
   const { chatMessages, chatDraft, setChatDraft } = useNovaStore();
   const [keyboardOffset, setKeyboardOffset] = useState(0);
   const [isRecording, setIsRecording] = useState(false);
+  const [orbState, setOrbState] = useState<VoiceOrbState>('idle');
+  const [rmsLevel, setRmsLevel] = useState(0);
   const [liveTranscript, setLiveTranscript] = useState('');
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -67,25 +70,42 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
     transcriptRef.current = '';
     setLiveTranscript('');
     setIsRecording(true);
+    setOrbState('arming');
+    setRmsLevel(0);
 
     voiceSessionManager.start('CHAT_INLINE', {
+      onCaptureStarted: () => {
+        setOrbState('listening');
+      },
+      onRmsLevel: (rms) => {
+        setRmsLevel(rms);
+      },
       onInterim: (text) => {
         transcriptRef.current = text;
         setLiveTranscript(text);
+        setOrbState('listening');
       },
       onFinal: (text) => {
         setIsRecording(false);
+        setOrbState('processing');
+        setRmsLevel(0);
         const clean = text.trim();
         if (clean) {
           onRunCommand(clean);
         }
+        window.setTimeout(() => setOrbState('idle'), 500);
       },
       onError: (msg) => {
         setIsRecording(false);
+        setOrbState('error');
+        setRmsLevel(0);
         if (msg) toast.error(msg);
+        window.setTimeout(() => setOrbState('idle'), 900);
       },
       onEnd: () => {
         setIsRecording(false);
+        setRmsLevel(0);
+        setOrbState((prev) => (prev === 'error' || prev === 'processing' ? prev : 'idle'));
       },
     });
   };
@@ -221,7 +241,7 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
         }}
       >
         {!isRecording && (
-          <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
+          <div data-qa-overflow-ok="true" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
             {QUICK_CHIPS.map((chip) => (
               <Button
                 key={chip}
@@ -277,7 +297,7 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
                   minWidth: 0,
                 }}
               >
-                <SiriFluidOrb active={isRecording} size={34} />
+                <UnifiedVoiceOrb state={orbState} rms={rmsLevel} size={38} onPress={sendInlineVoiceNow} />
                 <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
                   <InlineVoiceWaveform />
                   <ShimmerTranscript text={liveTranscript} placeholder="در حال شنیدن..." />
@@ -289,7 +309,7 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
                 variant="filled"
                 size="lg"
                 className="nova-circle-action"
-                icon={<Send size={16} strokeWidth={1.5} className="rtl-mirror" />}
+                icon={<LivingSendIcon active={Boolean(liveTranscript)} size={16} />}
                 aria-label="ارسال فرمان صوتی"
                 onClick={sendInlineVoiceNow}
               />
@@ -334,7 +354,7 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
                 variant="filled"
                 size="lg"
                 className="nova-circle-action"
-                icon={<Send size={16} strokeWidth={1.5} className="rtl-mirror" />}
+                icon={<LivingSendIcon active={Boolean(liveTranscript)} size={16} />}
                 aria-label="ارسال"
               />
             </form>

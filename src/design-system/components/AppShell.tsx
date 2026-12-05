@@ -24,6 +24,7 @@ export function AppShell({
 
   return (
     <div
+      data-qa-screen={activePage}
       style={{ display: 'flex', flexDirection: 'column', minHeight: '100dvh', position: 'relative', zIndex: 1 }}
       onPointerDown={(e) => {
         // Right-edge swipe trigger in RTL (within 28px of right viewport edge)

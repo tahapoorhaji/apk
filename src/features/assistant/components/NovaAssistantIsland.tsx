@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { SquircleCard } from '../../../design-system/components/SquircleCard';
-import { SiriFluidOrb } from '../../../design-system/components/SiriFluidOrb';
+import { UnifiedVoiceOrb } from '../../../design-system/components/UnifiedVoiceOrb';
 import { ShimmerTranscript } from '../../../design-system/components/ShimmerTranscript';
 import { islandSpring } from '../../../design-system/motion';
 import { useNovaStore } from '../../../app/store';
@@ -54,6 +54,7 @@ import { soundEngine } from '../../../platform/audio/soundEngine';
 import { haptics } from '../../../platform/haptics/haptics';
 import { novaNative, type MediaStatus, type SocialAppType } from '../../../platform/android/novaNative';
 import { getUserSettings } from '../../../platform/settings/userSettings';
+import { recordLearnedIntentExample } from '../../../platform/nlu/personalLearning';
 
 interface NovaAssistantIslandProps {
   isOpen: boolean;
@@ -104,6 +105,7 @@ export function NovaAssistantIsland({
   const [mode, setMode] = useState<'VOICE' | 'TEXT'>('VOICE');
   const [isListening, setIsListening] = useState(false);
   const [phase, setPhase] = useState<AssistantPhase>('idle');
+  const [rmsLevel, setRmsLevel] = useState(0);
   const [liveTranscript, setLiveTranscript] = useState('');
   const [replyText, setReplyText] = useState('');
   const [fallbackRaw, setFallbackRaw] = useState<string | null>(null);
@@ -813,6 +815,17 @@ export function NovaAssistantIsland({
         break;
       }
 
+      case 'CLARIFY_INTENT': {
+        const memHit = executeRecallMemoryTool(intent.raw);
+        if (memHit) {
+          respond(memHit.reply);
+          break;
+        }
+        setFallbackRaw(intent.raw);
+        respond('منظورت کدومه؟ می‌تونی بگی تو گوگل/دانشنامه بگردم یا به عنوان کار ثبتش کنم:');
+        break;
+      }
+
       case 'FALLBACK': {
         const memHit = executeRecallMemoryTool(intent.raw);
         if (memHit) {
@@ -879,6 +892,12 @@ export function NovaAssistantIsland({
     }
 
     const started = voiceSessionManager.start('ISLAND_OVERLAY', {
+      onCaptureStarted: () => {
+        setPhase('listening');
+      },
+      onRmsLevel: (rms) => {
+        setRmsLevel(rms);
+      },
       onInterim: (txt) => {
         if (silenceTimer) {
           window.clearTimeout(silenceTimer);
@@ -1235,6 +1254,7 @@ export function NovaAssistantIsland({
                       size="sm"
                       icon={<Globe size={13} strokeWidth={1.5} />}
                       onClick={() => {
+                        recordLearnedIntentExample(fallbackRaw, 'knowledge');
                         window.open(`https://www.google.com/search?q=${encodeURIComponent(fallbackRaw)}`, '_blank');
                         setFallbackRaw(null);
                       }}
@@ -1246,6 +1266,7 @@ export function NovaAssistantIsland({
                       size="sm"
                       icon={<PlusCircle size={13} strokeWidth={1.5} />}
                       onClick={async () => {
+                        recordLearnedIntentExample(fallbackRaw, 'task_create');
                         await createTask({ title: fallbackRaw, priority: 'MEDIUM', scheduledAt: null });
                         setFallbackRaw(null);
                         respond(`«${fallbackRaw}» به عنوان تسک ثبت شد.`);
@@ -1259,17 +1280,22 @@ export function NovaAssistantIsland({
 
               {mode === 'VOICE' ? (
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14, paddingTop: 4 }}>
-                  <SiriFluidOrb active={isListening} size={44} />
-                  {phase === 'thinking' && <Spinner />}
-                  <Button
-                    variant="filled"
-                    size="lg"
-                    className="nova-circle-action"
-                    tint={isListening ? '#EF4444' : undefined}
-                    icon={<Mic size={20} strokeWidth={1.5} />}
-                    aria-label={isListening ? 'توقف شنیدن' : 'شروع شنیدن'}
-                    onClick={toggleListening}
+                  <UnifiedVoiceOrb
+                    state={
+                      isListening
+                        ? 'listening'
+                        : phase === 'thinking'
+                          ? 'processing'
+                          : phase === 'speaking'
+                            ? 'speaking'
+                            : 'idle'
+                    }
+                    rms={rmsLevel}
+                    size={54}
+                    onPress={toggleListening}
+                    ariaLabel={isListening ? 'توقف شنیدن' : 'شروع شنیدن'}
                   />
+                  {phase === 'thinking' && <Spinner />}
                 </div>
               ) : (
                 <form onSubmit={handleManualSubmit} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

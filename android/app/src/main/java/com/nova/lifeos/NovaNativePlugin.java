@@ -257,6 +257,21 @@ public class NovaNativePlugin extends Plugin {
                     data.put("message", message);
                     notifyListeners("speechError", data);
                 }
+
+                @Override
+                public void onCaptureStarted(long timestampNs, int sampleRate) {
+                    JSObject data = new JSObject();
+                    data.put("timestampNs", timestampNs);
+                    data.put("sampleRate", sampleRate);
+                    notifyListeners("captureStarted", data);
+                }
+
+                @Override
+                public void onRmsLevel(float rms) {
+                    JSObject data = new JSObject();
+                    data.put("rms", rms);
+                    notifyListeners("speechLevel", data);
+                }
             });
 
             JSObject ret = new JSObject();
