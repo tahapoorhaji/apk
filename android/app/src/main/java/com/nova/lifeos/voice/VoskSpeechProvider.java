@@ -22,7 +22,9 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
 
     private static final int SAMPLE_RATE = 16000;
     private static final long AUTO_FINALIZE_SILENCE_MS = 1500L;
+    private static final long RMS_SILENCE_MS = 1300L;
     private static final long NO_SPEECH_TIMEOUT_MS = 6500L;
+    private static final long MAX_UTTERANCE_MS = 20000L;
 
     private final Context context;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -35,6 +37,7 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
     private volatile boolean hasDetectedSpeech = false;
     private volatile long sessionStartMs = 0L;
     private volatile long lastPartialChangeMs = 0L;
+    private volatile long lastRmsAboveFloorMs = 0L;
     private volatile String lastPartialText = "";
     private Recognizer activeRecognizer;
     private Listener activeListener;
@@ -44,8 +47,23 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
         public void run() {
             if (!active) return;
             long now = System.currentTimeMillis();
+            if (now - sessionStartMs >= MAX_UTTERANCE_MS) {
+                if (hasDetectedSpeech && !lastPartialText.isEmpty()) {
+                    finalizeNow();
+                } else {
+                    Listener l = activeListener;
+                    stopInternal();
+                    if (l != null) {
+                        l.onError(-4, "زمان ضبط به پایان رسید");
+                        l.onState("ended");
+                    }
+                }
+                return;
+            }
             if (hasDetectedSpeech) {
-                if (now - lastPartialChangeMs >= AUTO_FINALIZE_SILENCE_MS) {
+                boolean partialStale = (now - lastPartialChangeMs >= AUTO_FINALIZE_SILENCE_MS);
+                boolean rmsSilent = (now - lastRmsAboveFloorMs >= RMS_SILENCE_MS) && !lastPartialText.isEmpty();
+                if (partialStale || rmsSilent) {
                     finalizeNow();
                     return;
                 }
@@ -105,6 +123,7 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
         lastPartialText = "";
         sessionStartMs = System.currentTimeMillis();
         lastPartialChangeMs = sessionStartMs;
+        lastRmsAboveFloorMs = sessionStartMs;
         activeListener = listener;
         listener.onState("ready");
 
@@ -186,7 +205,7 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                         }
                     } else if (rms > adaptiveThreshold) {
                         hasDetectedSpeech = true;
-                        lastPartialChangeMs = System.currentTimeMillis();
+                        lastRmsAboveFloorMs = System.currentTimeMillis();
                     }
 
                     if (activeRecognizer == null) break;

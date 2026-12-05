@@ -11,11 +11,38 @@ html[data-glisse-refraction='off'] {
 .nova-page-shell {
   width: 100%;
   max-width: 680px;
+  min-width: 0;
   margin: 0 auto;
   padding: 8px 14px calc(24px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
   gap: 12px;
+  box-sizing: border-box;
+}
+
+.nova-page-shell > *,
+.squircle-card {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+/* Ensure Glisse controls never overflow or shrink inside flex/grid parents */
+.lg-input,
+.lg-segmented,
+.lg-select,
+.lg-slider {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+/* Legible Dark Optical Substrate for Floating Text-Bearing Chrome */
+.nova-legible-glass {
+  --lg-glass: rgb(11 15 23 / 0.88);
+  --lg-blur: 4.5px;
+  --lg-rim-shine: 0.25;
 }
 
 /* Lightweight tonal row action buttons (no Glisse WebGL2 overhead inside virtualized rows) */

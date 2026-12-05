@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const MARKER = '/* NOVA_GLISSE_RTL_PATCHED_V1 */';
+const MARKER = '/* NOVA_GLISSE_RTL_PATCHED_V2 */';
 
 const targets = [
   path.resolve('node_modules/glisse/dist/index.js'),
@@ -14,72 +14,107 @@ function patchBundle(filePath) {
   }
   let src = fs.readFileSync(filePath, 'utf8');
   if (src.includes(MARKER)) {
-    console.log(`[patch-glisse-rtl] Already patched: ${path.basename(filePath)}`);
+    console.log(`[patch-glisse-rtl] Already v2-patched: ${path.basename(filePath)}`);
     return;
   }
 
-  const measureTarget =
-    'const style = getComputedStyle(bar);\n\t\tpadding = parseFloat(style.paddingLeft) || 0;';
-  const measureReplacement =
-    `${MARKER}\n\t\tconst style = getComputedStyle(bar);\n\t\tconst isRTL = style.direction === "rtl";\n\t\tbar.__lgRTL = isRTL;\n\t\tpadding = parseFloat(isRTL ? style.paddingRight : style.paddingLeft) || 0;`;
+  // 1. Rect-exact SegmentedControl & TabBar attach()
+  const attachHeaderTarget = 'const mark = () => bar.toggleAttribute("data-away", active < 0 || Math.abs(state.x - active * slot) > .5);';
+  const attachHeaderReplacement = `${MARKER}
+\tconst rectForTab = (idx) => {
+\t\tif (idx < 0 || idx >= tabs.length) return { x: 0, w: width };
+\t\tconst barRect = bar.getBoundingClientRect();
+\t\tconst tabRect = tabs[idx].getBoundingClientRect();
+\t\tif (!barRect.width || !tabRect.width) return { x: idx * slot, w: width };
+\t\treturn {
+\t\t\tx: (tabRect.left - barRect.left) + inset,
+\t\t\tw: Math.max(0, tabRect.width - inset * 2)
+\t\t};
+\t};
+\tconst minTabX = () => Math.min(...tabs.map((_, i) => rectForTab(i).x));
+\tconst maxTabX = () => Math.max(...tabs.map((_, i) => rectForTab(i).x));
+\tconst nearestTabIndex = (clientX) => {
+\t\tlet best = 0;
+\t\tlet bestDist = Infinity;
+\t\tfor (let i = 0; i < tabs.length; i++) {
+\t\t\tconst r = tabs[i].getBoundingClientRect();
+\t\t\tif (clientX >= r.left && clientX <= r.right) return i;
+\t\t\tconst d = Math.abs((r.left + r.width / 2) - clientX);
+\t\t\tif (d < bestDist) { bestDist = d; best = i; }
+\t\t}
+\t\treturn best;
+\t};
+\tconst mark = () => bar.toggleAttribute("data-away", active < 0 || Math.abs(state.x - rectForTab(active).x) > .5);`;
 
-  if (!src.includes(measureTarget)) {
-    throw new Error(`Patch marker 1 (measure) missing in ${filePath}`);
+  if (!src.includes(attachHeaderTarget)) {
+    throw new Error(`Patch marker 1 (mark) missing in ${filePath}`);
   }
-  src = src.replace(measureTarget, measureReplacement);
+  src = src.replace(attachHeaderTarget, attachHeaderReplacement);
 
-  const paintTarget =
-    'const transform = `translateX(${x}px) scale(${sx}, ${sy})`;';
-  const paintReplacement =
-    'const isRTL = !!bar.__lgRTL;\n\t\tconst dx = isRTL ? -x : x;\n\t\tconst transform = `translateX(${dx}px) scale(${sx}, ${sy})`;';
+  // 2. paint() uses physical x directly and syncs exact width
+  const paintTarget = 'const transform = `translateX(${x}px) scale(${sx}, ${sy})`;\n\t\tlens.style.transform = tint.style.transform = transform;\n\t\tif (thumb) thumb.style.transform = transform;';
+  const paintReplacement = `const activeRect = rectForTab(active >= 0 ? active : 0);
+\t\tconst wPx = activeRect.w > 0 ? activeRect.w : width;
+\t\tlens.style.width = tint.style.width = wPx + "px";
+\t\tif (thumb) thumb.style.width = wPx + "px";
+\t\tconst transform = \`translateX(\${x}px) scale(\${sx}, \${sy})\`;
+\t\tlens.style.transform = tint.style.transform = transform;
+\t\tif (thumb) thumb.style.transform = transform;`;
 
   if (!src.includes(paintTarget)) {
-    throw new Error(`Patch marker 2 (paint transform) missing in ${filePath}`);
+    throw new Error(`Patch marker 2 (paint) missing in ${filePath}`);
   }
   src = src.replace(paintTarget, paintReplacement);
 
-  const rowTarget =
-    'row.style.transform = `scale(${1 / sx}, ${1 / sy}) translate(${-x + (sx - 1) * (inset + width / 2)}px, ${(sy - 1) * (inset + height / 2)}px)`;';
-  const rowReplacement =
-    'row.style.transform = `scale(${1 / sx}, ${1 / sy}) translate(${-dx + (sx - 1) * (isRTL ? -(inset + width / 2) : (inset + width / 2))}px, ${(sy - 1) * (inset + height / 2)}px)`;';
-
-  if (!src.includes(rowTarget)) {
-    throw new Error(`Patch marker 3 (row transform) missing in ${filePath}`);
+  // 3. settle() moves to rectForTab(active).x
+  const settleTarget = 'if (show) move(active * slot, false, instant || !shown);';
+  const settleReplacement = 'if (show) move(rectForTab(active).x, false, instant || !shown);';
+  if (!src.includes(settleTarget)) {
+    throw new Error(`Patch marker 3 (settle) missing in ${filePath}`);
   }
-  src = src.replace(rowTarget, rowReplacement);
+  src = src.replace(settleTarget, settleReplacement);
 
-  const posTarget =
-    'const position = (event) => clamp$1(gesture.anchor + (event.clientX - gesture.x) / gesture.scale, 0, slot * (tabs.length - 1));';
-  const posReplacement =
-    'const position = (event) => {\n\t\tconst delta = (event.clientX - gesture.x) / gesture.scale;\n\t\treturn clamp$1(gesture.anchor + (bar.__lgRTL ? -delta : delta), 0, slot * (tabs.length - 1));\n\t};';
-
+  // 4. position(event) clamps between minTabX() and maxTabX()
+  const posTarget = 'const position = (event) => clamp$1(gesture.anchor + (event.clientX - gesture.x) / gesture.scale, 0, slot * (tabs.length - 1));';
+  const posReplacement = 'const position = (event) => clamp$1(gesture.anchor + (event.clientX - gesture.x) / gesture.scale, minTabX(), maxTabX());';
   if (!src.includes(posTarget)) {
     throw new Error(`Patch marker 4 (position) missing in ${filePath}`);
   }
   src = src.replace(posTarget, posReplacement);
 
-  const lightTarget =
-    'const x = (event.clientX - box.left) / scale;\n\t\tglass.style.setProperty("--lg-x", `${clamp$1(x / (box.width / scale) * 100, 0, 100)}%`);\n\t\tlens.style.setProperty("--lg-x", `${clamp$1((x - padding - inset - state.x) / width * 100, 0, 100)}%`);';
-  const lightReplacement =
-    'const x = (event.clientX - box.left) / scale;\n\t\tconst fromStart = bar.__lgRTL ? box.width / scale - x : x;\n\t\tglass.style.setProperty("--lg-x", `${clamp$1(x / (box.width / scale) * 100, 0, 100)}%`);\n\t\tlens.style.setProperty("--lg-x", `${clamp$1((fromStart - padding - inset - state.x) / width * 100, 0, 100)}%`);';
-
-  if (!src.includes(lightTarget)) {
-    throw new Error(`Patch marker 5 (light) missing in ${filePath}`);
+  // 5. onPointerDown anchor & onPointerEnd hit-testing via DOM rects
+  const downAnchorTarget = 'anchor: tabs.indexOf(tab) * slot,';
+  const downAnchorReplacement = 'anchor: rectForTab(tabs.indexOf(tab)).x,';
+  if (!src.includes(downAnchorTarget)) {
+    throw new Error(`Patch marker 5 (onPointerDown anchor) missing in ${filePath}`);
   }
-  src = src.replace(lightTarget, lightReplacement);
+  src = src.replace(downAnchorTarget, downAnchorReplacement);
 
-  const keyTarget =
-    'const index = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (current + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length;';
-  const keyReplacement =
-    'const step = event.key === "ArrowRight" ? (bar.__lgRTL ? tabs.length - 1 : 1) : (bar.__lgRTL ? 1 : tabs.length - 1);\n\t\tconst index = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (current + step) % tabs.length;';
+  const endIdxTarget = 'const index = Math.round(position(event) / slot);';
+  const endIdxReplacement = 'const index = nearestTabIndex(event.clientX);';
+  if (!src.includes(endIdxTarget)) {
+    throw new Error(`Patch marker 6 (onPointerEnd index) missing in ${filePath}`);
+  }
+  src = src.replace(endIdxTarget, endIdxReplacement);
 
+  // 6. onKeyDown respects RTL visual direction
+  const keyTarget = 'const index = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (current + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length;';
+  const keyReplacement = 'const isRTL = getComputedStyle(bar).direction === "rtl";\n\t\tconst step = event.key === "ArrowRight" ? (isRTL ? tabs.length - 1 : 1) : (isRTL ? 1 : tabs.length - 1);\n\t\tconst index = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (current + step) % tabs.length;';
   if (!src.includes(keyTarget)) {
-    throw new Error(`Patch marker 6 (onKeyDown) missing in ${filePath}`);
+    throw new Error(`Patch marker 7 (onKeyDown) missing in ${filePath}`);
   }
   src = src.replace(keyTarget, keyReplacement);
 
+  // 7. Switch thumb RTL travel sign
+  const switchPaintTarget = 'thumb.style.transform = `translate(${x}px, -50%) scale(${scale})`;';
+  const switchPaintReplacement = 'const isSwitchRTL = getComputedStyle(el).direction === "rtl";\n\t\t\tthumb.style.transform = `translate(${isSwitchRTL ? -x : x}px, -50%) scale(${scale})`;';
+  if (!src.includes(switchPaintTarget)) {
+    throw new Error(`Patch marker 8 (Switch paint) missing in ${filePath}`);
+  }
+  src = src.replace(switchPaintTarget, switchPaintReplacement);
+
   fs.writeFileSync(filePath, src, 'utf8');
-  console.log(`[patch-glisse-rtl] Patched successfully: ${path.basename(filePath)}`);
+  console.log(`[patch-glisse-rtl] v2-patched successfully: ${path.basename(filePath)}`);
 }
 
 for (const file of targets) {

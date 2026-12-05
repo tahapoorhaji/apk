@@ -17,10 +17,11 @@ import {
   X,
 } from 'lucide-react';
 import { SquircleCard } from '../../../design-system/components/SquircleCard';
+import { SiriFluidOrb } from '../../../design-system/components/SiriFluidOrb';
+import { ShimmerTranscript } from '../../../design-system/components/ShimmerTranscript';
 import { islandSpring } from '../../../design-system/motion';
 import { useNovaStore } from '../../../app/store';
 import {
-  createPersianRecognizer,
   fetchLiveSummary,
   findBestMatchingTask,
   isSpeechSupported,
@@ -30,6 +31,7 @@ import {
   type LiveRichResult,
   type PersianRecognizerHandle,
 } from '../../../platform/speech/voiceAssistant';
+import { voiceSessionManager } from '../../../platform/speech/voiceSessionManager';
 import { resolveContextualFollowUp } from '../../../platform/speech/voicePipeline';
 import {
   executeBatteryTool,
@@ -876,7 +878,7 @@ export function NovaAssistantIsland({
       }, 6500);
     }
 
-    const rec = createPersianRecognizer({
+    const started = voiceSessionManager.start('ISLAND_OVERLAY', {
       onInterim: (txt) => {
         if (silenceTimer) {
           window.clearTimeout(silenceTimer);
@@ -913,10 +915,8 @@ export function NovaAssistantIsland({
       },
     });
 
-    if (rec) {
-      recognizerRef.current = rec;
+    if (started) {
       setIsListening(true);
-      rec.start();
     }
   }, [tasks, gamification, isOverlayMode]);
 
@@ -1074,6 +1074,7 @@ export function NovaAssistantIsland({
           >
             <Glass
               variant="regular"
+              className="nova-legible-glass"
               style={{
                 borderRadius: 28,
                 padding: 16,
@@ -1119,7 +1120,7 @@ export function NovaAssistantIsland({
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {liveTranscript ? (
-                  <p style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-primary)' }}>«{liveTranscript}»</p>
+                  <ShimmerTranscript text={liveTranscript} />
                 ) : (
                   <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                     {isListening
@@ -1258,6 +1259,7 @@ export function NovaAssistantIsland({
 
               {mode === 'VOICE' ? (
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14, paddingTop: 4 }}>
+                  <SiriFluidOrb active={isListening} size={44} />
                   {phase === 'thinking' && <Spinner />}
                   <Button
                     variant="filled"

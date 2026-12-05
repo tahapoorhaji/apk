@@ -58,6 +58,7 @@ export function AppShell({
       >
         <Glass
           variant="regular"
+          className="nova-legible-glass"
           style={{
             borderRadius: 24,
             padding: '6px 10px',

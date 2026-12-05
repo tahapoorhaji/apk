@@ -10,8 +10,7 @@ import {
 } from '../android/novaNative';
 import { getUserSettings } from '../settings/userSettings';
 import { replacePersianWordNumbers } from './persianNumbers';
-import { vowelizePersianForTts } from './persianDiacritics';
-import { verbalizePersianForTts } from './persianVerbalizer';
+import { preparePersianForPiperTts } from './persianPronunciation';
 import { prepareTextForNlu } from './voicePipeline';
 
 export type AssistantIntent =
@@ -316,7 +315,7 @@ export function createPersianRecognizer(callbacks: {
 
 export function speakPersian(text: string, onEnd?: () => void, turnId?: number): void {
   if (!text) return;
-  const ttsReadyText = vowelizePersianForTts(verbalizePersianForTts(text));
+  const ttsReadyText = preparePersianForPiperTts(text);
   if (novaNative.isAvailable()) {
     void novaNative.speak(ttsReadyText, turnId);
     return;

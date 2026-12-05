@@ -28,19 +28,42 @@ export function SquircleCard({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (!rect) return;
+
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
       const w = Math.round(rect.width);
       const h = Math.round(rect.height);
       setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+
+    measure();
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const borderSize = entry.borderBoxSize?.[0];
+      const w = Math.round(borderSize ? borderSize.inlineSize : entry.contentRect.width);
+      const h = Math.round(borderSize ? borderSize.blockSize : entry.contentRect.height);
+      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
     });
     ro.observe(el);
-    return () => ro.disconnect();
+
+    let cancelled = false;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) measure();
+      });
+    }
+    window.addEventListener('resize', measure);
+
+    return () => {
+      cancelled = true;
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, []);
 
   const paths = useMemo(() => {
-    if (size.w < 16 || size.h < 16) return null;
+    if (size.w < 10 || size.h < 10) return null;
     const r = Math.min(cornerRadius, Math.floor(Math.min(size.w, size.h) / 2));
     const outer = getSvgPath({
       width: size.w,
@@ -72,10 +95,15 @@ export function SquircleCard({
   return (
     <div
       ref={ref}
-      className={className}
+      className={`squircle-card ${className}`.trim()}
       onClick={onClick}
       style={{
         position: 'relative',
+        display: 'block',
+        width: '100%',
+        maxWidth: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         borderRadius: cornerRadius,
         background: paths ? 'transparent' : fillColor,
         border: paths ? 'none' : `1px solid ${borderColor}`,
@@ -92,6 +120,8 @@ export function SquircleCard({
           style={{
             position: 'absolute',
             inset: 0,
+            width: '100%',
+            height: '100%',
             pointerEvents: 'none',
             zIndex: 0,
           }}
@@ -100,7 +130,7 @@ export function SquircleCard({
           <path d={paths.inner} fill={fillColor} transform="translate(1, 1)" />
         </svg>
       )}
-      <div style={{ position: 'relative', zIndex: 1 }}>{children}</div>
+      <div style={{ position: 'relative', zIndex: 1, minWidth: 0, width: '100%' }}>{children}</div>
     </div>
   );
 }

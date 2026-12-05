@@ -5,13 +5,11 @@ import { Globe, Mic, Send, Sparkles, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useNovaStore } from '../../../app/store';
 import { soundEngine } from '../../../platform/audio/soundEngine';
-import {
-  createPersianRecognizer,
-  isSpeechSupported,
-  type PersianRecognizerHandle,
-} from '../../../platform/speech/voiceAssistant';
+import { voiceSessionManager } from '../../../platform/speech/voiceSessionManager';
 import { SquircleCard } from '../../../design-system/components/SquircleCard';
 import { InlineVoiceWaveform } from '../components/InlineVoiceWaveform';
+import { SiriFluidOrb } from '../../../design-system/components/SiriFluidOrb';
+import { ShimmerTranscript } from '../../../design-system/components/ShimmerTranscript';
 import { snappySpring } from '../../../design-system/motion';
 
 interface NovaHubPageProps {
@@ -33,7 +31,6 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
   const [liveTranscript, setLiveTranscript] = useState('');
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  const recognizerRef = useRef<PersianRecognizerHandle | null>(null);
   const transcriptRef = useRef('');
 
   useEffect(() => {
@@ -57,18 +54,12 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
 
   useEffect(() => {
     return () => {
-      recognizerRef.current?.stop();
+      voiceSessionManager.stop('CHAT_INLINE');
     };
   }, []);
 
-  const stopRecognizer = () => {
-    recognizerRef.current?.stop();
-    recognizerRef.current = null;
-    setIsRecording(false);
-  };
-
   const startInlineVoice = () => {
-    if (!isSpeechSupported()) {
+    if (!voiceSessionManager.isSupported()) {
       toast.error('تشخیص گفتار روی این دستگاه در دسترس نیست.');
       return;
     }
@@ -77,20 +68,20 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
     setLiveTranscript('');
     setIsRecording(true);
 
-    recognizerRef.current = createPersianRecognizer({
+    voiceSessionManager.start('CHAT_INLINE', {
       onInterim: (text) => {
         transcriptRef.current = text;
         setLiveTranscript(text);
       },
       onFinal: (text) => {
-        stopRecognizer();
+        setIsRecording(false);
         const clean = text.trim();
         if (clean) {
           onRunCommand(clean);
         }
       },
       onError: (msg) => {
-        stopRecognizer();
+        setIsRecording(false);
         if (msg) toast.error(msg);
       },
       onEnd: () => {
@@ -103,14 +94,16 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
     soundEngine.tap();
     transcriptRef.current = '';
     setLiveTranscript('');
-    stopRecognizer();
+    setIsRecording(false);
+    voiceSessionManager.stop('CHAT_INLINE');
   };
 
   const sendInlineVoiceNow = () => {
     soundEngine.tap();
     const pending = transcriptRef.current.trim();
-    stopRecognizer();
+    setIsRecording(false);
     setLiveTranscript('');
+    voiceSessionManager.stop('CHAT_INLINE');
     if (pending) {
       onRunCommand(pending);
     }
@@ -279,25 +272,16 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
                 style={{
                   flex: 1,
                   display: 'flex',
-                  flexDirection: 'column',
                   alignItems: 'center',
-                  gap: 4,
+                  gap: 8,
                   minWidth: 0,
                 }}
               >
-                <InlineVoiceWaveform />
-                <span
-                  style={{
-                    fontSize: '0.78rem',
-                    color: 'var(--text-secondary)',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    maxWidth: '100%',
-                  }}
-                >
-                  {liveTranscript || 'در حال شنیدن...'}
-                </span>
+                <SiriFluidOrb active={isRecording} size={34} />
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <InlineVoiceWaveform />
+                  <ShimmerTranscript text={liveTranscript} placeholder="در حال شنیدن..." />
+                </div>
               </div>
 
               <Button

@@ -1,13 +1,14 @@
-/* RTL Overrides for Glisse SegmentedControl, TabBar, and Switch */
+/* Pixel-Exact RTL Overrides for Glisse SegmentedControl, TabBar, and Switch */
 
+/* Keep sliding glass thumb anchored to physical left: 0 so JS rect-based translateX((tabRect.left - barRect.left) + inset) is 100% exact */
 [dir='rtl'] .lg-tab-lens,
 [dir='rtl'] .lg-tab-tint,
 [dir='rtl'] .lg-segmented-thumb {
-  left: auto;
-  right: calc(var(--lg-tab-inset) + var(--lg-thumb-inset));
-  transform: translateX(calc(-1 * var(--lg-tab-width) * var(--lg-index, 0)));
+  left: 0;
+  right: auto;
 }
 
+/* Switch thumb anchored inside right edge when unchecked, moves leftward (-57.9px * scale) when checked */
 [dir='rtl'] .lg-switch-thumb {
   left: auto;
   right: calc(-21.95px * var(--lg-scale));

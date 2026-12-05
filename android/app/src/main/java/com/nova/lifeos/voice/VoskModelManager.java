@@ -24,9 +24,9 @@ public final class VoskModelManager {
     public static final String VOSK_FA_05_URL =
         "https://alphacephei.com/vosk/models/vosk-model-small-fa-0.5.zip";
     public static final String SHENAVA_MODEL_URL =
-        "https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx/resolve/main/model.int8.onnx";
+        "https://huggingface.co/mah92/sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26/resolve/main/model.int8.onnx";
     public static final String SHENAVA_TOKENS_URL =
-        "https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx/resolve/main/tokens.txt";
+        "https://huggingface.co/mah92/sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26/resolve/main/tokens.txt";
     public static final String SILERO_VAD_URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx";
 
@@ -112,8 +112,8 @@ public final class VoskModelManager {
         File dir = getModelDir(context, id);
         if (MODEL_SHENAVA.equals(id)) {
             return dir != null && dir.exists()
-                && new File(dir, "model.int8.onnx").length() > 100_000
-                && new File(dir, "tokens.txt").length() > 0;
+                && new File(dir, "model.int8.onnx").length() > 10_000_000L
+                && new File(dir, "tokens.txt").length() > 5_000L;
         }
         return hasValidVoskFiles(dir);
     }
@@ -263,40 +263,84 @@ public final class VoskModelManager {
         new Thread(() -> {
             File targetDir = new File(getSttRoot(context), MODEL_SHENAVA);
             if (!targetDir.exists()) targetDir.mkdirs();
+            File tokensFile = new File(targetDir, "tokens.txt");
+            File vadFile = new File(targetDir, "silero_vad.onnx");
+            File modelFile = new File(targetDir, "model.int8.onnx");
             try {
-                callback.onProgress(5, 0, 0, "connecting");
-                downloadSingleFile(SHENAVA_TOKENS_URL, new File(targetDir, "tokens.txt"));
-                callback.onProgress(15, 0, 0, "downloading");
-                downloadSingleFile(SILERO_VAD_URL, new File(targetDir, "silero_vad.onnx"));
-                callback.onProgress(30, 0, 0, "downloading");
-                downloadSingleFile(SHENAVA_MODEL_URL, new File(targetDir, "model.int8.onnx"));
+                callback.onProgress(2, 0, 0, "connecting");
+                downloadWithRedirects(SHENAVA_TOKENS_URL, tokensFile, null);
+                callback.onProgress(8, 0, 0, "downloading");
+                downloadWithRedirects(SILERO_VAD_URL, vadFile, null);
+                callback.onProgress(14, 0, 0, "downloading");
+                downloadWithRedirects(SHENAVA_MODEL_URL, modelFile, (done, total) -> {
+                    int pct = total > 0 ? 14 + (int) ((done * 84) / total) : 55;
+                    callback.onProgress(Math.min(98, pct), done, total, "downloading");
+                });
+                if (modelFile.length() < 10_000_000L || tokensFile.length() < 5_000L) {
+                    throw new IllegalStateException("فایل‌های مدل شنوا کوچیک ناقص دانلود شدند.");
+                }
                 setActiveModelId(context, MODEL_SHENAVA);
-                callback.onProgress(100, 1, 1, "ready");
-                callback.onComplete(true, "مدل شنوا کوچیک + Silero VAD با موفقیت نصب شد.");
+                callback.onProgress(100, modelFile.length(), modelFile.length(), "ready");
+                callback.onComplete(true, "مدل شنوا کوچیک INT8 + Silero VAD با موفقیت نصب شد.");
             } catch (Exception e) {
+                deleteRecursive(targetDir);
                 callback.onComplete(false, "خطا در دانلود مدل شنوا کوچیک: " + e.getMessage());
             }
         }).start();
     }
 
-    private static void downloadSingleFile(String urlStr, File dest) throws Exception {
+    private interface ByteProgressListener {
+        void onBytes(long downloaded, long total);
+    }
+
+    private static void downloadWithRedirects(String urlStr, File dest, ByteProgressListener progress) throws Exception {
+        String currentUrl = urlStr;
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(urlStr);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(45000);
-            conn.setInstanceFollowRedirects(true);
-            conn.connect();
-            if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                throw new IllegalStateException("HTTP " + conn.getResponseCode());
+            for (int hop = 0; hop < 8; hop++) {
+                URL url = new URL(currentUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(60000);
+                conn.setRequestProperty("User-Agent", "NOVA-OS-Android/1.0");
+                conn.connect();
+
+                int code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                    || code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == HttpURLConnection.HTTP_SEE_OTHER
+                    || code == 307
+                    || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (location == null || location.isEmpty()) {
+                        throw new IllegalStateException("Redirect without Location header (HTTP " + code + ")");
+                    }
+                    currentUrl = new URL(url, location).toString();
+                    continue;
+                }
+
+                if (code != HttpURLConnection.HTTP_OK) {
+                    throw new IllegalStateException("HTTP " + code + " برای " + url.getHost());
+                }
+
+                long totalBytes = conn.getContentLengthLong();
+                long downloaded = 0;
+                try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                     FileOutputStream out = new FileOutputStream(dest)) {
+                    byte[] buf = new byte[32768];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                        downloaded += n;
+                        if (progress != null) progress.onBytes(downloaded, totalBytes);
+                    }
+                }
+                return;
             }
-            try (InputStream in = new BufferedInputStream(conn.getInputStream());
-                 FileOutputStream out = new FileOutputStream(dest)) {
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
-            }
+            throw new IllegalStateException("تعداد ریدایرکت‌ها بیش از حد مجاز بود.");
         } finally {
             if (conn != null) conn.disconnect();
         }

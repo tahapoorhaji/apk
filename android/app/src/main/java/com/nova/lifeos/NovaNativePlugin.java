@@ -45,6 +45,7 @@ import com.nova.lifeos.voice.AndroidSpeechProvider;
 import com.nova.lifeos.voice.AndroidTtsProvider;
 import com.nova.lifeos.voice.NovaAudioRouter;
 import com.nova.lifeos.voice.NovaMusicPlayer;
+import com.nova.lifeos.voice.SherpaSttProvider;
 import com.nova.lifeos.voice.SherpaTtsModelManager;
 import com.nova.lifeos.voice.SherpaTtsProvider;
 import com.nova.lifeos.voice.SpeechRecognitionProvider;
@@ -74,6 +75,7 @@ public class NovaNativePlugin extends Plugin {
 
     private SpeechRecognitionProvider activeSpeechProvider;
     private VoskSpeechProvider voskProvider;
+    private SherpaSttProvider sherpaSttProvider;
     private AndroidSpeechProvider androidSpeechProvider;
     private SherpaTtsProvider sherpaTtsProvider;
     private AndroidTtsProvider androidTtsProvider;
@@ -154,6 +156,7 @@ public class NovaNativePlugin extends Plugin {
 
         voskProvider = new VoskSpeechProvider(getContext());
         voskProvider.warmUpModel();
+        sherpaSttProvider = new SherpaSttProvider(getContext());
         androidSpeechProvider = new AndroidSpeechProvider(getContext());
         audioRouter = new NovaAudioRouter(getContext());
         musicPlayer = new NovaMusicPlayer(getContext());
@@ -206,9 +209,16 @@ public class NovaNativePlugin extends Plugin {
         }
         String sttMode = call.getString("sttMode", "auto");
         boolean preferOffline = call.getBoolean("preferOffline", false);
-        boolean voskReady = VoskModelManager.isModelInstalled(getContext());
-        boolean useVosk = "vosk".equalsIgnoreCase(sttMode) && voskReady;
-        activeSpeechProvider = useVosk ? voskProvider : androidSpeechProvider;
+        String activeSttId = VoskModelManager.getActiveModelId(getContext());
+        boolean offlineReady = VoskModelManager.isModelInstalled(getContext(), activeSttId);
+        boolean useOffline = "vosk".equalsIgnoreCase(sttMode) && offlineReady;
+        if (useOffline) {
+            activeSpeechProvider = (VoskModelManager.MODEL_SHENAVA.equals(activeSttId) && sherpaSttProvider != null)
+                ? sherpaSttProvider
+                : voskProvider;
+        } else {
+            activeSpeechProvider = androidSpeechProvider;
+        }
 
         activeSpeechProvider.start(preferOffline, new SpeechRecognitionProvider.Listener() {
             @Override
@@ -386,9 +396,9 @@ public class NovaNativePlugin extends Plugin {
         ));
         models.put(buildModelPkg(
             VoskModelManager.MODEL_SHENAVA, "stt",
-            "شنوا کوچیک + Silero VAD (اختیاری)",
-            "مدل فشرده NeMo CTC int8 (نیاز به فضای بیشتر)",
-            95,
+            "شنوا کوچیک INT8 + Silero VAD (اختیاری)",
+            "مدل فشرده NeMo CTC int8 (۱۲۶ مگابایت)",
+            126,
             VoskModelManager.isModelInstalled(ctx, VoskModelManager.MODEL_SHENAVA),
             VoskModelManager.MODEL_SHENAVA.equals(activeStt),
             VoskModelManager.getInstalledSizeMb(ctx, VoskModelManager.MODEL_SHENAVA)
