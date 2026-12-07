@@ -250,10 +250,10 @@ export function SettingsPage({ initialSection = 'general' }: SettingsPageProps) 
 
           {/* Live Glass Optics Tuning */}
           <Glass variant="regular" style={{ borderRadius: 24, padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Sparkles size={17} strokeWidth={1.5} color="var(--accent-primary)" />
-                <span style={{ fontWeight: 800, fontSize: '0.94rem' }}>اپتیک شیشه مایع (Liquid Glass)</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 180px' }}>
+                <Sparkles size={17} strokeWidth={1.5} color="var(--accent-primary)" style={{ flexShrink: 0 }} />
+                <span style={{ fontWeight: 800, fontSize: '0.94rem', overflowWrap: 'anywhere' }}>اپتیک شیشه مایع (Liquid Glass)</span>
               </div>
               <Button
                 variant="glass"
@@ -261,7 +261,7 @@ export function SettingsPage({ initialSection = 'general' }: SettingsPageProps) 
                 icon={<RotateCcw size={13} strokeWidth={1.5} />}
                 onClick={resetOptics}
               >
-                بازنشانی پیش‌فرض
+                بازنشانی
               </Button>
             </div>
 

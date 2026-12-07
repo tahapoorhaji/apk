@@ -153,7 +153,7 @@ export function SquircleCard({
           <path d={paths.outer} fill={borderColor} mask={`url(#${maskId})`} />
         </svg>
       )}
-      <div style={{ position: 'relative', zIndex: 1, minWidth: 0, width: '100%' }}>{children}</div>
+      <div style={{ position: 'relative', zIndex: 1, minWidth: 0, width: '100%', height: '100%' }}>{children}</div>
     </div>
   );
 }

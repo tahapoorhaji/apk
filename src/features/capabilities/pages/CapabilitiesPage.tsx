@@ -110,7 +110,7 @@ export function CapabilitiesPage({ onTestCommand }: CapabilitiesPageProps) {
               icon={<RefreshCw size={13} strokeWidth={1.5} />}
               onClick={() => void runScan(true)}
             >
-              اسکن مجدد
+              اسکن
             </Button>
           </div>
 

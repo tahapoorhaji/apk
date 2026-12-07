@@ -221,12 +221,22 @@ export function MessagesPage() {
   return (
     <div
       className="nova-page-shell nova-pan-y"
-      style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingBottom: 148 }}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+        paddingBottom: 148,
+        width: '100%',
+        maxWidth: '100%',
+        minWidth: 0,
+        overflowX: 'hidden',
+        boxSizing: 'border-box',
+      }}
     >
       {/* نوار گیرنده با چیپ‌های توکنی */}
-      <Glass variant="regular" style={{ borderRadius: 22, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-          <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>به:</span>
+      <Glass variant="regular" style={{ borderRadius: 22, padding: 12, display: 'flex', flexDirection: 'column', gap: 8, width: '100%', maxWidth: '100%', boxSizing: 'border-box', minWidth: 0 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, minWidth: 0, width: '100%' }}>
+          <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', flexShrink: 0 }}>به:</span>
           {recipients.map((r) => (
             <span
               key={r.number}
@@ -240,14 +250,19 @@ export function MessagesPage() {
                 border: '1px solid rgba(59, 130, 246, 0.38)',
                 fontSize: '0.76rem',
                 fontWeight: 600,
+                maxWidth: '100%',
+                minWidth: 0,
+                boxSizing: 'border-box',
               }}
             >
-              {r.name}
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                {r.name}
+              </span>
               <button
                 type="button"
                 aria-label={`حذف ${r.name}`}
                 onClick={() => setRecipients((prev) => prev.filter((x) => x.number !== r.number))}
-                style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, display: 'flex' }}
+                style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, display: 'flex', flexShrink: 0 }}
               >
                 <X size={13} />
               </button>
@@ -276,15 +291,18 @@ export function MessagesPage() {
         </div>
 
         {suggestions.length > 0 && (
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', minWidth: 0, width: '100%' }}>
             {suggestions.map((c) => (
               <Button
                 key={`${c.name}-${c.number}`}
                 variant="glass"
                 size="sm"
+                style={{ maxWidth: '100%' }}
                 onClick={() => addRecipientChip(c.name, c.number)}
               >
-                {c.name} ({c.number})
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 210, display: 'inline-block' }}>
+                  {c.name} ({c.number})
+                </span>
               </Button>
             ))}
           </div>
@@ -342,6 +360,8 @@ export function MessagesPage() {
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
           gap: 10,
+          width: '100%',
+          minWidth: 0,
         }}
       >
         {history.map((item) => (
@@ -351,15 +371,15 @@ export function MessagesPage() {
               setRecipients([{ name: item.recipient, number: item.recipient }]);
               setBody(item.body);
             }}
-            style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 6 }}
+            style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, overflow: 'hidden' }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.72rem' }}>
-              <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: 6, fontSize: '0.72rem', minWidth: 0 }}>
+              <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
                 {item.recipient}
               </span>
-              <span style={{ color: 'var(--accent-primary)' }}>{item.channelLabel}</span>
+              <span style={{ color: 'var(--accent-primary)', whiteSpace: 'nowrap' }}>{item.channelLabel}</span>
             </div>
-            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.5, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
               {item.body}
             </div>
           </SquircleCard>
@@ -374,6 +394,8 @@ export function MessagesPage() {
           right: 12,
           bottom: keyboardOffset > 0 ? keyboardOffset + 8 : 82,
           zIndex: 40,
+          maxWidth: 'calc(100vw - 24px)',
+          boxSizing: 'border-box',
         }}
       >
         <Glass
@@ -384,6 +406,9 @@ export function MessagesPage() {
             display: 'flex',
             alignItems: 'flex-end',
             gap: 8,
+            width: '100%',
+            maxWidth: '100%',
+            boxSizing: 'border-box',
           }}
         >
           <Button

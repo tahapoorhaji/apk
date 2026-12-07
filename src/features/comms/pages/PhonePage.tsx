@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Button, Glass, SearchField } from 'glisse';
 import { Clock, Delete, MessageSquare, Phone, UserPlus } from 'lucide-react';
@@ -152,6 +153,24 @@ export function PhonePage() {
     return sortedContacts.filter((c) => c.name.toLowerCase().includes(q) || c.number.includes(q));
   }, [sortedContacts, search]);
 
+  type ContactListRow =
+    | { type: 'header'; id: string; letter: string }
+    | { type: 'contact'; id: string; contact: ContactEntry };
+
+  const contactRows = useMemo<ContactListRow[]>(() => {
+    const rows: ContactListRow[] = [];
+    let currentLetter = '';
+    for (const c of filteredContacts) {
+      const first = (c.name.trim()[0] || '#').toUpperCase();
+      if (first !== currentLetter) {
+        currentLetter = first;
+        rows.push({ type: 'header', id: `hdr-${first}-${rows.length}`, letter: first });
+      }
+      rows.push({ type: 'contact', id: `${c.name}-${c.number}-${rows.length}`, contact: c });
+    }
+    return rows;
+  }, [filteredContacts]);
+
   const dialMatches = useMemo(() => {
     const q = dialNumber.replace(/\s+/g, '');
     if (q.length < 2) return [];
@@ -164,9 +183,9 @@ export function PhonePage() {
   }, [sortedContacts, dialNumber]);
 
   const rowVirtualizer = useVirtualizer({
-    count: filteredContacts.length,
+    count: contactRows.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 68,
+    estimateSize: (index) => (contactRows[index]?.type === 'header' ? 36 : 80),
     overscan: 8,
   });
 
@@ -283,46 +302,57 @@ export function PhonePage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(3, 74px)',
+              gridTemplateColumns: 'repeat(3, clamp(66px, 18vw, 72px))',
               justifyContent: 'center',
-              gap: '12px 18px',
+              gap: '10px 16px',
               direction: 'ltr',
               paddingBottom: 6,
             }}
           >
             {KEYPAD_KEYS.map((k) => (
-              <button
+              <motion.button
                 key={k.digit}
                 type="button"
                 aria-label={k.digit}
-                className="nova-glass-interactive"
+                whileTap={{ scale: 0.88 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 24, mass: 0.6 }}
                 onClick={() => {
                   hapticService.trigger('selection');
                   setDialNumber((prev) => (prev + k.digit).slice(0, 20));
                 }}
                 style={{
-                  width: 74,
-                  height: 74,
-                  borderRadius: '50%',
-                  border: '1px solid rgba(255,255,255,0.16)',
-                  background: 'rgba(255,255,255,0.08)',
-                  backdropFilter: 'blur(16px)',
-                  WebkitBackdropFilter: 'blur(16px)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
+                  width: 'clamp(66px, 18vw, 72px)',
+                  height: 'clamp(66px, 18vw, 72px)',
+                  borderRadius: 9999,
+                  padding: 0,
+                  border: 'none',
+                  background: 'transparent',
                   color: 'inherit',
                   cursor: 'pointer',
+                  display: 'block',
                 }}
               >
-                <span style={{ fontSize: '1.65rem', fontWeight: 500, lineHeight: 1.05 }}>{k.digit}</span>
-                {k.sub && (
-                  <span style={{ fontSize: '0.62rem', letterSpacing: '0.1em', color: 'var(--text-muted)', marginTop: 2 }}>
-                    {k.sub}
-                  </span>
-                )}
-              </button>
+                <Glass
+                  variant="regular"
+                  interactive
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    borderRadius: 9999,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <span style={{ fontSize: '1.75rem', fontWeight: 500, lineHeight: 1.05 }}>{k.digit}</span>
+                  {k.sub && (
+                    <span style={{ fontSize: '0.56rem', letterSpacing: '0.1em', color: 'var(--text-muted)', marginTop: 2, lineHeight: 1 }}>
+                      {k.sub}
+                    </span>
+                  )}
+                </Glass>
+              </motion.button>
             ))}
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -341,13 +371,15 @@ export function PhonePage() {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <button
+              <motion.button
                 type="button"
                 aria-label="تماس"
+                whileTap={{ scale: 0.9 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 24, mass: 0.6 }}
                 onClick={() => void handleDial(dialNumber)}
                 style={{
-                  width: 74,
-                  height: 74,
+                  width: 'clamp(66px, 18vw, 72px)',
+                  height: 'clamp(66px, 18vw, 72px)',
                   borderRadius: '50%',
                   border: 'none',
                   background: '#22C55E',
@@ -359,8 +391,8 @@ export function PhonePage() {
                   boxShadow: '0 8px 24px rgba(34, 197, 94, 0.38)',
                 }}
               >
-                <Phone size={28} strokeWidth={1.75} />
-              </button>
+                <Phone size={26} strokeWidth={1.75} />
+              </motion.button>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -409,64 +441,148 @@ export function PhonePage() {
               position: 'relative',
             }}
           >
-            {filteredContacts.length === 0 ? (
+            {contactRows.length === 0 ? (
               <Glass variant="regular" style={{ borderRadius: 22, padding: 20, textAlign: 'center', color: 'var(--text-secondary)' }}>
                 مخاطبی یافت نشد. با دکمه + مخاطب جدید بساز.
               </Glass>
             ) : (
               <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative', width: '100%' }}>
                 {rowVirtualizer.getVirtualItems().map((vRow) => {
-                  const c = filteredContacts[vRow.index];
+                  const row = contactRows[vRow.index];
+                  if (!row) return null;
+
+                  if (row.type === 'header') {
+                    return (
+                      <div
+                        key={row.id}
+                        ref={rowVirtualizer.measureElement}
+                        data-index={vRow.index}
+                        data-qa="contact-header"
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          height: 36,
+                          paddingBottom: 4,
+                          boxSizing: 'border-box',
+                          transform: `translateY(${vRow.start}px)`,
+                        }}
+                      >
+                        <div
+                          style={{
+                            height: 32,
+                            boxSizing: 'border-box',
+                            overflow: 'hidden',
+                            display: 'flex',
+                            alignItems: 'center',
+                            paddingInline: 8,
+                            fontSize: '0.78rem',
+                            fontWeight: 800,
+                            color: 'var(--accent-primary)',
+                            lineHeight: 1.2,
+                          }}
+                        >
+                          {row.letter}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const c = row.contact;
                   return (
                     <div
-                      key={`${c.name}-${c.number}-${vRow.index}`}
+                      key={row.id}
+                      ref={rowVirtualizer.measureElement}
+                      data-index={vRow.index}
+                      data-qa="contact-row"
                       style={{
                         position: 'absolute',
                         top: 0,
                         left: 0,
                         right: 0,
-                        height: `${vRow.size - 6}px`,
+                        height: 80,
+                        paddingBottom: 8,
+                        boxSizing: 'border-box',
                         transform: `translateY(${vRow.start}px)`,
                       }}
                     >
                       <SquircleCard
                         onClick={() => setSelectedContact(c)}
-                        style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 12 }}
+                        style={{
+                          height: 72,
+                          boxSizing: 'border-box',
+                          padding: '0 14px',
+                          overflow: 'hidden',
+                        }}
                       >
                         <div
                           style={{
-                            width: 38,
-                            height: 38,
-                            borderRadius: '50%',
-                            background: 'rgba(59, 130, 246, 0.24)',
+                            height: '100%',
+                            width: '100%',
                             display: 'flex',
                             alignItems: 'center',
-                            justifyContent: 'center',
-                            fontWeight: 700,
-                            flexShrink: 0,
+                            justifyContent: 'space-between',
+                            gap: 10,
                           }}
                         >
-                          {c.name.slice(0, 1)}
-                        </div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontWeight: 700, fontSize: '0.88rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {c.name}
+                          <div
+                            style={{
+                              width: 38,
+                              height: 38,
+                              borderRadius: '50%',
+                              background: 'rgba(59, 130, 246, 0.24)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontWeight: 700,
+                              flex: '0 0 auto',
+                            }}
+                          >
+                            {c.name.slice(0, 1)}
                           </div>
-                          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', direction: 'ltr', textAlign: 'right' }}>
-                            {c.number}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontWeight: 700,
+                                fontSize: '0.88rem',
+                                lineHeight: 1.25,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {c.name}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: '0.76rem',
+                                lineHeight: 1.25,
+                                color: 'var(--text-muted)',
+                                direction: 'ltr',
+                                textAlign: 'right',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {c.number}
+                            </div>
+                          </div>
+                          <div style={{ flex: '0 0 auto' }}>
+                            <Button
+                              variant="glass"
+                              size="sm"
+                              className="nova-circle-action"
+                              icon={<Phone size={15} strokeWidth={1.5} />}
+                              aria-label={`تماس با ${c.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDial(c.number, c.name);
+                              }}
+                            />
                           </div>
                         </div>
-                        <Button
-                          variant="glass"
-                          size="sm"
-                          className="nova-circle-action"
-                          icon={<Phone size={15} strokeWidth={1.5} />}
-                          aria-label={`تماس با ${c.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleDial(c.number, c.name);
-                          }}
-                        />
                       </SquircleCard>
                     </div>
                   );
