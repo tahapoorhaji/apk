@@ -38,8 +38,8 @@ export function TaskCard({
   const isWaiting = task.status === 'WAITING' || task.status === 'BLOCKED';
 
   return (
-    <SquircleCard style={{ padding: '12px 14px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+    <SquircleCard className="nova-stack-owner" style={{ padding: '12px 14px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <button
           type="button"
           className={`nova-row-action ${isCompleted ? '' : 'primary'}`}
@@ -88,22 +88,34 @@ export function TaskCard({
           </div>
         </div>
 
-        <Menu
-          aria-label="عملیات ماموریت"
-          align="end"
-          icon={<MoreVertical size={16} strokeWidth={1.5} />}
-          items={[
-            ...(onOpenDetail
-              ? [{ label: 'ویرایش جزئیات', icon: <Edit3 size={14} strokeWidth={1.5} />, onSelect: () => onOpenDetail(task) }]
-              : []),
-            { label: 'شروع فوکوس', icon: <Timer size={14} strokeWidth={1.5} />, onSelect: () => setActivePage('FOCUS') },
-            ...(!isCompleted && !isWaiting
-              ? [{ label: 'انتقال به انتظار', icon: <Clock size={14} strokeWidth={1.5} />, onSelect: () => onBlock(task) }]
-              : []),
-            'separator',
-            { label: 'حذف', icon: <Trash2 size={14} strokeWidth={1.5} />, destructive: true, onSelect: () => onDelete(task.id) },
-          ]}
-        />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          {onOpenDetail && (
+            <button
+              type="button"
+              className="nova-row-action"
+              aria-label="ویرایش ماموریت"
+              onClick={() => onOpenDetail(task)}
+            >
+              <Edit3 size={15} strokeWidth={1.5} />
+            </button>
+          )}
+          <Menu
+            aria-label="عملیات ماموریت"
+            align="end"
+            icon={<MoreVertical size={16} strokeWidth={1.5} />}
+            items={[
+              ...(onOpenDetail
+                ? [{ label: 'ویرایش جزئیات', icon: <Edit3 size={14} strokeWidth={1.5} />, onSelect: () => onOpenDetail(task) }]
+                : []),
+              { label: 'شروع فوکوس', icon: <Timer size={14} strokeWidth={1.5} />, onSelect: () => setActivePage('FOCUS') },
+              ...(!isCompleted && !isWaiting
+                ? [{ label: 'انتقال به انتظار', icon: <Clock size={14} strokeWidth={1.5} />, onSelect: () => onBlock(task) }]
+                : []),
+              'separator',
+              { label: 'حذف', icon: <Trash2 size={14} strokeWidth={1.5} />, destructive: true, onSelect: () => onDelete(task.id) },
+            ]}
+          />
+        </div>
       </div>
     </SquircleCard>
   );

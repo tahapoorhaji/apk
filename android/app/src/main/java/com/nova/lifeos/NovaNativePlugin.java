@@ -53,6 +53,8 @@ import com.nova.lifeos.voice.SpeechRecognitionProvider;
 import com.nova.lifeos.voice.TtsProvider;
 import com.nova.lifeos.voice.VoskModelManager;
 import com.nova.lifeos.voice.VoskSpeechProvider;
+import com.nova.lifeos.sms.NovaSmsReceiver;
+import com.nova.lifeos.sms.SmsRepository;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -68,7 +70,8 @@ import java.util.Set;
         @Permission(strings = { Manifest.permission.RECORD_AUDIO }, alias = "microphone"),
         @Permission(strings = { Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS }, alias = "contacts"),
         @Permission(strings = { Manifest.permission.CALL_PHONE }, alias = "phone"),
-        @Permission(strings = { Manifest.permission.SEND_SMS }, alias = "sms"),
+        @Permission(strings = { Manifest.permission.SEND_SMS, Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS }, alias = "sms"),
+        @Permission(strings = { Manifest.permission.READ_PHONE_STATE }, alias = "phone_state"),
         @Permission(strings = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, alias = "location")
     }
 )
@@ -162,10 +165,12 @@ public class NovaNativePlugin extends Plugin {
         audioRouter = new NovaAudioRouter(getContext());
         musicPlayer = new NovaMusicPlayer(getContext());
         musicPlayer.setListener(info -> notifyListeners("mediaState", info));
+        NovaSmsReceiver.setEventBridge(payload -> notifyListeners("smsReceived", payload));
     }
 
     @Override
     protected void handleOnDestroy() {
+        NovaSmsReceiver.setEventBridge(null);
         try {
             if (audioRouter != null) audioRouter.releaseRouting();
             if (musicPlayer != null) musicPlayer.releasePlayer();
@@ -1928,5 +1933,60 @@ public class NovaNativePlugin extends Plugin {
             if (bg2.contains(g)) overlap++;
         }
         return (2.0 * overlap) / (bg1.size() + bg2.size());
+    }
+
+    // ==================== 10. Real Android SMS & Dual-SIM Bridge ====================
+
+    @PluginMethod
+    public void getSmsPermissionState(PluginCall call) {
+        call.resolve(SmsRepository.getSmsPermissionState(getContext()));
+    }
+
+    @PluginMethod
+    public void requestSmsPermissions(PluginCall call) {
+        requestPermissionForAlias("sms", call, "onSmsPermissionResult");
+    }
+
+    @com.getcapacitor.annotation.PermissionCallback
+    private void onSmsPermissionResult(PluginCall call) {
+        call.resolve(SmsRepository.getSmsPermissionState(getContext()));
+    }
+
+    @PluginMethod
+    public void getActiveSims(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("sims", SmsRepository.getActiveSims(getContext()));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getSmsThreads(PluginCall call) {
+        int limit = call.getInt("limit", 40);
+        int offset = call.getInt("offset", 0);
+        JSObject ret = new JSObject();
+        ret.put("threads", SmsRepository.getSmsThreads(getContext(), limit, offset));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getThreadMessages(PluginCall call) {
+        String threadId = call.getString("threadId", "");
+        long beforeDateMs = call.getLong("beforeDateMs", 0L);
+        int limit = call.getInt("limit", 50);
+        JSObject ret = new JSObject();
+        ret.put("messages", SmsRepository.getThreadMessages(getContext(), threadId, beforeDateMs, limit));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void sendSmsWithSim(PluginCall call) {
+        int subscriptionId = call.getInt("subscriptionId", -1);
+        String destination = call.getString("destination", "");
+        String body = call.getString("body", "");
+        try {
+            call.resolve(SmsRepository.sendSmsWithSim(getContext(), subscriptionId, destination, body));
+        } catch (IllegalArgumentException badInput) {
+            call.reject(badInput.getMessage());
+        }
     }
 }

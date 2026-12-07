@@ -12,6 +12,7 @@ import { DashboardPage } from '../features/dashboard/pages/DashboardPage';
 import { FocusPage } from '../features/focus/pages/FocusPage';
 import { ProjectsPage } from '../features/projects/pages/ProjectsPage';
 import { CalendarPage } from '../features/calendar/pages/CalendarPage';
+import { CalculatorPage } from '../features/calculator/pages/CalculatorPage';
 import { PhonePage } from '../features/comms/pages/PhonePage';
 import { MessagesPage } from '../features/comms/pages/MessagesPage';
 import { SosPage } from '../features/sos/pages/SosPage';
@@ -31,6 +32,7 @@ const PAGE_TITLES: Record<NovaPage, string> = {
   FOCUS: 'اتاق فوکوس',
   PROJECTS: 'پروژه‌ها',
   CALENDAR: 'تقویم شمسی',
+  CALCULATOR: 'ماشین حساب',
   COMMS: 'تلفن و مخاطبین',
   MESSAGES: 'پیام‌ها',
   SOS: 'اضطراری',
@@ -145,6 +147,8 @@ export function App() {
         return <ProjectsPage />;
       case 'CALENDAR':
         return <CalendarPage />;
+      case 'CALCULATOR':
+        return <CalculatorPage />;
       case 'COMMS':
         return <PhonePage />;
       case 'MESSAGES':

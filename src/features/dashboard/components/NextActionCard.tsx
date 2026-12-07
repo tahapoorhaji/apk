@@ -1,5 +1,5 @@
 import { Button } from 'glisse';
-import { Check, CheckCircle2, Clock, Flame } from 'lucide-react';
+import { Check, CheckCircle2, Clock, Edit3, Flame } from 'lucide-react';
 import type { Task } from '../../../domain/entities/Task';
 import { formatLocalTime } from '../../../core/utils/date';
 import { SquircleCard } from '../../../design-system/components/SquircleCard';
@@ -8,9 +8,10 @@ interface NextActionCardProps {
   task: Task | null;
   onComplete: (id: string) => void;
   onBlock: (task: Task) => void;
+  onEdit?: (task: Task) => void;
 }
 
-export function NextActionCard({ task, onComplete, onBlock }: NextActionCardProps) {
+export function NextActionCard({ task, onComplete, onBlock, onEdit }: NextActionCardProps) {
   if (!task) {
     return (
       <SquircleCard gold style={{ padding: 16 }}>
@@ -61,6 +62,16 @@ export function NextActionCard({ task, onComplete, onBlock }: NextActionCardProp
           >
             الان نشد
           </Button>
+          {onEdit && (
+            <Button
+              variant="glass"
+              size="md"
+              icon={<Edit3 size={16} strokeWidth={1.5} />}
+              onClick={() => onEdit(task)}
+            >
+              ویرایش
+            </Button>
+          )}
         </div>
       </div>
     </SquircleCard>

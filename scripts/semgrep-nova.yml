@@ -1,0 +1,31 @@
+rules:
+  - id: nova-no-eval
+    patterns:
+      - pattern-either:
+          - pattern: eval(...)
+          - pattern: new Function(...)
+    message: "Forbidden dynamic code execution (eval / new Function) in NOVA OS."
+    languages: [typescript, javascript]
+    severity: ERROR
+
+  - id: nova-no-dangerous-innerhtml
+    pattern: dangerouslySetInnerHTML
+    message: "Forbidden dangerouslySetInnerHTML in NOVA OS React components."
+    languages: [typescript, javascript]
+    severity: ERROR
+
+  - id: nova-no-insecure-webview-settings
+    patterns:
+      - pattern-either:
+          - pattern: $WS.setAllowUniversalAccessFromFileURLs(true)
+          - pattern: $WS.setAllowFileAccessFromFileURLs(true)
+          - pattern: $WS.setAllowFileAccess(true)
+    message: "Insecure WebSettings flag detected in Android WebView."
+    languages: [java]
+    severity: ERROR
+
+  - id: nova-no-raw-sql-concat
+    pattern: $DB.rawQuery($Q + $ARG, ...)
+    message: "Use parameterized SQL queries instead of string concatenation."
+    languages: [java]
+    severity: ERROR

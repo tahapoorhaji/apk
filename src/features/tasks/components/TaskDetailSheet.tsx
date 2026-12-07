@@ -1,6 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Button, Checkbox, Dialog, Input, Sheet } from 'glisse';
+import { toast } from 'sonner';
 import { NovaSegmentedControl } from '../../../design-system/components/NovaSegmentedControl';
+import { NovaMenuSelect } from '../../../design-system/components/NovaMenuSelect';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import type { Task, TaskPriority } from '../../../domain/entities/Task';
 import { useNovaStore } from '../../../app/store';
@@ -19,17 +21,63 @@ const PRIORITIES: { value: TaskPriority; label: string }[] = [
 ];
 
 export function TaskDetailSheet({ task, subtasks, onClose }: TaskDetailSheetProps) {
-  const { updateTask, createTask, completeTask, reopenTask, deleteTask } = useNovaStore();
+  const { projects, updateTask, createTask, completeTask, reopenTask, deleteTask } = useNovaStore();
 
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description ?? '');
   const [priority, setPriority] = useState<TaskPriority>(task.priority);
+  const [scheduledLocal, setScheduledLocal] = useState(() => {
+    if (!task.scheduledAt) return '';
+    const d = new Date(task.scheduledAt);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  });
+  const [projectId, setProjectId] = useState<string>(task.projectId ?? '');
   const [subtaskTitle, setSubtaskTitle] = useState('');
+  const [saving, setSaving] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
+  useEffect(() => {
+    setTitle(task.title);
+    setDescription(task.description ?? '');
+    setPriority(task.priority);
+    setProjectId(task.projectId ?? '');
+    if (task.scheduledAt) {
+      const d = new Date(task.scheduledAt);
+      if (!Number.isNaN(d.getTime())) {
+        const pad = (n: number) => String(n).padStart(2, '0');
+        setScheduledLocal(
+          `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+        );
+      } else {
+        setScheduledLocal('');
+      }
+    } else {
+      setScheduledLocal('');
+    }
+  }, [task.id, task.title, task.description, task.priority, task.scheduledAt, task.projectId]);
+
   const handleSave = async () => {
-    await updateTask({ id: task.id, title, description, priority });
-    onClose();
+    if (!title.trim()) {
+      toast.error('عنوان ماموریت نمی‌تواند خالی باشد.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const scheduledAt = scheduledLocal ? new Date(scheduledLocal).toISOString() : null;
+      await updateTask({
+        id: task.id,
+        title: title.trim(),
+        description: description.trim() || undefined,
+        priority,
+        scheduledAt,
+      });
+      toast.success('تغییرات ماموریت ذخیره شد.');
+      onClose();
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleAddSubtask = async (e: FormEvent) => {
@@ -54,7 +102,7 @@ export function TaskDetailSheet({ task, subtasks, onClose }: TaskDetailSheetProp
         title="جزئیات ماموریت"
         closeButton
       >
-        <div style={{ padding: '4px 16px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div data-qa="overlay" style={{ padding: '4px 16px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
           <Input size="lg" placeholder="عنوان ماموریت" value={title} onValueChange={setTitle} />
 
           <textarea
@@ -64,6 +112,41 @@ export function TaskDetailSheet({ task, subtasks, onClose }: TaskDetailSheetProp
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}>زمان برنامه‌ریزی‌شده</span>
+            <input
+              type="datetime-local"
+              dir="ltr"
+              value={scheduledLocal}
+              onChange={(e) => setScheduledLocal(e.target.value)}
+              style={{
+                width: '100%',
+                boxSizing: 'border-box',
+                padding: '10px 12px',
+                borderRadius: 14,
+                border: '1px solid var(--border-subtle)',
+                background: 'rgba(255,255,255,0.06)',
+                color: 'inherit',
+                fontSize: '0.86rem',
+              }}
+            />
+          </div>
+
+          {projects.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} className="nova-stack-owner">
+              <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}>پروژه</span>
+              <NovaMenuSelect
+                aria-label="پروژه"
+                value={projectId}
+                onValueChange={setProjectId}
+                items={[
+                  { value: '', label: 'بدون پروژه' },
+                  ...projects.map((p) => ({ value: p.id, label: p.title })),
+                ]}
+              />
+            </div>
+          )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)' }}>اولویت</span>
@@ -143,11 +226,12 @@ export function TaskDetailSheet({ task, subtasks, onClose }: TaskDetailSheetProp
             <Button
               variant="filled"
               size="lg"
+              disabled={saving}
               icon={<Save size={16} strokeWidth={1.5} />}
               onClick={() => void handleSave()}
               style={{ flex: 1 }}
             >
-              ذخیره تغییرات
+              {saving ? 'در حال ذخیره...' : 'ذخیره تغییرات'}
             </Button>
             <Button
               variant="glass"

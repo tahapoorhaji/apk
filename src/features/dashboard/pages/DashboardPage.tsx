@@ -125,6 +125,7 @@ export function DashboardPage() {
         task={nextActionTask}
         onComplete={completeTask}
         onBlock={(t) => setBlockingTask(t)}
+        onEdit={(t) => setSelectedTaskId(t.id)}
       />
 
       <SearchField

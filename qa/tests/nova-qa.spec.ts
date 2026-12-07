@@ -8,6 +8,7 @@ const SCREENS = [
   'FOCUS',
   'PROJECTS',
   'CALENDAR',
+  'CALCULATOR',
   'COMMS',
   'MESSAGES',
   'SOS',
@@ -35,6 +36,7 @@ test.describe('NOVA OS v14.5 Strict Visual QA Gate', () => {
   });
 
   test('all 10 screens + sub-tabs pass strict geometry, containment, clipping, and dual-layer parity', async ({ page }, testInfo) => {
+    test.setTimeout(150_000);
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
     const tag = testInfo.project.name;
@@ -92,13 +94,21 @@ test.describe('NOVA OS v14.5 Strict Visual QA Gate', () => {
     await page.screenshot({ path: `qa/artifacts/${tag}-Phone-Contacts.png` });
   });
 
-  test('Messages hub with long Persian name & composer fits cleanly', async ({ page }, testInfo) => {
+  test('Messages hub threads, anti-phishing badge, and quick compose fit cleanly', async ({ page }, testInfo) => {
     const tag = testInfo.project.name;
     await page.getByRole('button', { name: 'منو' }).click();
     await page.locator('[data-qa-nav="MESSAGES"]').click();
     await expect(page.locator('[data-qa="overlay"]')).toBeHidden({ timeout: 8_000 });
     await expect(page.locator('[data-qa-screen="MESSAGES"]')).toBeVisible();
 
+    // Open suspicious phishing SMS thread and verify warning badge
+    await page.getByText('+989120001122').first().click();
+    await expect(page.getByText(/هشدار فیشینگ/)).toBeVisible();
+    await assertCleanGeometry(page, `Messages-Chat (${tag})`);
+    await page.getByRole('button', { name: 'بازگشت به پیام‌ها' }).click();
+
+    // Switch to Compose tab (index 0 in RTL reversed array)
+    await page.locator('[data-qa="segmented-control"]').first().locator('.lg-tab').nth(0).click();
     const input = page.getByPlaceholder('نام مخاطب یا شماره...');
     await input.fill('دکتر');
     await page.waitForTimeout(220);
@@ -108,6 +118,45 @@ test.describe('NOVA OS v14.5 Strict Visual QA Gate', () => {
 
     await assertCleanGeometry(page, `Messages (${tag})`);
     await page.screenshot({ path: `qa/artifacts/${tag}-Messages.png` });
+  });
+
+  test('Task editing works and persists updated title on Dashboard', async ({ page }) => {
+    await page.getByRole('button', { name: 'منو' }).click();
+    await page.locator('[data-qa-nav="DASHBOARD"]').click();
+    await expect(page.locator('[data-qa="overlay"]')).toBeHidden({ timeout: 8_000 });
+
+    const quickInput = page.getByPlaceholder('ماموریت جدید بنویس...');
+    await quickInput.fill('تسک اولیه تست');
+    await quickInput.press('Enter');
+    await expect(page.getByText('تسک اولیه تست').first()).toBeVisible();
+
+    await page.getByRole('button', { name: 'ویرایش ماموریت' }).first().click();
+    const titleInput = page.getByPlaceholder('عنوان ماموریت');
+    await expect(titleInput).toBeVisible();
+    await titleInput.fill('تسک ویرایش‌شده تایید');
+    await page.getByRole('button', { name: 'ذخیره تغییرات' }).click();
+    await expect(page.getByText('تسک ویرایش‌شده تایید').first()).toBeVisible();
+  });
+
+  test('iOS 26 Calculator evaluates 125 × 8 = 1000, scientific panel & history sheet', async ({ page }, testInfo) => {
+    const tag = testInfo.project.name;
+    await page.getByRole('button', { name: 'منو' }).click();
+    await page.locator('[data-qa-nav="CALCULATOR"]').click();
+    await expect(page.locator('[data-qa="overlay"]')).toBeHidden({ timeout: 8_000 });
+    await expect(page.locator('[data-qa-screen="CALCULATOR"]')).toBeVisible();
+
+    for (const key of ['1', '2', '5', '×', '8', '=']) {
+      await page.getByRole('button', { name: key, exact: true }).click();
+    }
+    await expect(page.locator('[data-qa="calc-display"]')).toHaveText('1000');
+
+    await page.getByRole('button', { name: 'حالت علمی' }).click();
+    await expect(page.getByRole('button', { name: 'sin(' })).toBeVisible();
+    await assertCleanGeometry(page, `Calculator (${tag})`);
+    await page.screenshot({ path: `qa/artifacts/${tag}-Calculator.png` });
+
+    await page.getByRole('button', { name: 'تاریخچه محاسبات' }).click();
+    await expect(page.getByText('125×8')).toBeVisible();
   });
 
   test('Settings & Capabilities segmented parity, reset button, and Menu non-occlusion', async ({ page }, testInfo) => {

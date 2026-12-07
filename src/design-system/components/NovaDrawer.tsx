@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Button, Glass } from 'glisse';
 import {
   BookOpen,
+  Calculator,
   CalendarDays,
   CheckSquare,
   FolderKanban,
@@ -50,6 +51,7 @@ const SECTIONS: DrawerSection[] = [
       { id: 'FOCUS', label: 'اتاق فوکوس', subtitle: 'پومودورو و تمرکز عمیق', icon: Timer },
       { id: 'PROJECTS', label: 'پروژه‌ها', subtitle: 'اهداف بزرگ و پیشرفت', icon: FolderKanban },
       { id: 'CALENDAR', label: 'تقویم شمسی', subtitle: 'برنامه‌ریزی و تشخیص تداخل', icon: CalendarDays },
+      { id: 'CALCULATOR', label: 'ماشین حساب', subtitle: 'مهندسی، تاریخچه و تبدیل واحد', icon: Calculator },
     ],
   },
   {

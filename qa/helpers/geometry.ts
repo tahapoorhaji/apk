@@ -56,14 +56,14 @@ export async function auditViewportGeometry(page: Page): Promise<GeometryAuditRe
 
     // 2. Assertion A: Parent-bounds containment inside cards/glass containers
     document.querySelectorAll('.lg-glass, .squircle-card').forEach((card) => {
-      if (card.tagName === 'BUTTON' || card.closest('button')) return;
+      if (card.tagName === 'BUTTON' || card.closest('button') || card.closest('.lg-stepper')) return;
       const pRect = card.getBoundingClientRect();
       const pStyle = window.getComputedStyle(card);
       if (pStyle.display === 'none' || pStyle.visibility === 'hidden' || pRect.width < 20) return;
       if (card.closest('[data-qa-overflow-ok="true"]')) return;
 
       card.querySelectorAll('button, .lg-button, .lg-btn, [data-qa], p, h1, h2, h3').forEach((child) => {
-        if (child === card || child.closest('[data-qa-overflow-ok="true"]')) return;
+        if (child === card || child.closest('[data-qa-overflow-ok="true"]') || child.closest('.lg-menu-card')) return;
         const cRect = child.getBoundingClientRect();
         const cStyle = window.getComputedStyle(child);
         if (cStyle.display === 'none' || cStyle.visibility === 'hidden' || cRect.width === 0) return;

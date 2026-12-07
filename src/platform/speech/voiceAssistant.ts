@@ -1115,7 +1115,8 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
 
   // 12. Skill: ناوبری داخل اپ
   if (text.length < 28) {
-    if (/فوکوس|پومودورو|تایمر/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'FOCUS' } });
+    if (/ماشین حساب/.test(text)) matches.push({ confidence: 90, intent: { type: 'NAVIGATE', page: 'CALCULATOR' } });
+    else if (/فوکوس|پومودورو|تایمر/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'FOCUS' } });
     else if (/تقویم/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'CALENDAR' } });
     else if (/پروژه/.test(text)) matches.push({ confidence: 84, intent: { type: 'NAVIGATE', page: 'PROJECTS' } });
     else if (/خانه|داشبورد|صفحه اصلی/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'DASHBOARD' } });

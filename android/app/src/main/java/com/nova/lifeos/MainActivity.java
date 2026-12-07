@@ -2,6 +2,7 @@ package com.nova.lifeos;
 
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
+import com.nova.lifeos.security.NovaWebViewHardener;
 
 public class MainActivity extends BridgeActivity {
     @Override
@@ -9,6 +10,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NovaNativePlugin.class);
         super.onCreate(savedInstanceState);
         NovaActivityHelper.configureWebView(this);
+        if (this.bridge != null) {
+            NovaWebViewHardener.harden(this.bridge.getWebView());
+        }
     }
 
     @Override

@@ -1,0 +1,255 @@
+package com.nova.lifeos.sms;
+
+import android.Manifest;
+import android.app.PendingIntent;
+import android.app.role.RoleManager;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.ContactsContract;
+import android.provider.Telephony;
+import android.telephony.SmsManager;
+import android.telephony.SubscriptionInfo;
+import android.telephony.SubscriptionManager;
+
+import androidx.core.content.ContextCompat;
+
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.nova.lifeos.security.BridgeGuard;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public final class SmsRepository {
+    private SmsRepository() {}
+
+    public static JSObject getSmsPermissionState(Context context) {
+        JSObject res = new JSObject();
+        boolean readSms = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED;
+        boolean sendSms = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED;
+        boolean receiveSms = ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
+        boolean roleSms = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                RoleManager rm = context.getSystemService(RoleManager.class);
+                roleSms = rm != null && rm.isRoleHeld(RoleManager.ROLE_SMS);
+            } catch (Throwable ignored) {}
+        }
+        res.put("readSms", readSms);
+        res.put("sendSms", sendSms);
+        res.put("receiveSms", receiveSms);
+        res.put("roleSms", roleSms);
+        return res;
+    }
+
+    public static JSArray getActiveSims(Context context) {
+        JSArray arr = new JSArray();
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return arr;
+        }
+        try {
+            SubscriptionManager sm = (SubscriptionManager) context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+            if (sm == null) return arr;
+            List<SubscriptionInfo> list = sm.getActiveSubscriptionInfoList();
+            if (list == null) return arr;
+            for (SubscriptionInfo info : list) {
+                JSObject obj = new JSObject();
+                obj.put("subscriptionId", info.getSubscriptionId());
+                obj.put("slotIndex", info.getSimSlotIndex() + 1);
+                obj.put("displayName", info.getDisplayName() != null ? info.getDisplayName().toString() : ("SIM " + (info.getSimSlotIndex() + 1)));
+                obj.put("carrierName", info.getCarrierName() != null ? info.getCarrierName().toString() : "");
+                arr.put(obj);
+            }
+        } catch (Throwable ignored) {}
+        return arr;
+    }
+
+    public static JSArray getSmsThreads(Context context, int limit, int offset) {
+        JSArray threads = new JSArray();
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return threads;
+        }
+
+        Map<Long, JSObject> map = new LinkedHashMap<>();
+        String[] projection = new String[]{
+            Telephony.Sms.THREAD_ID,
+            Telephony.Sms.ADDRESS,
+            Telephony.Sms.BODY,
+            Telephony.Sms.DATE,
+            Telephony.Sms.READ,
+            Telephony.Sms.TYPE,
+            Telephony.Sms.SUBSCRIPTION_ID
+        };
+
+        try (Cursor cursor = context.getContentResolver().query(
+            Telephony.Sms.CONTENT_URI,
+            projection,
+            null,
+            null,
+            Telephony.Sms.DATE + " DESC"
+        )) {
+            if (cursor == null) return threads;
+            int idxThread = cursor.getColumnIndex(Telephony.Sms.THREAD_ID);
+            int idxAddr = cursor.getColumnIndex(Telephony.Sms.ADDRESS);
+            int idxBody = cursor.getColumnIndex(Telephony.Sms.BODY);
+            int idxDate = cursor.getColumnIndex(Telephony.Sms.DATE);
+            int idxRead = cursor.getColumnIndex(Telephony.Sms.READ);
+            int idxSub = cursor.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID);
+
+            int skipped = 0;
+            while (cursor.moveToNext()) {
+                long threadId = idxThread >= 0 ? cursor.getLong(idxThread) : -1;
+                if (threadId < 0 || map.containsKey(threadId)) continue;
+                if (skipped < offset) {
+                    skipped++;
+                    continue;
+                }
+                String address = idxAddr >= 0 ? cursor.getString(idxAddr) : "";
+                String body = idxBody >= 0 ? cursor.getString(idxBody) : "";
+                long date = idxDate >= 0 ? cursor.getLong(idxDate) : 0L;
+                boolean read = idxRead < 0 || cursor.getInt(idxRead) == 1;
+                int subId = idxSub >= 0 ? cursor.getInt(idxSub) : -1;
+
+                String contactName = resolveContactName(context, address);
+
+                JSObject item = new JSObject();
+                item.put("threadId", String.valueOf(threadId));
+                item.put("address", address != null ? address : "");
+                item.put("displayName", contactName != null ? contactName : (address != null ? address : "ناشناس"));
+                item.put("snippet", body != null ? body : "");
+                item.put("date", date);
+                item.put("unread", !read);
+                item.put("subscriptionId", subId);
+                item.put("channel", "sms");
+
+                map.put(threadId, item);
+                threads.put(item);
+                if (threads.length() >= limit) break;
+            }
+        } catch (Throwable ignored) {}
+
+        return threads;
+    }
+
+    public static JSArray getThreadMessages(Context context, String threadId, long beforeDateMs, int limit) {
+        JSArray messages = new JSArray();
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return messages;
+        }
+
+        String selection = Telephony.Sms.THREAD_ID + " = ?";
+        List<String> args = new ArrayList<>();
+        args.add(threadId);
+        if (beforeDateMs > 0) {
+            selection += " AND " + Telephony.Sms.DATE + " < ?";
+            args.add(String.valueOf(beforeDateMs));
+        }
+
+        String[] projection = new String[]{
+            Telephony.Sms._ID,
+            Telephony.Sms.ADDRESS,
+            Telephony.Sms.BODY,
+            Telephony.Sms.DATE,
+            Telephony.Sms.TYPE,
+            Telephony.Sms.READ,
+            Telephony.Sms.SUBSCRIPTION_ID
+        };
+
+        try (Cursor cursor = context.getContentResolver().query(
+            Telephony.Sms.CONTENT_URI,
+            projection,
+            selection,
+            args.toArray(new String[0]),
+            Telephony.Sms.DATE + " DESC"
+        )) {
+            if (cursor == null) return messages;
+            int idxId = cursor.getColumnIndex(Telephony.Sms._ID);
+            int idxAddr = cursor.getColumnIndex(Telephony.Sms.ADDRESS);
+            int idxBody = cursor.getColumnIndex(Telephony.Sms.BODY);
+            int idxDate = cursor.getColumnIndex(Telephony.Sms.DATE);
+            int idxType = cursor.getColumnIndex(Telephony.Sms.TYPE);
+            int idxSub = cursor.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID);
+
+            while (cursor.moveToNext() && messages.length() < limit) {
+                JSObject msg = new JSObject();
+                msg.put("id", idxId >= 0 ? cursor.getString(idxId) : String.valueOf(messages.length()));
+                msg.put("address", idxAddr >= 0 ? cursor.getString(idxAddr) : "");
+                msg.put("body", idxBody >= 0 ? cursor.getString(idxBody) : "");
+                msg.put("date", idxDate >= 0 ? cursor.getLong(idxDate) : 0L);
+                int type = idxType >= 0 ? cursor.getInt(idxType) : Telephony.Sms.MESSAGE_TYPE_INBOX;
+                msg.put("outgoing", type != Telephony.Sms.MESSAGE_TYPE_INBOX);
+                msg.put("subscriptionId", idxSub >= 0 ? cursor.getInt(idxSub) : -1);
+                msg.put("channel", "sms");
+                messages.put(msg);
+            }
+        } catch (Throwable ignored) {}
+
+        return messages;
+    }
+
+    public static JSObject sendSmsWithSim(Context context, int subscriptionId, String destination, String body) {
+        JSObject ret = new JSObject();
+        String validNumber = BridgeGuard.requireValidPhone(destination);
+        boolean canSendDirect = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED;
+
+        if (canSendDirect) {
+            try {
+                SmsManager smsManager = (subscriptionId > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+                    ? context.getSystemService(SmsManager.class).createForSubscriptionId(subscriptionId)
+                    : SmsManager.getDefault();
+
+                ArrayList<String> parts = smsManager.divideMessage(body);
+                if (parts.size() > 1) {
+                    smsManager.sendMultipartTextMessage(validNumber, null, parts, null, null);
+                } else {
+                    PendingIntent sentPi = PendingIntent.getBroadcast(
+                        context,
+                        0,
+                        new Intent("com.nova.lifeos.SMS_SENT"),
+                        PendingIntent.FLAG_IMMUTABLE
+                    );
+                    smsManager.sendTextMessage(validNumber, null, body, sentPi, null);
+                }
+                ret.put("sentDirect", true);
+                ret.put("launched", true);
+                return ret;
+            } catch (Throwable ignored) {}
+        }
+
+        // Graceful ACTION_SENDTO fallback
+        try {
+            Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + validNumber));
+            intent.putExtra("sms_body", body);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            ret.put("sentDirect", false);
+            ret.put("launched", true);
+        } catch (Throwable t) {
+            ret.put("sentDirect", false);
+            ret.put("launched", false);
+        }
+        return ret;
+    }
+
+    private static String resolveContactName(Context context, String phoneNumber) {
+        if (phoneNumber == null || phoneNumber.trim().isEmpty()) return null;
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return null;
+        }
+        ContentResolver cr = context.getContentResolver();
+        Uri uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(phoneNumber));
+        try (Cursor c = cr.query(uri, new String[]{ContactsContract.PhoneLookup.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                return c.getString(0);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+}

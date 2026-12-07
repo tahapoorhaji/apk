@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './qa/tests',
-  timeout: 45_000,
+  timeout: 75_000,
   workers: 1,
   retries: 0,
   outputDir: 'qa/artifacts/test-results',

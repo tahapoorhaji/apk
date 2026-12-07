@@ -168,6 +168,41 @@ export type SystemPanelType =
 export type SocialAppType = string;
 export type PersianTtsVoice = 'amir' | 'gyro' | 'ganji';
 
+export interface SmsPermissionState {
+  readSms: boolean;
+  sendSms: boolean;
+  receiveSms: boolean;
+  roleSms: boolean;
+}
+
+export interface ActiveSimInfo {
+  subscriptionId: number;
+  slotIndex: number;
+  displayName: string;
+  carrierName: string;
+}
+
+export interface SmsThreadItem {
+  threadId: string;
+  address: string;
+  displayName: string;
+  snippet: string;
+  date: number;
+  unread: boolean;
+  subscriptionId: number;
+  channel: 'sms' | 'nova';
+}
+
+export interface SmsMessageItem {
+  id: string;
+  address: string;
+  body: string;
+  date: number;
+  outgoing: boolean;
+  subscriptionId: number;
+  channel: 'sms' | 'nova';
+}
+
 export interface NovaNativePlugin {
   startListening(options?: { preferOffline?: boolean; sttMode?: 'auto' | 'vosk' }): Promise<{ provider?: string }>;
   stopListening(): Promise<void>;
@@ -198,6 +233,12 @@ export interface NovaNativePlugin {
     percent?: number;
     needsPermission?: boolean;
   }>;
+  getSmsPermissionState(): Promise<SmsPermissionState>;
+  requestSmsPermissions(): Promise<SmsPermissionState>;
+  getActiveSims(): Promise<{ sims: ActiveSimInfo[] }>;
+  getSmsThreads(options?: { limit?: number; offset?: number }): Promise<{ threads: SmsThreadItem[] }>;
+  getThreadMessages(options: { threadId: string; beforeDateMs?: number; limit?: number }): Promise<{ messages: SmsMessageItem[] }>;
+  sendSmsWithSim(options: { subscriptionId?: number; destination: string; body: string }): Promise<{ sentDirect: boolean; launched: boolean }>;
   getNotifications(): Promise<{ connected: boolean; notifications: string }>;
   clearNotifications(): Promise<void>;
   lookupContact(options: { name: string }): Promise<ContactLookupResult>;
@@ -286,6 +327,10 @@ export interface NovaNativePlugin {
   addListener(
     eventName: 'mediaState',
     listenerFunc: (event: MediaStatus) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'smsReceived',
+    listenerFunc: (event: { address: string; body: string; date: number }) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -559,6 +604,59 @@ export const novaNative = {
       number: options?.number,
       sendDirect: options?.sendDirect ?? false,
     });
+  },
+
+  async getSmsPermissionState(): Promise<SmsPermissionState> {
+    if (!isAndroidNative()) {
+      return { readSms: false, sendSms: false, receiveSms: false, roleSms: false };
+    }
+    return NovaNative.getSmsPermissionState();
+  },
+
+  async requestSmsPermissions(): Promise<SmsPermissionState> {
+    if (!isAndroidNative()) {
+      return { readSms: false, sendSms: false, receiveSms: false, roleSms: false };
+    }
+    return NovaNative.requestSmsPermissions();
+  },
+
+  async getActiveSims(): Promise<ActiveSimInfo[]> {
+    if (!isAndroidNative()) return [];
+    const res = await NovaNative.getActiveSims();
+    return res?.sims ?? [];
+  },
+
+  async getSmsThreads(limit = 40, offset = 0): Promise<SmsThreadItem[]> {
+    if (!isAndroidNative()) return [];
+    const res = await NovaNative.getSmsThreads({ limit, offset });
+    return res?.threads ?? [];
+  },
+
+  async getThreadMessages(threadId: string, beforeDateMs = 0, limit = 50): Promise<SmsMessageItem[]> {
+    if (!isAndroidNative()) return [];
+    const res = await NovaNative.getThreadMessages({ threadId, beforeDateMs, limit });
+    return res?.messages ?? [];
+  },
+
+  async sendSmsWithSim(subscriptionId: number, destination: string, body: string): Promise<{ sentDirect: boolean; launched: boolean }> {
+    if (!isAndroidNative()) return { sentDirect: false, launched: false };
+    return NovaNative.sendSmsWithSim({ subscriptionId, destination, body });
+  },
+
+  addSmsReceivedListener(handler: (ev: { address: string; body: string; date: number }) => void): () => void {
+    if (!isAndroidNative()) return () => {};
+    let active = true;
+    let handle: PluginListenerHandle | null = null;
+    void NovaNative.addListener('smsReceived', (ev) => {
+      if (active) handler(ev);
+    }).then((h) => {
+      if (active) handle = h;
+      else void h.remove();
+    });
+    return () => {
+      active = false;
+      void handle?.remove();
+    };
   },
 
   async sendAppMessage(app: SocialAppType, number: string, body: string): Promise<boolean> {
