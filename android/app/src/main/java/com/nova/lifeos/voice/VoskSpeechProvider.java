@@ -201,6 +201,7 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                 short[] buffer = new short[1600]; // 100ms chunks
                 double ambientRmsSum = 0;
                 int ambientChunks = 0;
+                int postChimeSkipChunks = 3; // 300ms guard after ready chime before noise calibration
                 double adaptiveThreshold = 420.0;
                 int sustainedVoiceChunks = 0;
                 String finalEmitted = "";
@@ -236,7 +237,9 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                         });
                     }
 
-                    if (ambientChunks < 4) {
+                    if (postChimeSkipChunks > 0) {
+                        postChimeSkipChunks--;
+                    } else if (ambientChunks < 4) {
                         ambientRmsSum += rms;
                         ambientChunks++;
                         if (ambientChunks == 4) {

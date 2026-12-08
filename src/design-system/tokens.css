@@ -1,5 +1,6 @@
 :root,
 [data-theme='dark'] {
+  color-scheme: dark;
   /* Calibrated Crystal-Clear Apple Liquid Glass Defaults */
   --lg-blur: 1.2px;
   --lg-glass-bend: 1.5;
@@ -58,9 +59,35 @@
   --radius-full: 9999px;
 
   /* Safe Area (Android Capacitor + iOS WKWebView parity) */
-  --safe-top: var(--native-safe-top, env(safe-area-inset-top, 0px));
-  --safe-bottom: var(--native-safe-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-top: var(--native-safe-top, var(--android-status-bar-height, env(safe-area-inset-top, 0px)));
+  --safe-bottom: var(--native-safe-bottom, var(--android-nav-bar-height, env(safe-area-inset-bottom, 0px)));
+  --ime-bottom: var(--nova-ime-bottom, 0px);
 
   /* Typography */
   --font-sans: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --lg-glass: rgb(255 255 255 / 0.78);
+  --lg-rim-shine: 0.45;
+  --surface-0: #F4F6FA;
+  --surface-1: #FFFFFF;
+  --surface-2: #EEF2F7;
+  --surface-3: #E3E9F2;
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-default: rgba(15, 23, 42, 0.14);
+  --bg-obsidian: #F4F6FA;
+  --bg-charcoal: #FFFFFF;
+  --bg-surface: #EEF2F7;
+  --bg-surface-elevated: #E3E9F2;
+  --border-strong: rgba(15, 23, 42, 0.2);
+  --border-emerald: rgba(5, 150, 105, 0.35);
+  --emerald-primary: #059669;
+  --accent-primary: #059669;
+  --accent-primary-muted: rgba(5, 150, 105, 0.12);
+  --emerald-soft: rgba(5, 150, 105, 0.12);
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
 }

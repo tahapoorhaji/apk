@@ -2,18 +2,12 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Button, Glass } from 'glisse';
 import {
   BookOpen,
-  Calculator,
   CalendarDays,
   CheckSquare,
   FolderKanban,
-  MessageSquare,
-  Phone,
-  Send,
   Settings,
   ShieldAlert,
   Sparkles,
-  Timer,
-  Wallet,
   X,
 } from 'lucide-react';
 import type { NovaPage } from '../../app/store';
@@ -42,38 +36,23 @@ const SECTIONS: DrawerSection[] = [
   {
     title: 'اصلی',
     items: [
-      { id: 'HUB', label: 'مرکز فرماندهی (چت نوا)', subtitle: 'گفت‌وگوی هوشمند و اجرای فوری', icon: Sparkles },
+      { id: 'HUB', label: 'دستیار نوا', subtitle: 'گفت‌وگوی هوشمند و اجرای فوری', icon: Sparkles },
     ],
   },
   {
     title: 'برنامه‌ریزی',
     items: [
       { id: 'DASHBOARD', label: 'ماموریت‌ها', subtitle: 'تسک‌ها، اولویت و Next Action', icon: CheckSquare },
-      { id: 'FOCUS', label: 'اتاق فوکوس', subtitle: 'پومودورو و تمرکز عمیق', icon: Timer },
-      { id: 'PROJECTS', label: 'پروژه‌ها', subtitle: 'اهداف بزرگ و پیشرفت', icon: FolderKanban },
       { id: 'CALENDAR', label: 'تقویم شمسی', subtitle: 'برنامه‌ریزی و تشخیص تداخل', icon: CalendarDays },
+      { id: 'PROJECTS_FOCUS', label: 'پروژه‌ها و تمرکز', subtitle: 'اهداف، پیشرفت و اتاق پومودورو', icon: FolderKanban },
     ],
   },
   {
-    title: 'مالی و حسابداری',
+    title: 'ایمنی و سیستم',
     items: [
-      { id: 'FINANCE', label: 'مدیریت مالی', subtitle: 'حساب‌ها، پیامک بانکی، دنگ و اقساط', icon: Wallet },
-      { id: 'CALCULATOR', label: 'ماشین حساب', subtitle: 'مهندسی، تاریخچه و تبدیل واحد', icon: Calculator },
-    ],
-  },
-  {
-    title: 'ارتباطات و سیستم',
-    items: [
-      { id: 'COMMS', label: 'تلفن و مخاطبین', subtitle: 'شماره‌گیر و دفترچه کامل', icon: Phone },
-      { id: 'MESSAGES', label: 'پیامک و پیام‌رسان‌ها', subtitle: 'پیامک، تلگرام، واتساپ، بله، ایتا...', icon: Send },
-      { id: 'SOS', label: 'پروتکل اضطراری (SOS)', subtitle: 'مخاطب و پیامک اضطراری فوری', icon: ShieldAlert, accent: 'var(--danger)' },
-    ],
-  },
-  {
-    title: 'هوش و تنظیمات',
-    items: [
-      { id: 'CAPABILITIES', label: 'کتابچه قابلیت‌ها', subtitle: 'فرمان‌های صوتی و تست زنده', icon: BookOpen },
-      { id: 'SETTINGS', label: 'تنظیمات و مدل‌ها', subtitle: 'شیشه، مجوزها، AI Brain و مدل‌های آفلاین', icon: Settings },
+      { id: 'CAPABILITIES', label: 'قابلیت‌ها', subtitle: 'فرمان‌های صوتی و تست زنده', icon: BookOpen },
+      { id: 'SOS', label: 'اضطراری (SOS)', subtitle: 'مخاطب و پیامک اضطراری فوری', icon: ShieldAlert, accent: 'var(--danger)' },
+      { id: 'SETTINGS', label: 'تنظیمات', subtitle: 'صدا، تم، مجوزها و مدل‌های آفلاین', icon: Settings },
     ],
   },
 ];
@@ -133,7 +112,7 @@ export function NovaDrawer({ isOpen, activePage, onClose, onNavigate }: NovaDraw
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <MessageSquare size={18} strokeWidth={1.5} color="var(--luxury-gold)" />
+                  <Sparkles size={18} strokeWidth={1.5} color="var(--luxury-gold)" />
                   <span style={{ fontWeight: 800, fontSize: '1rem' }}>نوا · NOVA</span>
                 </div>
                 <Button
@@ -160,7 +139,7 @@ export function NovaDrawer({ isOpen, activePage, onClose, onNavigate }: NovaDraw
                     </span>
                     {sec.items.map((item) => {
                       const Icon = item.icon;
-                      const active = activePage === item.id || (item.id === 'SETTINGS' && activePage === 'MODELS');
+                      const active = activePage === item.id;
                       return (
                         <button
                           key={item.id}

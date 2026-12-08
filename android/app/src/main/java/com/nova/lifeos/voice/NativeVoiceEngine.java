@@ -77,13 +77,6 @@ public final class NativeVoiceEngine {
     }
 
     public static AudioRecord acquireAudioRecord(int minRequiredBytes) {
-        synchronized (STANDBY_LOCK) {
-            if (standbyRecord != null && standbyRecord.getState() == AudioRecord.STATE_INITIALIZED) {
-                AudioRecord rec = standbyRecord;
-                standbyRecord = null;
-                return rec;
-            }
-        }
         int[] sources = {
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.VOICE_COMMUNICATION,

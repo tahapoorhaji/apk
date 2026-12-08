@@ -1,5 +1,5 @@
 import { novaNative } from '../android/novaNative';
-import { getUserSettings } from '../settings/userSettings';
+import { getSecureAiApiKey, getUserSettings } from '../settings/userSettings';
 import { memoryRoutineStore } from '../../data/repositories/MemoryRoutineStore';
 import {
   executeBatteryTool,
@@ -55,11 +55,12 @@ async function callModel(messages: { role: 'system' | 'user' | 'assistant'; cont
   if (aiBrain.provider === 'none') {
     throw new Error('AI Brain غیرفعال است.');
   }
+  const apiKey = await getSecureAiApiKey();
 
   if (aiBrain.provider === 'gemini') {
-    if (!aiBrain.apiKey.trim()) throw new Error('کلید API جمنای تنظیم نشده است.');
+    if (!apiKey) throw new Error('کلید API جمنای تنظیم نشده است.');
     const model = aiBrain.model.trim() || 'gemini-2.5-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(aiBrain.apiKey.trim())}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const promptText = messages.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n');
     const res = await fetch(url, {
       method: 'POST',
@@ -80,8 +81,8 @@ async function callModel(messages: { role: 'system' | 'user' | 'assistant'; cont
   const base = (aiBrain.baseUrl.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const model = aiBrain.model.trim() || 'gpt-4o-mini';
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (aiBrain.apiKey.trim()) {
-    headers.Authorization = `Bearer ${aiBrain.apiKey.trim()}`;
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
   }
   const res = await fetch(`${base}/chat/completions`, {
     method: 'POST',

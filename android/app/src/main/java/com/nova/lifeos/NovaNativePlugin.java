@@ -51,6 +51,7 @@ import com.nova.lifeos.voice.SherpaTtsModelManager;
 import com.nova.lifeos.voice.SherpaTtsProvider;
 import com.nova.lifeos.voice.SpeechRecognitionProvider;
 import com.nova.lifeos.voice.TtsProvider;
+import com.nova.lifeos.voice.VoiceSessionController;
 import com.nova.lifeos.voice.VoskModelManager;
 import com.nova.lifeos.voice.VoskSpeechProvider;
 import com.nova.lifeos.sms.NovaSmsReceiver;
@@ -72,7 +73,9 @@ import java.util.Set;
         @Permission(strings = { Manifest.permission.CALL_PHONE }, alias = "phone"),
         @Permission(strings = { Manifest.permission.SEND_SMS, Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS }, alias = "sms"),
         @Permission(strings = { Manifest.permission.READ_PHONE_STATE }, alias = "phone_state"),
-        @Permission(strings = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, alias = "location")
+        @Permission(strings = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, alias = "location"),
+        @Permission(strings = { Manifest.permission.POST_NOTIFICATIONS }, alias = "post_notifications"),
+        @Permission(strings = { Manifest.permission.BLUETOOTH_CONNECT }, alias = "bluetooth")
     }
 )
 public class NovaNativePlugin extends Plugin {
@@ -84,6 +87,7 @@ public class NovaNativePlugin extends Plugin {
     private SherpaTtsProvider sherpaTtsProvider;
     private AndroidTtsProvider androidTtsProvider;
     private NovaAudioRouter audioRouter;
+    private VoiceSessionController voiceController;
     private NovaMusicPlayer musicPlayer;
     private long latestTurnId = 0L;
     private boolean torchEnabled = false;
@@ -163,15 +167,25 @@ public class NovaNativePlugin extends Plugin {
         sherpaSttProvider = new SherpaSttProvider(getContext());
         androidSpeechProvider = new AndroidSpeechProvider(getContext());
         audioRouter = new NovaAudioRouter(getContext());
+        voiceController = new VoiceSessionController(getContext(), audioRouter);
         musicPlayer = new NovaMusicPlayer(getContext());
         musicPlayer.setListener(info -> notifyListeners("mediaState", info));
         NovaSmsReceiver.setEventBridge(payload -> notifyListeners("smsReceived", payload));
     }
 
     @Override
+    protected void handleOnPause() {
+        if (voiceController != null) {
+            voiceController.onHostPause();
+        }
+        super.handleOnPause();
+    }
+
+    @Override
     protected void handleOnDestroy() {
         NovaSmsReceiver.setEventBridge(null);
         try {
+            if (voiceController != null) voiceController.releaseAll();
             if (audioRouter != null) audioRouter.releaseRouting();
             if (musicPlayer != null) musicPlayer.releasePlayer();
             if (voskProvider != null) voskProvider.destroy();
@@ -209,78 +223,34 @@ public class NovaNativePlugin extends Plugin {
 
     private void startSpeechInternal(PluginCall call) {
         try {
-            // قطع فوری پخش قبلی هنگام Barge-in کاربر
             latestTurnId++;
-            if (sherpaTtsProvider != null) sherpaTtsProvider.stop();
-            if (androidTtsProvider != null) androidTtsProvider.stop();
-
-            if (audioRouter != null) {
-                try {
-                    audioRouter.routeToHandsfreeIfConnected();
-                } catch (Throwable ignored) {}
-            }
             String sttMode = call.getString("sttMode", "auto");
             boolean preferOffline = call.getBoolean("preferOffline", false);
             String activeSttId = VoskModelManager.getActiveModelId(getContext());
             boolean offlineReady = VoskModelManager.isModelInstalled(getContext(), activeSttId);
             boolean useOffline = "vosk".equalsIgnoreCase(sttMode) && offlineReady;
+
+            SpeechRecognitionProvider primary;
+            SpeechRecognitionProvider fallback = androidSpeechProvider;
             if (useOffline) {
-                activeSpeechProvider = (VoskModelManager.MODEL_SHENAVA.equals(activeSttId) && sherpaSttProvider != null)
+                primary = (VoskModelManager.MODEL_SHENAVA.equals(activeSttId) && sherpaSttProvider != null)
                     ? sherpaSttProvider
                     : voskProvider;
             } else {
-                activeSpeechProvider = androidSpeechProvider;
+                primary = androidSpeechProvider;
+                fallback = offlineReady ? voskProvider : null;
             }
+            activeSpeechProvider = primary;
 
-            activeSpeechProvider.start(preferOffline, new SpeechRecognitionProvider.Listener() {
-                @Override
-                public void onState(String state) {
-                    JSObject data = new JSObject();
-                    data.put("state", state);
-                    data.put("provider", activeSpeechProvider != null ? activeSpeechProvider.getProviderName() : "unknown");
-                    notifyListeners("speechState", data);
-                }
-
-                @Override
-                public void onPartial(String text) {
-                    JSObject data = new JSObject();
-                    data.put("text", text);
-                    notifyListeners("speechPartial", data);
-                }
-
-                @Override
-                public void onResult(String text) {
-                    JSObject data = new JSObject();
-                    data.put("text", text);
-                    notifyListeners("speechResult", data);
-                }
-
-                @Override
-                public void onError(int code, String message) {
-                    JSObject data = new JSObject();
-                    data.put("code", code);
-                    data.put("message", message);
-                    notifyListeners("speechError", data);
-                }
-
-                @Override
-                public void onCaptureStarted(long timestampNs, int sampleRate) {
-                    JSObject data = new JSObject();
-                    data.put("timestampNs", timestampNs);
-                    data.put("sampleRate", sampleRate);
-                    notifyListeners("captureStarted", data);
-                }
-
-                @Override
-                public void onRmsLevel(float rms) {
-                    JSObject data = new JSObject();
-                    data.put("rms", rms);
-                    notifyListeners("speechLevel", data);
-                }
-            });
+            String providerName = voiceController.startListening(
+                primary,
+                fallback,
+                preferOffline,
+                this::notifyListeners
+            );
 
             JSObject ret = new JSObject();
-            ret.put("provider", activeSpeechProvider.getProviderName());
+            ret.put("provider", providerName);
             call.resolve(ret);
         } catch (Throwable t) {
             VoskSpeechProvider.lastNativeError = "startSpeechInternal: " + t.getClass().getSimpleName() + ": " + t.getMessage();
@@ -294,7 +264,9 @@ public class NovaNativePlugin extends Plugin {
 
     @PluginMethod
     public void stopListening(PluginCall call) {
-        if (activeSpeechProvider != null) {
+        if (voiceController != null) {
+            voiceController.stopListening();
+        } else if (activeSpeechProvider != null) {
             activeSpeechProvider.stop();
         }
         JSObject data = new JSObject();
@@ -304,105 +276,6 @@ public class NovaNativePlugin extends Plugin {
     }
 
     // ==================== 2. Offline Model Manager ====================
-
-    @PluginMethod
-    public void getOfflineModelStatus(PluginCall call) {
-        TtsProvider tts = getActiveTts();
-        JSObject ret = new JSObject();
-        ret.put("voskInstalled", VoskModelManager.isModelInstalled(getContext()));
-        ret.put("voskSizeMb", VoskModelManager.getInstalledSizeMb(getContext()));
-        ret.put("sherpaTtsInstalled", SherpaTtsModelManager.isInstalled(getContext()));
-        ret.put("sherpaTtsSizeMb", SherpaTtsModelManager.getInstalledSizeMb(getContext()));
-        ret.put("hasPersianTts", tts != null && tts.hasPersianVoice());
-        ret.put("ttsEngine", tts != null ? tts.getActiveEngineName() : "unknown");
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void downloadPersianTtsModel(PluginCall call) {
-        String voice = call.getString("voice", "amir");
-        SherpaTtsModelManager.downloadAndInstall(getContext(), voice, new SherpaTtsModelManager.DownloadCallback() {
-            @Override
-            public void onProgress(int percent, long downloadedBytes, long totalBytes, String status) {
-                JSObject ev = new JSObject();
-                ev.put("progress", percent);
-                ev.put("downloadedBytes", downloadedBytes);
-                ev.put("totalBytes", totalBytes);
-                ev.put("status", status);
-                notifyListeners("ttsDownloadProgress", ev);
-            }
-
-            @Override
-            public void onComplete(boolean success, String message) {
-                if (success && sherpaTtsProvider != null) {
-                    sherpaTtsProvider.resetModel();
-                }
-                JSObject ret = new JSObject();
-                ret.put("success", success);
-                ret.put("message", message);
-                if (success) {
-                    call.resolve(ret);
-                } else {
-                    call.reject(message);
-                }
-            }
-        });
-    }
-
-    @PluginMethod
-    public void deletePersianTtsModel(PluginCall call) {
-        if (sherpaTtsProvider != null) {
-            sherpaTtsProvider.resetModel();
-        }
-        boolean deleted = SherpaTtsModelManager.deleteModel(getContext());
-        JSObject ret = new JSObject();
-        ret.put("deleted", deleted);
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void downloadVoskPersianModel(PluginCall call) {
-        VoskModelManager.downloadAndInstall(getContext(), new VoskModelManager.DownloadCallback() {
-            @Override
-            public void onProgress(int percent, long downloadedBytes, long totalBytes, String status) {
-                JSObject ev = new JSObject();
-                ev.put("progress", percent);
-                ev.put("downloadedBytes", downloadedBytes);
-                ev.put("totalBytes", totalBytes);
-                ev.put("status", status);
-                notifyListeners("modelDownloadProgress", ev);
-            }
-
-            @Override
-            public void onComplete(boolean success, String message) {
-                if (success && voskProvider != null) {
-                    VoskSpeechProvider.clearCachedModel();
-                    voskProvider.warmUpModel();
-                }
-                JSObject ret = new JSObject();
-                ret.put("success", success);
-                ret.put("message", message);
-                if (success) {
-                    call.resolve(ret);
-                } else {
-                    call.reject(message);
-                }
-            }
-        });
-    }
-
-    @PluginMethod
-    public void deleteOfflineModels(PluginCall call) {
-        VoskSpeechProvider.clearCachedModel();
-        if (voskProvider != null) {
-            voskProvider.destroy();
-            voskProvider = new VoskSpeechProvider(getContext());
-        }
-        boolean deleted = VoskModelManager.deleteModels(getContext());
-        JSObject ret = new JSObject();
-        ret.put("deleted", deleted);
-        call.resolve(ret);
-    }
 
     @PluginMethod
     public void getModelPackagesStatus(PluginCall call) {
@@ -593,12 +466,14 @@ public class NovaNativePlugin extends Plugin {
         String text = call.getString("text", "");
         long turnId = call.getInt("turnId", (int) (++latestTurnId));
         latestTurnId = turnId;
-        if (audioRouter != null) {
-            audioRouter.routeToHandsfreeIfConnected();
-        }
         TtsProvider tts = getActiveTts();
         if (tts != null && text != null && !text.trim().isEmpty()) {
-            tts.speak(text, turnId);
+            if (voiceController != null) {
+                voiceController.speak(tts, text, turnId);
+            } else {
+                if (audioRouter != null) audioRouter.routeToHandsfreeIfConnected();
+                tts.speak(text, turnId);
+            }
         }
         call.resolve();
     }
@@ -606,17 +481,44 @@ public class NovaNativePlugin extends Plugin {
     @PluginMethod
     public void stopSpeaking(PluginCall call) {
         latestTurnId++;
-        if (sherpaTtsProvider != null) sherpaTtsProvider.stop();
-        if (androidTtsProvider != null) androidTtsProvider.stop();
+        if (voiceController != null) {
+            voiceController.stopSpeaking();
+        } else {
+            if (sherpaTtsProvider != null) sherpaTtsProvider.stop();
+            if (androidTtsProvider != null) androidTtsProvider.stop();
+        }
         call.resolve();
     }
 
     @PluginMethod
     public void releaseAudioSession(PluginCall call) {
-        if (audioRouter != null) {
+        if (voiceController != null) {
+            voiceController.releaseAll();
+        } else if (audioRouter != null) {
             audioRouter.releaseRouting();
         }
         call.resolve();
+    }
+
+    @PluginMethod
+    public void getVoiceDiagnostics(PluginCall call) {
+        if (voiceController != null) {
+            call.resolve(voiceController.getDiagnostics());
+        } else {
+            call.resolve(new JSObject());
+        }
+    }
+
+    @PluginMethod
+    public void testMicHealth(PluginCall call) {
+        if (voiceController == null) {
+            JSObject res = new JSObject();
+            res.put("ok", false);
+            res.put("message", "کنترلر صوتی آماده نیست.");
+            call.resolve(res);
+            return;
+        }
+        new Thread(() -> call.resolve(voiceController.testMicHealth()), "nova-mic-health").start();
     }
 
     @PluginMethod
@@ -727,21 +629,7 @@ public class NovaNativePlugin extends Plugin {
     private void proceedWithPhonePermission(PluginCall call, String name, String number) {
         boolean hasCallPerm = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.CALL_PHONE)
             == PackageManager.PERMISSION_GRANTED;
-
-        if (!hasCallPerm && getPermissionState("phone") != PermissionState.GRANTED) {
-            call.getData().put("_resolvedNumber", number);
-            call.getData().put("_resolvedName", name);
-            requestPermissionForAlias("phone", call, "phoneCallCallback");
-            return;
-        }
-        launchPhoneIntent(call, name, number, hasCallPerm);
-    }
-
-    @PermissionCallback
-    private void phoneCallCallback(PluginCall call) {
-        String number = call.getString("_resolvedNumber", "");
-        String name = call.getString("_resolvedName", "");
-        boolean hasCallPerm = getPermissionState("phone") == PermissionState.GRANTED;
+        // در رهاسازی ۱، پیش‌فرض شماره‌گیری امن (ACTION_DIAL) است تا بدون نیاز اجباری به CALL_PHONE کار کند
         launchPhoneIntent(call, name, number, hasCallPerm);
     }
 
@@ -1256,9 +1144,57 @@ public class NovaNativePlugin extends Plugin {
         ret.put("contacts", getPermissionState("contacts") == PermissionState.GRANTED);
         ret.put("sms", getPermissionState("sms") == PermissionState.GRANTED);
         ret.put("phone", getPermissionState("phone") == PermissionState.GRANTED);
-        ret.put("location", getPermissionState("location") == PermissionState.GRANTED);
+        boolean fineLoc = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        boolean coarseLoc = ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        ret.put("location", fineLoc || coarseLoc);
         ret.put("accessibility", NovaAccessibilityService.isServiceConnected());
         ret.put("notifications", NovaNotificationListener.isConnected());
+
+        boolean postNotif = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+            || ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        boolean bt = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+            || ContextCompat.checkSelfPermission(getContext(), Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+        boolean exactAlarm = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            android.app.AlarmManager am = (android.app.AlarmManager) getContext().getSystemService(Context.ALARM_SERVICE);
+            exactAlarm = am != null && am.canScheduleExactAlarms();
+        }
+        ret.put("postNotifications", postNotif);
+        ret.put("bluetooth", bt);
+        ret.put("exactAlarm", exactAlarm);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void requestPermission(PluginCall call) {
+        String alias = call.getString("alias", "");
+        if ("post_notifications".equals(alias) && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        if ("bluetooth".equals(alias) && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        if (getPermissionState(alias) == PermissionState.GRANTED) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        call.getData().put("_reqAlias", alias);
+        requestPermissionForAlias(alias, call, "genericPermCallback");
+    }
+
+    @PermissionCallback
+    private void genericPermCallback(PluginCall call) {
+        String alias = call.getString("_reqAlias", "");
+        JSObject ret = new JSObject();
+        ret.put("granted", getPermissionState(alias) == PermissionState.GRANTED);
         call.resolve(ret);
     }
 
@@ -1613,6 +1549,19 @@ public class NovaNativePlugin extends Plugin {
             intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
         } else if ("notifications".equals(panel)) {
             intent = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+        } else if ("exact_alarm".equals(panel) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            intent = new Intent(
+                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                Uri.fromParts("package", getContext().getPackageName(), null)
+            );
+        } else if ("settings".equals(panel)) {
+            intent = new Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", getContext().getPackageName(), null)
+            );
+            if (intent.resolveActivity(getContext().getPackageManager()) == null) {
+                intent = new Intent(Settings.ACTION_SETTINGS);
+            }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             switch (panel) {
                 case "wifi":
@@ -1739,16 +1688,6 @@ public class NovaNativePlugin extends Plugin {
     public void discoverDeviceCapabilities(PluginCall call) {
         boolean force = call.getBoolean("forceRefresh", false);
         call.resolve(CapabilityDiscovery.discover(getContext(), force));
-    }
-
-    @PluginMethod
-    public void launchAppShortcut(PluginCall call) {
-        String pkg = call.getString("packageName", "");
-        String id = call.getString("shortcutId", "");
-        boolean ok = CapabilityDiscovery.launchAppShortcut(getContext(), pkg, id);
-        JSObject ret = new JSObject();
-        ret.put("ok", ok);
-        call.resolve(ret);
     }
 
     @PluginMethod
@@ -1993,6 +1932,114 @@ public class NovaNativePlugin extends Plugin {
             call.resolve(SmsRepository.sendSmsWithSim(getContext(), subscriptionId, destination, body));
         } catch (IllegalArgumentException badInput) {
             call.reject(badInput.getMessage());
+        }
+    }
+
+    // ==================== 8. Secure Vault & Storage Management ====================
+
+    @PluginMethod
+    public void saveSecureSecret(PluginCall call) {
+        String key = call.getString("key", "");
+        String value = call.getString("value", "");
+        if (key == null || key.trim().isEmpty()) {
+            call.reject("کلید نامعتبر است.");
+            return;
+        }
+        try {
+            if (value == null || value.isEmpty()) {
+                getContext().getApplicationContext()
+                    .getSharedPreferences("nova_keystore_vault_v1", Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(key)
+                    .apply();
+            } else {
+                com.nova.lifeos.security.NovaKeystoreVault.putSecret(getContext(), key, value);
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("خطا در ذخیره امن کلید: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void getSecureSecret(PluginCall call) {
+        String key = call.getString("key", "");
+        String val = (key != null && !key.isEmpty())
+            ? com.nova.lifeos.security.NovaKeystoreVault.getSecret(getContext(), key)
+            : null;
+        JSObject ret = new JSObject();
+        ret.put("value", val != null ? val : "");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getStorageBreakdown(PluginCall call) {
+        Context ctx = getContext();
+        java.io.File modelsRoot = new java.io.File(ctx.getNoBackupFilesDir(), "nova-models");
+        long sttBytes = dirSize(new java.io.File(modelsRoot, "stt"));
+        long ttsBytes = dirSize(new java.io.File(modelsRoot, "tts"));
+        long cacheBytes = dirSize(ctx.getCacheDir()) + dirSize(ctx.getCodeCacheDir());
+        long filesBytes = dirSize(ctx.getFilesDir());
+        JSObject ret = new JSObject();
+        ret.put("sttBytes", sttBytes);
+        ret.put("ttsBytes", ttsBytes);
+        ret.put("cacheBytes", cacheBytes);
+        ret.put("filesBytes", filesBytes);
+        ret.put("totalBytes", sttBytes + ttsBytes + cacheBytes + filesBytes);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clearSafeCache(PluginCall call) {
+        Context ctx = getContext();
+        long before = dirSize(ctx.getCacheDir()) + dirSize(ctx.getCodeCacheDir());
+        deleteChildren(ctx.getCacheDir());
+        deleteChildren(ctx.getCodeCacheDir());
+        java.io.File oldVad = new java.io.File(new java.io.File(new java.io.File(ctx.getNoBackupFilesDir(), "nova-models"), "stt/" + VoskModelManager.MODEL_SHENAVA), "silero_vad.onnx");
+        if (oldVad.exists()) oldVad.delete();
+        cleanModelTempFiles(new java.io.File(ctx.getNoBackupFilesDir(), "nova-models"));
+        long after = dirSize(ctx.getCacheDir()) + dirSize(ctx.getCodeCacheDir());
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("freedBytes", Math.max(0L, before - after));
+        call.resolve(ret);
+    }
+
+    private static long dirSize(java.io.File f) {
+        if (f == null || !f.exists()) return 0L;
+        if (f.isFile()) return f.length();
+        long total = 0L;
+        java.io.File[] children = f.listFiles();
+        if (children != null) {
+            for (java.io.File c : children) total += dirSize(c);
+        }
+        return total;
+    }
+
+    private static void deleteChildren(java.io.File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        java.io.File[] children = dir.listFiles();
+        if (children == null) return;
+        for (java.io.File c : children) {
+            if (c.isDirectory()) deleteChildren(c);
+            c.delete();
+        }
+    }
+
+    private static void cleanModelTempFiles(java.io.File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        java.io.File[] children = dir.listFiles();
+        if (children == null) return;
+        for (java.io.File c : children) {
+            String name = c.getName();
+            if (name.endsWith(".zip") || name.endsWith(".tar.bz2") || name.endsWith("_extract")) {
+                if (c.isDirectory()) deleteChildren(c);
+                c.delete();
+            } else if (c.isDirectory()) {
+                cleanModelTempFiles(c);
+            }
         }
     }
 }

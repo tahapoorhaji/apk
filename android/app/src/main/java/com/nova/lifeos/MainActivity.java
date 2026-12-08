@@ -28,4 +28,10 @@ public class MainActivity extends BridgeActivity {
             NovaActivityHelper.refreshInsets(this);
         }
     }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        NovaActivityHelper.refreshInsets(this);
+    }
 }

@@ -80,6 +80,7 @@ final class NovaActivityHelper {
             Insets statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars());
             Insets cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout());
             Insets navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
+            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
 
             float density = activity.getResources().getDisplayMetrics().density;
             int rawTopPx = Math.max(statusBars.top, cutout.top);
@@ -87,12 +88,21 @@ final class NovaActivityHelper {
             if (topDp <= 0) {
                 topDp = 24;
             }
+            int cutoutTopDp = Math.round(cutout.top / density);
+            int cutoutHeightDp = cutout.top > 0 ? Math.max(24, cutoutTopDp) : 0;
             int bottomDp = Math.round(navBars.bottom / density);
+            int imeBottomDp = Math.max(0, Math.round((ime.bottom - navBars.bottom) / density));
 
-            final String js = "document.documentElement.style.setProperty('--android-status-bar-height','"
-                + topDp + "px');"
-                + "document.documentElement.style.setProperty('--android-nav-bar-height','"
-                + bottomDp + "px');";
+            final String js = "(function(){var s=document.documentElement.style;"
+                + "s.setProperty('--native-safe-top','" + topDp + "px');"
+                + "s.setProperty('--android-status-bar-height','" + topDp + "px');"
+                + "s.setProperty('--native-safe-bottom','" + bottomDp + "px');"
+                + "s.setProperty('--android-nav-bar-height','" + bottomDp + "px');"
+                + "s.setProperty('--nova-cutout-top','" + cutoutTopDp + "px');"
+                + "s.setProperty('--nova-cutout-height','" + cutoutHeightDp + "px');"
+                + "s.setProperty('--nova-cutout-present','" + (cutout.top > 0 ? "1" : "0") + "');"
+                + "s.setProperty('--nova-ime-bottom','" + imeBottomDp + "px');"
+                + "})();";
             webView.post(() -> webView.evaluateJavascript(js, null));
             return insets;
         });

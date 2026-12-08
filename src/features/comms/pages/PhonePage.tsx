@@ -690,7 +690,7 @@ export function PhonePage() {
                     aria-label={`پیام به ${item.name}`}
                     onClick={() => {
                       setDraftMessageRecipient({ name: item.name, number: item.number });
-                      setActivePage('MESSAGES');
+                      setActivePage('HUB');
                     }}
                   />
                   <Button
@@ -720,7 +720,7 @@ export function PhonePage() {
         onMessage={(c) => {
           setSelectedContact(null);
           setDraftMessageRecipient({ name: c.name, number: c.number });
-          setActivePage('MESSAGES');
+          setActivePage('HUB');
         }}
         onEdit={(c) => {
           setSelectedContact(null);

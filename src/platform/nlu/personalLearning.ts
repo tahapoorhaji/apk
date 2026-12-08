@@ -127,6 +127,7 @@ export function recordPersonalLexicon(alias: string, canonical: string): void {
     state.lexicon[idx] = { alias: normAlias, canonical: cleanCanonical, updatedAt: Date.now() };
   } else {
     state.lexicon.unshift({ alias: normAlias, canonical: cleanCanonical, updatedAt: Date.now() });
+    state.lexicon = state.lexicon.slice(0, 200);
   }
   saveState(state);
 }

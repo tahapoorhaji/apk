@@ -21,15 +21,6 @@ export interface ModelDownloadProgressEvent {
   status: 'connecting' | 'downloading' | 'extracting' | 'ready';
 }
 
-export interface OfflineModelStatus {
-  voskInstalled: boolean;
-  voskSizeMb: number;
-  sherpaTtsInstalled: boolean;
-  sherpaTtsSizeMb: number;
-  hasPersianTts: boolean;
-  ttsEngine: string;
-}
-
 export interface ContactCandidate {
   name: string;
   number: string;
@@ -154,6 +145,9 @@ export interface PermissionsStatus {
   location: boolean;
   accessibility: boolean;
   notifications: boolean;
+  postNotifications?: boolean;
+  bluetooth?: boolean;
+  exactAlarm?: boolean;
 }
 
 export type SystemPanelType =
@@ -164,7 +158,8 @@ export type SystemPanelType =
   | 'settings'
   | 'tts'
   | 'accessibility'
-  | 'notifications';
+  | 'notifications'
+  | 'exact_alarm';
 export type SocialAppType = string;
 export type PersianTtsVoice = 'amir' | 'gyro' | 'ganji';
 
@@ -213,17 +208,32 @@ export interface SmsMessageItem {
 export interface NovaNativePlugin {
   startListening(options?: { preferOffline?: boolean; sttMode?: 'auto' | 'vosk' }): Promise<{ provider?: string }>;
   stopListening(): Promise<void>;
-  getOfflineModelStatus(): Promise<OfflineModelStatus>;
-  downloadVoskPersianModel(): Promise<{ success: boolean; message: string }>;
-  deleteOfflineModels(): Promise<{ deleted: boolean }>;
-  downloadPersianTtsModel(options?: { voice?: PersianTtsVoice }): Promise<{ success: boolean; message: string }>;
-  deletePersianTtsModel(): Promise<{ deleted: boolean }>;
   speak(options: { text: string; turnId?: number }): Promise<void>;
   stopSpeaking(): Promise<void>;
   releaseAudioSession(): Promise<void>;
   getTtsDiagnostics(): Promise<TtsDiagnostics>;
+  getVoiceDiagnostics(): Promise<{
+    state?: string;
+    provider?: string;
+    micStartLatencyMs?: number;
+    firstPartialLatencyMs?: number;
+    finalLatencyMs?: number;
+    recoveryCount?: number;
+    lastError?: string;
+  }>;
+  testMicHealth(): Promise<{
+    ok: boolean;
+    sampleRate?: number;
+    samplesRead?: number;
+    rms?: number;
+    peak?: number;
+    aecAvailable?: boolean;
+    nsAvailable?: boolean;
+    message: string;
+  }>;
   getMediaStatus(): Promise<MediaStatus>;
   getPermissionsStatus(): Promise<PermissionsStatus>;
+  requestPermission(options: { alias: string }): Promise<{ granted: boolean }>;
   getContacts(): Promise<{ contacts: ContactEntry[]; permissionDenied?: boolean }>;
   saveContact(options: { name: string; number: string }): Promise<{
     saved: boolean;
@@ -280,7 +290,6 @@ export interface NovaNativePlugin {
   addCalendarEvent(options: { title: string; startMs: number }): Promise<{ launched: boolean }>;
   runUiMacro(options: { macroName: string; query?: string }): Promise<{ ok: boolean; message?: string; needsAccessibility?: boolean }>;
   discoverDeviceCapabilities(options?: { forceRefresh?: boolean }): Promise<DiscoveredCapabilities>;
-  launchAppShortcut(options: { packageName: string; shortcutId: string }): Promise<{ ok: boolean }>;
   findContactAppActions(options: { name: string; number: string }): Promise<{ videoApp: string | null }>;
   getModelPackagesStatus(): Promise<ModelPackagesStatus>;
   selectModelPackage(options: { type: 'stt' | 'tts'; modelId: string }): Promise<{ ok: boolean; message?: string }>;
@@ -288,6 +297,16 @@ export interface NovaNativePlugin {
   deleteModelPackage(options: { type: 'stt' | 'tts'; modelId: string }): Promise<{ deleted: boolean }>;
   toggleFlashlight(options?: { enabled?: boolean }): Promise<FlashlightResult>;
   openSystemPanel(options: { panel: SystemPanelType }): Promise<void>;
+  saveSecureSecret(options: { key: string; value: string }): Promise<{ ok: boolean }>;
+  getSecureSecret(options: { key: string }): Promise<{ value: string }>;
+  getStorageBreakdown(): Promise<{
+    sttBytes: number;
+    ttsBytes: number;
+    cacheBytes: number;
+    filesBytes: number;
+    totalBytes: number;
+  }>;
+  clearSafeCache(): Promise<{ ok: boolean; freedBytes: number }>;
   closeAssistOverlay(): Promise<void>;
   isAssistMode(): Promise<AssistModeResult>;
 
@@ -359,27 +378,6 @@ export const novaNative = {
     await NovaNative.stopListening();
   },
 
-  async getOfflineModelStatus(): Promise<OfflineModelStatus> {
-    if (!isAndroidNative()) {
-      return {
-        voskInstalled: false,
-        voskSizeMb: 0,
-        sherpaTtsInstalled: false,
-        sherpaTtsSizeMb: 0,
-        hasPersianTts: false,
-        ttsEngine: 'web-speech',
-      };
-    }
-    return NovaNative.getOfflineModelStatus();
-  },
-
-  async downloadVoskPersianModel(): Promise<{ success: boolean; message: string }> {
-    if (!isAndroidNative()) {
-      return { success: false, message: 'فقط روی اندروید در دسترس است.' };
-    }
-    return NovaNative.downloadVoskPersianModel();
-  },
-
   async addCalendarEvent(options: { title: string; startMs: number }): Promise<boolean> {
     if (!isAndroidNative()) return false;
     const res = await NovaNative.addCalendarEvent(options);
@@ -406,12 +404,6 @@ export const novaNative = {
       };
     }
     return NovaNative.discoverDeviceCapabilities({ forceRefresh });
-  },
-
-  async launchAppShortcut(packageName: string, shortcutId: string): Promise<boolean> {
-    if (!isAndroidNative()) return false;
-    const res = await NovaNative.launchAppShortcut({ packageName, shortcutId });
-    return Boolean(res?.ok);
   },
 
   async findContactAppActions(name: string, number: string): Promise<{ videoApp: string | null }> {
@@ -447,25 +439,6 @@ export const novaNative = {
     return Boolean(res?.deleted);
   },
 
-  async deleteOfflineModels(): Promise<boolean> {
-    if (!isAndroidNative()) return false;
-    const res = await NovaNative.deleteOfflineModels();
-    return Boolean(res?.deleted);
-  },
-
-  async downloadPersianTtsModel(voice: PersianTtsVoice = 'amir'): Promise<{ success: boolean; message: string }> {
-    if (!isAndroidNative()) {
-      return { success: false, message: 'فقط روی اندروید در دسترس است.' };
-    }
-    return NovaNative.downloadPersianTtsModel({ voice });
-  },
-
-  async deletePersianTtsModel(): Promise<boolean> {
-    if (!isAndroidNative()) return false;
-    const res = await NovaNative.deletePersianTtsModel();
-    return Boolean(res?.deleted);
-  },
-
   async speak(text: string, turnId?: number): Promise<void> {
     if (!isAndroidNative()) return;
     await NovaNative.speak(turnId === undefined ? { text } : { text, turnId });
@@ -486,6 +459,18 @@ export const novaNative = {
     return NovaNative.getTtsDiagnostics();
   },
 
+  async getVoiceDiagnostics() {
+    if (!isAndroidNative()) return {};
+    return NovaNative.getVoiceDiagnostics();
+  },
+
+  async testMicHealth() {
+    if (!isAndroidNative()) {
+      return { ok: false, message: 'تست سخت‌افزار میکروفون فقط روی اندروید در دسترس است.' };
+    }
+    return NovaNative.testMicHealth();
+  },
+
   async getMediaStatus(): Promise<MediaStatus> {
     if (!isAndroidNative()) return { active: false };
     return NovaNative.getMediaStatus();
@@ -504,6 +489,11 @@ export const novaNative = {
       };
     }
     return NovaNative.getPermissionsStatus();
+  },
+
+  async requestPermission(alias: string): Promise<{ granted: boolean }> {
+    if (!isAndroidNative()) return { granted: false };
+    return NovaNative.requestPermission({ alias });
   },
 
   async getContacts(): Promise<ContactEntry[]> {
@@ -697,6 +687,30 @@ export const novaNative = {
     await NovaNative.openSystemPanel({ panel });
   },
 
+  async saveSecureSecret(key: string, value: string): Promise<boolean> {
+    if (!isAndroidNative()) return false;
+    const res = await NovaNative.saveSecureSecret({ key, value });
+    return Boolean(res?.ok);
+  },
+
+  async getSecureSecret(key: string): Promise<string> {
+    if (!isAndroidNative()) return '';
+    const res = await NovaNative.getSecureSecret({ key });
+    return res?.value ?? '';
+  },
+
+  async getStorageBreakdown() {
+    if (!isAndroidNative()) {
+      return { sttBytes: 0, ttsBytes: 0, cacheBytes: 0, filesBytes: 0, totalBytes: 0 };
+    }
+    return NovaNative.getStorageBreakdown();
+  },
+
+  async clearSafeCache() {
+    if (!isAndroidNative()) return { ok: false, freedBytes: 0 };
+    return NovaNative.clearSafeCache();
+  },
+
   async closeAssistOverlay(): Promise<void> {
     if (!isAndroidNative()) return;
     await NovaNative.closeAssistOverlay();
@@ -784,6 +798,45 @@ export const novaNative = {
     return () => {
       active = false;
       void handle?.remove();
+    };
+  },
+
+  async addSpeechListenersReady(handlers: {
+    onPartial: (text: string) => void;
+    onResult: (text: string) => void;
+    onError: (message: string) => void;
+    onState?: (state: SpeechStateEvent['state']) => void;
+    onCaptureStarted?: () => void;
+    onRmsLevel?: (rms: number) => void;
+  }): Promise<() => void> {
+    if (!isAndroidNative()) return () => {};
+    let active = true;
+    const handles = await Promise.all([
+      NovaNative.addListener('speechPartial', (e) => {
+        if (active && e?.text) handlers.onPartial(e.text);
+      }),
+      NovaNative.addListener('speechResult', (e) => {
+        if (active && e?.text) handlers.onResult(e.text);
+      }),
+      NovaNative.addListener('speechError', (e) => {
+        if (active) handlers.onError(e?.message || 'خطا در تشخیص گفتار');
+      }),
+      NovaNative.addListener('speechState', (e) => {
+        if (active && handlers.onState && e?.state) handlers.onState(e.state);
+      }),
+      NovaNative.addListener('captureStarted', () => {
+        if (active && handlers.onCaptureStarted) handlers.onCaptureStarted();
+      }),
+      NovaNative.addListener('speechLevel', (e) => {
+        if (active && handlers.onRmsLevel && typeof e?.rms === 'number') handlers.onRmsLevel(e.rms);
+      }),
+    ]);
+
+    return () => {
+      active = false;
+      for (const h of handles) {
+        void h.remove();
+      }
     };
   },
 

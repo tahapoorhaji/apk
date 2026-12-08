@@ -252,9 +252,6 @@ public final class SherpaTtsModelManager {
                     return;
                 }
 
-                deleteRecursive(tempExtract);
-                archiveFile.delete();
-
                 if (!hasValidTtsFiles(targetDir)) {
                     callback.onComplete(false, "فایل‌های ضروری مدل (.onnx / tokens.txt / espeak-ng-data) کامل استخراج نشدند.");
                     return;
@@ -264,10 +261,10 @@ public final class SherpaTtsModelManager {
                 callback.onProgress(100, downloaded, totalBytes, "ready");
                 callback.onComplete(true, "صدای فارسی آفلاین با موفقیت نصب و فعال شد.");
             } catch (Exception e) {
-                deleteRecursive(tempExtract);
-                archiveFile.delete();
                 callback.onComplete(false, "خطا در دانلود صدای فارسی: " + e.getMessage());
             } finally {
+                deleteRecursive(tempExtract);
+                archiveFile.delete();
                 if (conn != null) conn.disconnect();
             }
         }).start();

@@ -309,7 +309,7 @@ export function CalculatorPage() {
           className="nova-circle-action"
           icon={<Wallet size={16} />}
           aria-label="مدیریت مالی"
-          onClick={() => setActivePage('FINANCE')}
+          onClick={() => setActivePage('HUB')}
         />
       </div>
 

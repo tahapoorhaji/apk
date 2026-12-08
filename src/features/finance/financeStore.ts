@@ -266,7 +266,15 @@ function loadPersisted(): PersistedFinanceData {
 function savePersisted(state: PersistedFinanceData): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const cleanTransactions = state.transactions.map((tx) =>
+      tx.receiptPreview && tx.receiptPreview.startsWith('data:')
+        ? { ...tx, receiptPreview: undefined }
+        : tx
+    );
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...state, transactions: cleanTransactions })
+    );
   } catch {
     // Ignore storage quota errors
   }

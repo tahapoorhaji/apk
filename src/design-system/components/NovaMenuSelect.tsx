@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Menu } from 'glisse';
 import { Check, ChevronDown } from 'lucide-react';
 import { hapticService } from '../../platform/haptics/hapticService';
@@ -32,6 +32,7 @@ export function NovaMenuSelect({
 }: NovaMenuSelectProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [menuAlign, setMenuAlign] = useState<'start' | 'end'>('end');
+  const [menuOpen, setMenuOpen] = useState(false);
   const active = items.find((i) => i.value === value) ?? items[0];
 
   const computeSafeAlign = () => {
@@ -59,10 +60,31 @@ export function NovaMenuSelect({
     computeSafeAlign();
   }, [value, items.length]);
 
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || typeof MutationObserver === 'undefined') return;
+    const syncOpen = () => {
+      const card = host.querySelector('.lg-menu-card');
+      const phase = card?.getAttribute('data-phase');
+      const open = phase === 'open' || phase === 'leaving';
+      setMenuOpen(open);
+      const cardAncestor = host.closest('.squircle-card');
+      if (cardAncestor) {
+        if (open) cardAncestor.setAttribute('data-menu-open', 'true');
+        else cardAncestor.removeAttribute('data-menu-open');
+      }
+    };
+    const obs = new MutationObserver(syncOpen);
+    obs.observe(host, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-phase'] });
+    syncOpen();
+    return () => obs.disconnect();
+  }, []);
+
   return (
     <div
       ref={hostRef}
       className="nova-stack-owner"
+      data-menu-open={menuOpen ? 'true' : undefined}
       onPointerDownCapture={computeSafeAlign}
       style={{
         display: 'flex',

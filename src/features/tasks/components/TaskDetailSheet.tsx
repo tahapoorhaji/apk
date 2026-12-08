@@ -72,6 +72,7 @@ export function TaskDetailSheet({ task, subtasks, onClose }: TaskDetailSheetProp
         description: description.trim() || undefined,
         priority,
         scheduledAt,
+        projectId: projectId || null,
       });
       toast.success('تغییرات ماموریت ذخیره شد.');
       onClose();

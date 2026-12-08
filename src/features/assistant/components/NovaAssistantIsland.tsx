@@ -29,7 +29,6 @@ import {
   parsePersianCommand,
   speakPersian,
   type LiveRichResult,
-  type PersianRecognizerHandle,
 } from '../../../platform/speech/voiceAssistant';
 import { voiceSessionManager } from '../../../platform/speech/voiceSessionManager';
 import { resolveContextualFollowUp } from '../../../platform/speech/voicePipeline';
@@ -57,7 +56,7 @@ import { formatJalaliDate, formatLocalTime, nowUtcIso } from '../../../core/util
 import { soundEngine } from '../../../platform/audio/soundEngine';
 import { haptics } from '../../../platform/haptics/haptics';
 import { novaNative, type MediaStatus, type SocialAppType } from '../../../platform/android/novaNative';
-import { getUserSettings } from '../../../platform/settings/userSettings';
+import { getUserSettings, subscribeUserSettings } from '../../../platform/settings/userSettings';
 import { recordLearnedIntentExample } from '../../../platform/nlu/personalLearning';
 import { formatMoneyRial, useFinanceStore } from '../../finance/financeStore';
 
@@ -123,7 +122,6 @@ export function NovaAssistantIsland({
   const [manualInput, setManualInput] = useState('');
   const [mediaStatus, setMediaStatus] = useState<MediaStatus>({ active: false });
   const [musicExpanded, setMusicExpanded] = useState(false);
-  const recognizerRef = useRef<PersianRecognizerHandle | null>(null);
   const autoStartedRef = useRef(false);
   const instantTimerRef = useRef<number | null>(null);
   const relistenTimerRef = useRef<number | null>(null);
@@ -371,8 +369,8 @@ export function NovaAssistantIsland({
           await novaNative.setTimer(secs, 'تایمر NOVA');
           respond(`تایمر ${intent.seconds ? `${intent.seconds} ثانیه` : `${intent.minutes} دقیقه`} روی گوشی تنظیم شد.`);
         } else {
-          setActivePage('FOCUS');
-          respond(`رفتیم اتاق فوکوس برای ${intent.minutes} دقیقه تمرکز.`);
+          setActivePage('PROJECTS_FOCUS');
+          respond(`رفتیم بخش پروژه‌ها و تمرکز برای ${intent.minutes} دقیقه فوکوس.`);
         }
         break;
       }
@@ -428,15 +426,6 @@ export function NovaAssistantIsland({
       }
 
       case 'CALCULATE': {
-        if (intent.openCalculatorHint) {
-          setAssistantActionPill({
-            label: 'باز کردن در ماشین‌حساب',
-            onClick: () => {
-              setActivePage('CALCULATOR');
-              onClose();
-            },
-          });
-        }
         respond(intent.detailText ?? `جوابش میشه ${intent.result.toLocaleString('fa-IR')}.`);
         break;
       }
@@ -662,18 +651,18 @@ export function NovaAssistantIsland({
 
       case 'UI_MACRO': {
         if (!novaNative.isAvailable()) {
-          respond('اجرای ماکروی خودکار اپ‌ها فقط در نسخه اندروید فعال است.');
+          respond('باز کردن مستقیم برنامه‌ها فقط در نسخه اندروید فعال است.');
           break;
         }
-        const res = await novaNative.runUiMacro({
-          macroName: intent.macroName,
-          query: intent.query,
-        });
-        if (res.needsAccessibility) {
-          respond('برای اجرای خودکار داخل اپ‌ها، سرویس دسترسی‌پذیری NOVA را در تنظیمات اندروید فعال کن.');
-        } else {
-          respond(res.message || (res.ok ? 'ماکرو اجرا شد.' : 'امکان اجرای ماکرو نبود.'));
-        }
+        const appNameMap: Record<string, string> = {
+          chatgpt: 'چت جی پی تی',
+          duolingo: 'دولینگو',
+          files: 'فایل',
+          gallery: 'گالری',
+        };
+        const appTarget = appNameMap[intent.macroName] ?? intent.macroName;
+        const launched = await novaNative.launchApp(appTarget);
+        respond(launched ? `برنامه ${appTarget} باز شد.` : `برنامه ${appTarget} روی گوشی پیدا نشد.`);
         break;
       }
 
@@ -766,7 +755,7 @@ export function NovaAssistantIsland({
       }
 
       case 'RUN_ROUTINE': {
-        const res = await executeRoutineTool(intent.routineId, () => setActivePage('FOCUS'));
+        const res = await executeRoutineTool(intent.routineId, () => setActivePage('PROJECTS_FOCUS'));
         respond(res.reply);
         break;
       }
@@ -829,7 +818,19 @@ export function NovaAssistantIsland({
       }
 
       case 'SYSTEM_ACTION': {
-        respond(`دستور سیستمی «${intent.actionName}» شناسایی شد.`);
+        const lower = intent.actionName.toLowerCase();
+        if (/سکوت|سایلنت/.test(lower)) {
+          const r = await executeRingerTool('silent');
+          respond(r.reply);
+        } else if (/ویبره|لرزش/.test(lower)) {
+          const r = await executeRingerTool('vibrate');
+          respond(r.reply);
+        } else if (/عادی|زنگ دار|با صدا/.test(lower)) {
+          const r = await executeRingerTool('normal');
+          respond(r.reply);
+        } else {
+          respond(`دستور سیستمی «${intent.actionName}» ثبت شد.`);
+        }
         break;
       }
 
@@ -842,24 +843,16 @@ export function NovaAssistantIsland({
           note: intent.note,
         });
         const latestTx = useFinanceStore.getState().transactions[0];
-        setAssistantActionPill(
-          latestTx
-            ? {
-                label: 'لغو این تراکنش / باز کردن مالی',
-                onClick: () => {
-                  useFinanceStore.getState().deleteTransaction(latestTx.id);
-                  setActivePage('FINANCE');
-                  onClose();
-                },
-              }
-            : {
-                label: 'باز کردن بخش مالی',
-                onClick: () => {
-                  setActivePage('FINANCE');
-                  onClose();
-                },
-              }
-        );
+        if (latestTx) {
+          setAssistantActionPill({
+            label: 'لغو این تراکنش',
+            onClick: () => {
+              useFinanceStore.getState().deleteTransaction(latestTx.id);
+              setAssistantActionPill(null);
+              respond('تراکنش لغو شد.');
+            },
+          });
+        }
         respond(
           `${intent.direction === 'credit' ? 'درآمد' : 'هزینه'} ${formatMoneyRial(intent.amountRial, fin.displayCurrency)} ثبت شد.`
         );
@@ -867,22 +860,17 @@ export function NovaAssistantIsland({
       }
 
       case 'FINANCE_OPEN_SMS_REVIEW': {
-        setActivePage('FINANCE');
-        respond('رفتیم بخش مالی — می‌تونی از «بررسی پیامک بانکی» پیامک‌ها رو مرحله‌ای تایید کنی.');
-        window.setTimeout(onClose, 700);
+        const fin = useFinanceStore.getState();
+        const totalBalance = fin.accounts.reduce((s, a) => s + a.balanceRial, 0);
+        respond(
+          `خلاصه حساب‌های بانکی: ${fin.accounts.length} حساب با مجموع موجودی ${formatMoneyRial(totalBalance, fin.displayCurrency)} و ${fin.transactions.length} تراکنش ثبت‌شده.`
+        );
         break;
       }
 
       case 'FINANCE_SPLIT': {
         const fin = useFinanceStore.getState();
         const perPersonRial = Math.round(intent.totalRial / Math.max(2, intent.peopleCount));
-        setAssistantActionPill({
-          label: 'باز کردن گروه‌ها در مالی',
-          onClick: () => {
-            setActivePage('FINANCE');
-            onClose();
-          },
-        });
         respond(
           `سهم هر نفر از ${formatMoneyRial(intent.totalRial, fin.displayCurrency)} بین ${intent.peopleCount} نفر می‌شود ${formatMoneyRial(perPersonRial, fin.displayCurrency)}.`
         );
@@ -1008,7 +996,7 @@ export function NovaAssistantIsland({
     let silenceTimer: number | null = null;
     if (isAutoRelisten) {
       silenceTimer = window.setTimeout(() => {
-        recognizerRef.current?.stop();
+        voiceSessionManager.stop('ISLAND_OVERLAY');
         setIsListening(false);
         setPhase(pendingConfirmRef.current ? 'confirm' : 'idle');
       }, 6500);
@@ -1080,9 +1068,22 @@ export function NovaAssistantIsland({
     });
   }, [isOpen, mode, startListeningFlow]);
 
-  // وضعیت پخش‌کننده زنده موزیک در Dynamic Island
+  // وضعیت پخش‌کننده زنده موزیک در Dynamic Island (فقط با فعال‌سازی اختیاری کاربر)
+  const [musicIslandEnabled, setMusicIslandEnabled] = useState<boolean>(
+    () => getUserSettings().musicIslandEnabled
+  );
+
   useEffect(() => {
-    if (!novaNative.isAvailable()) return;
+    return subscribeUserSettings((s) => {
+      setMusicIslandEnabled(s.musicIslandEnabled);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!musicIslandEnabled || !novaNative.isAvailable()) {
+      setMediaStatus({ active: false });
+      return;
+    }
     void novaNative.getMediaStatus().then(setMediaStatus);
     const unsub = novaNative.addMediaStateListener(setMediaStatus);
     const interval = window.setInterval(() => {
@@ -1092,7 +1093,7 @@ export function NovaAssistantIsland({
       unsub();
       window.clearInterval(interval);
     };
-  }, []);
+  }, [musicIslandEnabled]);
 
   // اجرای دستورات ارسالی از صفحه چت یا کتابچه قابلیت‌ها
   useEffect(() => {
@@ -1104,7 +1105,7 @@ export function NovaAssistantIsland({
 
   const toggleListening = () => {
     if (isListening) {
-      recognizerRef.current?.stop();
+      voiceSessionManager.stop('ISLAND_OVERLAY');
       setIsListening(false);
       return;
     }
@@ -1197,12 +1198,12 @@ export function NovaAssistantIsland({
     <div
       style={{
         position: 'fixed',
-        top: 'calc(var(--safe-top) + 10px)',
+        top: 'calc(max(var(--safe-top), var(--nova-cutout-top, 0px)) + 8px)',
         left: '50%',
         transform: 'translateX(-50%)',
         zIndex: 85,
-        width: isOpen || musicExpanded ? 'min(94vw, 420px)' : 'auto',
-        pointerEvents: isOpen || islandMessage || mediaStatus.active ? 'auto' : 'none',
+        width: isOpen || (musicIslandEnabled && musicExpanded) ? 'min(94vw, 420px)' : 'auto',
+        pointerEvents: isOpen || islandMessage || (musicIslandEnabled && mediaStatus.active) ? 'auto' : 'none',
       }}
     >
       <AnimatePresence mode="wait">
@@ -1252,7 +1253,7 @@ export function NovaAssistantIsland({
                     icon={<X size={14} strokeWidth={1.5} />}
                     aria-label="بستن دستیار"
                     onClick={() => {
-                      recognizerRef.current?.stop();
+                      voiceSessionManager.stop('ISLAND_OVERLAY');
                       setIsListening(false);
                       onClose();
                     }}
@@ -1510,7 +1511,7 @@ export function NovaAssistantIsland({
               <span>{islandMessage}</span>
             </Glass>
           </motion.div>
-        ) : mediaStatus.active ? (
+        ) : musicIslandEnabled && mediaStatus.active ? (
           <motion.div
             key="island-music"
             initial={{ opacity: 0, y: -12, scale: 0.92 }}

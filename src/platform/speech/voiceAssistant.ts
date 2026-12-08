@@ -250,10 +250,12 @@ export function createPersianRecognizer(callbacks: {
   if (novaNative.isAvailable()) {
     let cleanup: (() => void) | null = null;
     let finished = false;
+    let cancelled = false;
 
     const finish = () => {
       if (finished) return;
       finished = true;
+      cancelled = true;
       cleanup?.();
       cleanup = null;
       callbacks.onEnd();
@@ -262,32 +264,40 @@ export function createPersianRecognizer(callbacks: {
     return {
       start: () => {
         finished = false;
+        cancelled = false;
         cleanup?.();
-        cleanup = novaNative.addSpeechListeners({
-          onPartial: (txt) => callbacks.onInterim(txt.trim()),
-          onResult: (txt) => {
-            callbacks.onFinal(txt.trim());
-            finish();
-          },
-          onError: (msg) => {
-            callbacks.onError(msg);
-            finish();
-          },
-          onState: (state) => {
-            if (state === 'ended') finish();
-          },
-          onCaptureStarted: () => callbacks.onCaptureStarted?.(),
-          onRmsLevel: (rms) => callbacks.onRmsLevel?.(rms),
-        });
-
-        const { sttMode } = getUserSettings();
-        void novaNative.startListening({ preferOffline: sttMode === 'vosk', sttMode }).catch((err: unknown) => {
+        void (async () => {
+          const remove = await novaNative.addSpeechListenersReady({
+            onPartial: (txt) => callbacks.onInterim(txt.trim()),
+            onResult: (txt) => {
+              callbacks.onFinal(txt.trim());
+              finish();
+            },
+            onError: (msg) => {
+              callbacks.onError(msg);
+              finish();
+            },
+            onState: (state) => {
+              if (state === 'ended') finish();
+            },
+            onCaptureStarted: () => callbacks.onCaptureStarted?.(),
+            onRmsLevel: (rms) => callbacks.onRmsLevel?.(rms),
+          });
+          if (cancelled || finished) {
+            remove();
+            return;
+          }
+          cleanup = remove;
+          const { sttMode } = getUserSettings();
+          await novaNative.startListening({ preferOffline: sttMode === 'vosk', sttMode });
+        })().catch((err: unknown) => {
           const msg = err instanceof Error ? err.message : 'دسترسی میکروفون داده نشده';
           callbacks.onError(msg);
           finish();
         });
       },
       stop: () => {
+        cancelled = true;
         void novaNative.stopListening();
         finish();
       },
@@ -1232,7 +1242,7 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     matches.push({ confidence: 94, intent: { type: 'FINANCE_OPEN_SMS_REVIEW' } });
   }
   if (/بخش مالی|مدیریت مالی|حساب کتاب/.test(text) && /باز کن|بیار|برو/.test(text)) {
-    matches.push({ confidence: 93, intent: { type: 'NAVIGATE', page: 'FINANCE' } });
+    matches.push({ confidence: 93, intent: { type: 'FINANCE_SUMMARY' } });
   }
   if (/اقساط|قسط|سررسید/.test(text) && /چیاست|چنده|دارم|امروز|این ماه/.test(text)) {
     matches.push({ confidence: 92, intent: { type: 'FINANCE_INSTALLMENTS' } });
@@ -1290,14 +1300,13 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     }
   }
 
-  // 12. Skill: ناوبری داخل اپ
+  // 12. Skill: ناوبری داخل اپ و خلاصه‌های سریع
   if (text.length < 28) {
-    if (/بخش مالی|مالی|دخل و خرج/.test(text)) matches.push({ confidence: 88, intent: { type: 'NAVIGATE', page: 'FINANCE' } });
-    else if (/ماشین حساب/.test(text)) matches.push({ confidence: 90, intent: { type: 'NAVIGATE', page: 'CALCULATOR' } });
-    else if (/فوکوس|پومودورو|تایمر/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'FOCUS' } });
+    if (/بخش مالی|مالی|دخل و خرج/.test(text)) matches.push({ confidence: 88, intent: { type: 'FINANCE_SUMMARY' } });
+    else if (/ماشین حساب/.test(text)) matches.push({ confidence: 90, intent: { type: 'KNOWLEDGE_QUERY', query: '۲ + ۲ چنده؟' } });
+    else if (/فوکوس|پومودورو|تایمر|پروژه/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'PROJECTS_FOCUS' } });
     else if (/تقویم/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'CALENDAR' } });
-    else if (/پروژه/.test(text)) matches.push({ confidence: 84, intent: { type: 'NAVIGATE', page: 'PROJECTS' } });
-    else if (/خانه|داشبورد|صفحه اصلی/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'DASHBOARD' } });
+    else if (/خانه|داشبورد|صفحه اصلی|ماموریت/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'DASHBOARD' } });
   }
 
   // 13. Skill: پرسش‌های دانشی و قیمت/اخبار (کی بود؟ چیه؟ معنی؟ قیمت طلا/دلار/ارز/کریپتو/بورس...)
@@ -1334,9 +1343,9 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
         case 'bluetooth':
           return { type: 'TOGGLE_CONNECTIVITY', target: 'bluetooth', enabled: !/خاموش|قطع/.test(text) };
         case 'finance':
-          return { type: 'NAVIGATE', page: 'FINANCE' };
+          return { type: 'FINANCE_SUMMARY' };
         case 'calculator':
-          return { type: 'NAVIGATE', page: 'CALCULATOR' };
+          return { type: 'KNOWLEDGE_QUERY', query: rawText.trim() };
         case 'calendar':
           return { type: 'NAVIGATE', page: 'CALENDAR' };
         case 'read_sms':

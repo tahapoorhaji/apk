@@ -68,4 +68,13 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);`,
     ],
   },
+  {
+    version: 2,
+    name: '002_storage_hygiene',
+    statements: [
+      `DROP TABLE IF EXISTS categories;`,
+      `DROP TABLE IF EXISTS user_preferences;`,
+      `DELETE FROM task_history WHERE id NOT IN (SELECT id FROM task_history ORDER BY created_at DESC LIMIT 200);`,
+    ],
+  },
 ];

@@ -58,6 +58,7 @@ class CommandBus {
             description: cmd.payload.description !== undefined ? cmd.payload.description : task.description,
             priority: cmd.payload.priority ?? task.priority,
             scheduledAt: cmd.payload.scheduledAt !== undefined ? cmd.payload.scheduledAt : task.scheduledAt,
+            projectId: cmd.payload.projectId !== undefined ? cmd.payload.projectId : task.projectId,
             updatedAt: now,
           };
           await taskRepository.save(updated);

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { App as CapApp } from '@capacitor/app';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Toaster } from 'sonner';
 import { useNovaStore, type NovaPage } from './store';
@@ -9,19 +10,15 @@ import { NovaAssistantIsland } from '../features/assistant/components/NovaAssist
 import { NovaHubPage } from '../features/hub/pages/NovaHubPage';
 import { CapabilitiesPage } from '../features/capabilities/pages/CapabilitiesPage';
 import { DashboardPage } from '../features/dashboard/pages/DashboardPage';
-import { FocusPage } from '../features/focus/pages/FocusPage';
-import { ProjectsPage } from '../features/projects/pages/ProjectsPage';
+import { ProjectsFocusPage } from '../features/projects/pages/ProjectsFocusPage';
 import { CalendarPage } from '../features/calendar/pages/CalendarPage';
-import { FinancePage } from '../features/finance/pages/FinancePage';
-import { CalculatorPage } from '../features/calculator/pages/CalculatorPage';
 import { useFinanceStore } from '../features/finance/financeStore';
-import { PhonePage } from '../features/comms/pages/PhonePage';
-import { MessagesPage } from '../features/comms/pages/MessagesPage';
 import { SosPage } from '../features/sos/pages/SosPage';
 import { SettingsPage } from '../features/settings/pages/SettingsPage';
 import { novaNative } from '../platform/android/novaNative';
 import {
   applyGlassOpticsToRoot,
+  applyThemeToRoot,
   getUserSettings,
   subscribeUserSettings,
 } from '../platform/settings/userSettings';
@@ -31,17 +28,11 @@ import { motionPresets } from '../design-system/motion/presets';
 const PAGE_TITLES: Record<NovaPage, string> = {
   HUB: 'نوا',
   DASHBOARD: 'ماموریت‌ها',
-  FOCUS: 'اتاق فوکوس',
-  PROJECTS: 'پروژه‌ها',
   CALENDAR: 'تقویم شمسی',
-  FINANCE: 'مدیریت مالی',
-  CALCULATOR: 'ماشین حساب',
-  COMMS: 'تلفن و مخاطبین',
-  MESSAGES: 'پیام‌ها',
+  PROJECTS_FOCUS: 'پروژه‌ها و تمرکز',
   SOS: 'اضطراری',
   CAPABILITIES: 'قابلیت‌ها',
-  MODELS: 'تنظیمات و مدل‌ها',
-  SETTINGS: 'تنظیمات و مدل‌ها',
+  SETTINGS: 'تنظیمات',
 };
 
 export function App() {
@@ -70,10 +61,23 @@ export function App() {
   useEffect(() => {
     const syncSettings = (s: ReturnType<typeof getUserSettings>) => {
       setReducedAnimations(s.reducedAnimations);
+      applyThemeToRoot(s.themeMode);
       applyGlassOpticsToRoot(s.glassOptics, s.liquidGlassRefraction);
     };
     syncSettings(getUserSettings());
-    return subscribeUserSettings(syncSettings);
+    const unsub = subscribeUserSettings(syncSettings);
+    const mq = typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: light)')
+      : null;
+    const onSchemeChange = () => {
+      const s = getUserSettings();
+      if (s.themeMode === 'system') applyThemeToRoot('system');
+    };
+    mq?.addEventListener?.('change', onSchemeChange);
+    return () => {
+      unsub();
+      mq?.removeEventListener?.('change', onSchemeChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -103,6 +107,34 @@ export function App() {
   }, [isOverlayMode]);
 
   const motionMode = reducedAnimations ? 'always' : 'user';
+
+  useEffect(() => {
+    if (!novaNative.isAvailable()) return;
+    let active = true;
+    let handle: { remove: () => Promise<void> } | null = null;
+    void CapApp.addListener('backButton', () => {
+      if (drawerOpen) {
+        setDrawerOpen(false);
+        return;
+      }
+      if (assistantOpen) {
+        setAssistantOpen(false);
+        return;
+      }
+      if (activePage !== 'HUB') {
+        setActivePage('HUB');
+        return;
+      }
+      void CapApp.exitApp();
+    }).then((h) => {
+      if (active) handle = h;
+      else void h.remove();
+    });
+    return () => {
+      active = false;
+      void handle?.remove();
+    };
+  }, [drawerOpen, assistantOpen, activePage, setActivePage]);
 
   if (isOverlayMode) {
     return (
@@ -151,26 +183,14 @@ export function App() {
         return <NovaHubPage onRunCommand={dispatchCommand} />;
       case 'DASHBOARD':
         return <DashboardPage />;
-      case 'FOCUS':
-        return <FocusPage />;
-      case 'PROJECTS':
-        return <ProjectsPage />;
       case 'CALENDAR':
         return <CalendarPage />;
-      case 'FINANCE':
-        return <FinancePage />;
-      case 'CALCULATOR':
-        return <CalculatorPage />;
-      case 'COMMS':
-        return <PhonePage />;
-      case 'MESSAGES':
-        return <MessagesPage />;
+      case 'PROJECTS_FOCUS':
+        return <ProjectsFocusPage />;
       case 'SOS':
         return <SosPage />;
       case 'CAPABILITIES':
-        return <CapabilitiesPage onTestCommand={dispatchCommand} />;
-      case 'MODELS':
-        return <SettingsPage initialSection="models" />;
+        return <CapabilitiesPage onOpenDrawer={() => setDrawerOpen(true)} onTestCommand={dispatchCommand} />;
       case 'SETTINGS':
         return <SettingsPage initialSection="general" />;
     }

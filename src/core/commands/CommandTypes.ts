@@ -24,6 +24,7 @@ export type NovaCommand =
         description?: string;
         priority?: TaskPriority;
         scheduledAt?: string | null;
+        projectId?: string | null;
       };
     }
   | {

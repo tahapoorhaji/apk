@@ -107,7 +107,7 @@ export function TaskCard({
               ...(onOpenDetail
                 ? [{ label: 'ویرایش جزئیات', icon: <Edit3 size={14} strokeWidth={1.5} />, onSelect: () => onOpenDetail(task) }]
                 : []),
-              { label: 'شروع فوکوس', icon: <Timer size={14} strokeWidth={1.5} />, onSelect: () => setActivePage('FOCUS') },
+              { label: 'شروع فوکوس', icon: <Timer size={14} strokeWidth={1.5} />, onSelect: () => setActivePage('PROJECTS_FOCUS') },
               ...(!isCompleted && !isWaiting
                 ? [{ label: 'انتقال به انتظار', icon: <Clock size={14} strokeWidth={1.5} />, onSelect: () => onBlock(task) }]
                 : []),

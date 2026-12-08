@@ -312,7 +312,7 @@ export function FinancePage() {
             icon={<Calculator size={16} />}
             aria-label="باز کردن ماشین‌حساب"
             data-qa="finance-open-calculator"
-            onClick={() => setActivePage('CALCULATOR')}
+            onClick={() => setActivePage('HUB')}
           />
           <Button
             variant="filled"
@@ -1009,7 +1009,7 @@ export function FinancePage() {
                                       name: tr.fromName,
                                       number: '',
                                     });
-                                    setActivePage('MESSAGES');
+                                    setActivePage('HUB');
                                     toast.info(`دنگ ${tr.fromName} آماده پیامک است.`);
                                   }}
                                 >

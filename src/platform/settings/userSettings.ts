@@ -1,6 +1,10 @@
+import { novaNative } from '../android/novaNative';
+
 const SETTINGS_KEY = 'nova_user_settings_v1';
+const AI_KEY_SECRET = 'nova_ai_api_key';
 
 export type SttMode = 'auto' | 'vosk';
+export type ThemeMode = 'dark' | 'light' | 'system';
 
 export interface EmergencyContact {
   name: string;
@@ -31,6 +35,8 @@ export const DEFAULT_GLASS_OPTICS: GlassOpticsConfig = {
 };
 
 export interface UserSettings {
+  themeMode: ThemeMode;
+  musicIslandEnabled: boolean;
   hapticsEnabled: boolean;
   reducedAnimations: boolean;
   liquidGlassRefraction: boolean;
@@ -47,6 +53,8 @@ export interface UserSettings {
 }
 
 const DEFAULT_SETTINGS: UserSettings = {
+  themeMode: 'dark',
+  musicIslandEnabled: false,
   hapticsEnabled: true,
   reducedAnimations: false,
   liquidGlassRefraction: true,
@@ -85,6 +93,25 @@ export function getUserSettings(): UserSettings {
   }
 }
 
+export function resolveEffectiveTheme(mode: ThemeMode): 'dark' | 'light' {
+  if (mode === 'system' && typeof window !== 'undefined' && window.matchMedia) {
+    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+  return mode === 'light' ? 'light' : 'dark';
+}
+
+export function applyThemeToRoot(mode: ThemeMode): 'dark' | 'light' {
+  const effective = resolveEffectiveTheme(mode);
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-theme', effective);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', effective === 'light' ? '#F4F6FA' : '#07090d');
+    }
+  }
+  return effective;
+}
+
 export function applyGlassOpticsToRoot(optics: GlassOpticsConfig, enabled: boolean): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
@@ -98,13 +125,36 @@ export function applyGlassOpticsToRoot(optics: GlassOpticsConfig, enabled: boole
 
 export function updateUserSettings(patch: Partial<UserSettings>): UserSettings {
   const next = { ...getUserSettings(), ...patch };
+  const isNative = novaNative.isAvailable();
+  if (isNative && patch.aiBrain?.apiKey !== undefined) {
+    void novaNative.saveSecureSecret(AI_KEY_SECRET, patch.aiBrain.apiKey.trim());
+  }
+  const toPersist: UserSettings = isNative
+    ? { ...next, aiBrain: { ...next.aiBrain, apiKey: '' } }
+    : next;
   try {
-    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(toPersist));
   } catch {
     // Ignore storage quota errors
   }
   listeners.forEach((fn) => fn(next));
   return next;
+}
+
+export async function getSecureAiApiKey(): Promise<string> {
+  const local = getUserSettings().aiBrain.apiKey.trim();
+  if (!novaNative.isAvailable()) return local;
+  const vaulted = (await novaNative.getSecureSecret(AI_KEY_SECRET)).trim();
+  if (!vaulted && local) {
+    await novaNative.saveSecureSecret(AI_KEY_SECRET, local);
+    return local;
+  }
+  return vaulted || local;
+}
+
+export async function setSecureAiApiKey(apiKey: string): Promise<void> {
+  const cur = getUserSettings();
+  updateUserSettings({ aiBrain: { ...cur.aiBrain, apiKey: apiKey.trim() } });
 }
 
 export function subscribeUserSettings(listener: Listener): () => void {

@@ -22,16 +22,10 @@ export type TaskFilterTab = 'ACTIVE' | 'WAITING' | 'COMPLETED';
 export type NovaPage =
   | 'HUB'
   | 'DASHBOARD'
-  | 'FOCUS'
-  | 'PROJECTS'
   | 'CALENDAR'
-  | 'FINANCE'
-  | 'CALCULATOR'
-  | 'COMMS'
-  | 'MESSAGES'
+  | 'PROJECTS_FOCUS'
   | 'SOS'
   | 'CAPABILITIES'
-  | 'MODELS'
   | 'SETTINGS';
 
 export type LastActionDomain =
@@ -124,6 +118,7 @@ interface NovaState {
     description?: string;
     priority?: TaskPriority;
     scheduledAt?: string | null;
+    projectId?: string | null;
   }) => Promise<void>;
   completeTask: (id: string) => Promise<void>;
   reopenTask: (id: string) => Promise<void>;

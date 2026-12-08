@@ -309,7 +309,7 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
                 variant="filled"
                 size="lg"
                 className="nova-circle-action"
-                icon={<LivingSendIcon active={Boolean(liveTranscript)} size={16} />}
+                icon={<LivingSendIcon active={Boolean(chatDraft.trim())} size={16} />}
                 aria-label="ارسال فرمان صوتی"
                 onClick={sendInlineVoiceNow}
               />
@@ -354,7 +354,7 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
                 variant="filled"
                 size="lg"
                 className="nova-circle-action"
-                icon={<LivingSendIcon active={Boolean(liveTranscript)} size={16} />}
+                icon={<LivingSendIcon active={Boolean(chatDraft.trim())} size={16} />}
                 aria-label="ارسال"
               />
             </form>

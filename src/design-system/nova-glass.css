@@ -35,9 +35,17 @@ html[data-glisse-refraction='off'] {
   z-index: 0;
 }
 
-.squircle-card:has(.lg-menu-card[data-phase='open'], .lg-menu-card[data-phase='leaving']),
-.nova-stack-owner:has(.lg-menu-card[data-phase='open'], .lg-menu-card[data-phase='leaving']) {
+.squircle-card[data-menu-open='true'],
+.nova-stack-owner[data-menu-open='true'] {
   z-index: 100;
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .nova-legible-glass,
+  .lg-menu-card,
+  .lg-sheet {
+    background-color: var(--surface-2) !important;
+  }
 }
 
 /* Ensure Glisse controls never overflow or shrink inside flex/grid parents */

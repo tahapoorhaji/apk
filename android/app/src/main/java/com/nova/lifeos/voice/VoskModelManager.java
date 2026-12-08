@@ -247,16 +247,14 @@ public final class VoskModelManager {
                     return;
                 }
 
-                deleteRecursive(tempExtract);
-                zipFile.delete();
                 setActiveModelId(context, id);
                 callback.onProgress(100, downloaded, totalBytes, "ready");
                 callback.onComplete(true, "مدل آفلاین فارسی با موفقیت نصب و فعال شد.");
             } catch (Exception e) {
-                deleteRecursive(tempExtract);
-                zipFile.delete();
                 callback.onComplete(false, "خطا در دانلود مدل آفلاین: " + e.getMessage());
             } finally {
+                deleteRecursive(tempExtract);
+                zipFile.delete();
                 if (conn != null) conn.disconnect();
             }
         }).start();
@@ -267,13 +265,12 @@ public final class VoskModelManager {
             File targetDir = new File(getSttRoot(context), MODEL_SHENAVA);
             if (!targetDir.exists()) targetDir.mkdirs();
             File tokensFile = new File(targetDir, "tokens.txt");
-            File vadFile = new File(targetDir, "silero_vad.onnx");
+            File oldVadFile = new File(targetDir, "silero_vad.onnx");
+            if (oldVadFile.exists()) oldVadFile.delete();
             File modelFile = new File(targetDir, "model.int8.onnx");
             try {
                 callback.onProgress(2, 0, 0, "connecting");
                 downloadWithRedirects(SHENAVA_TOKENS_URL, tokensFile, null);
-                callback.onProgress(8, 0, 0, "downloading");
-                downloadWithRedirects(SILERO_VAD_URL, vadFile, null);
                 callback.onProgress(14, 0, 0, "downloading");
                 downloadWithRedirects(SHENAVA_MODEL_URL, modelFile, (done, total) -> {
                     int pct = total > 0 ? 14 + (int) ((done * 84) / total) : 55;
@@ -284,7 +281,7 @@ public final class VoskModelManager {
                 }
                 setActiveModelId(context, MODEL_SHENAVA);
                 callback.onProgress(100, modelFile.length(), modelFile.length(), "ready");
-                callback.onComplete(true, "مدل شنوا کوچیک INT8 + Silero VAD با موفقیت نصب شد.");
+                callback.onComplete(true, "مدل شنوا کوچیک INT8 با موفقیت نصب شد.");
             } catch (Exception e) {
                 deleteRecursive(targetDir);
                 callback.onComplete(false, "خطا در دانلود مدل شنوا کوچیک: " + e.getMessage());
