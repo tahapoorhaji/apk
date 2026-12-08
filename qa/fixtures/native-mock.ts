@@ -3,6 +3,9 @@ import type { Page } from '@playwright/test';
 export async function installNovaMocks(page: Page): Promise<void> {
   await page.addInitScript(() => {
     try {
+      const now = Date.now();
+      const dayMs = 86_400_000;
+
       window.localStorage.setItem(
         'nova_local_contacts_v1',
         JSON.stringify([
@@ -25,22 +28,10 @@ export async function installNovaMocks(page: Page): Promise<void> {
       );
 
       window.localStorage.setItem(
-        'nova_sent_messages_v1',
+        'nova_mock_sims_v1',
         JSON.stringify([
-          {
-            id: 'msg-1',
-            recipient: 'دکتر محمدحسین رضایینژاد تبریزی',
-            channelLabel: 'تلگرام',
-            body: 'سلام وقت بخیر، گزارش کامل پروژه NOVA OS v15.0 آماده ارسال است.',
-            sentAt: Date.now() - 120_000,
-          },
-          {
-            id: 'msg-2',
-            recipient: 'متین رضایی',
-            channelLabel: 'پیامک',
-            body: 'الان می‌رسم، لطفاً هماهنگ کن.',
-            sentAt: Date.now() - 60_000,
-          },
+          { subId: 1, subscriptionId: 1, slotIndex: 1, displayLabel: 'SIM 1', displayName: 'SIM 1', carrierName: 'همراه اول' },
+          { subId: 2, subscriptionId: 2, slotIndex: 2, displayLabel: 'SIM 2', displayName: 'SIM 2', carrierName: 'ایرانسل' },
         ])
       );
 
@@ -51,19 +42,45 @@ export async function installNovaMocks(page: Page): Promise<void> {
             threadId: 'th-1',
             address: '09123456789',
             displayName: 'متین رضایی',
-            snippet: 'سلام، جلسه ساعت ۱۰ صبح تقویم ثبت شد؟',
-            date: Date.now() - 300_000,
+            snippet: 'کد تایید شما: 482915',
+            date: now - 120_000,
             unread: true,
+            unreadCount: 2,
+            subId: 1,
             subscriptionId: 1,
-            channel: 'nova',
+            channel: 'sms',
           },
           {
             threadId: 'th-2',
             address: '+989120001122',
             displayName: '+989120001122',
             snippet: 'ابلاغیه جدید ثنا: برای مشاهده وارد https://adliran.xyz شوید',
-            date: Date.now() - 900_000,
+            date: now - 900_000,
             unread: true,
+            unreadCount: 1,
+            subId: 2,
+            subscriptionId: 2,
+            channel: 'sms',
+          },
+          {
+            threadId: 'th-bank-mellat',
+            address: 'BankMellat',
+            displayName: 'بانک ملت',
+            snippet: 'برداشت ۲۵۰,۰۰۰ تومان کافه · مانده ۴,۷۵۰,۰۰۰ تومان',
+            date: now - 3_600_000,
+            unread: false,
+            subId: 1,
+            subscriptionId: 1,
+            channel: 'sms',
+          },
+          {
+            threadId: 'th-bank-blu',
+            address: 'BluBank',
+            displayName: 'بلوبانک',
+            snippet: 'واریز ۵,۰۰۰,۰۰۰ تومان · کارت ۶۲۱۹۸۶۱۸ · مانده ۱۲,۵۰۰,۰۰۰ تومان',
+            date: now - dayMs,
+            unread: false,
+            subId: 1,
             subscriptionId: 1,
             channel: 'sms',
           },
@@ -75,22 +92,38 @@ export async function installNovaMocks(page: Page): Promise<void> {
         JSON.stringify({
           'th-1': [
             {
+              id: 'm0',
+              address: '09123456789',
+              body: 'دیروز قرار جلسه رو هماهنگ کردیم',
+              date: now - dayMs - 3600_000,
+              type: 1,
+              outgoing: false,
+              subId: 1,
+              subscriptionId: 1,
+              channel: 'sms',
+            },
+            {
               id: 'm1',
               address: '09123456789',
-              body: 'سلام، جلسه ساعت ۱۰ صبح تقویم ثبت شد؟',
-              date: Date.now() - 300_000,
-              outgoing: false,
+              body: 'عالیه، امروز ساعت ۱۰ آماده باش',
+              date: now - 600_000,
+              type: 2,
+              status: 0,
+              outgoing: true,
+              subId: 1,
               subscriptionId: 1,
-              channel: 'nova',
+              channel: 'sms',
             },
             {
               id: 'm2',
               address: '09123456789',
-              body: 'بله، ثبت شد.',
-              date: Date.now() - 180_000,
-              outgoing: true,
+              body: 'کد تایید شما: 482915',
+              date: now - 120_000,
+              type: 1,
+              outgoing: false,
+              subId: 1,
               subscriptionId: 1,
-              channel: 'nova',
+              channel: 'sms',
             },
           ],
           'th-2': [
@@ -98,8 +131,47 @@ export async function installNovaMocks(page: Page): Promise<void> {
               id: 'm3',
               address: '+989120001122',
               body: 'ابلاغیه جدید ثنا: برای مشاهده وارد https://adliran.xyz شوید',
-              date: Date.now() - 900_000,
+              date: now - 900_000,
+              type: 1,
               outgoing: false,
+              subId: 2,
+              subscriptionId: 2,
+              channel: 'sms',
+            },
+          ],
+          'th-bank-mellat': [
+            {
+              id: 'mb1',
+              address: 'BankMellat',
+              body: 'بانک ملت برداشت: 250,000 تومان کافه مانده: 4,750,000 تومان',
+              date: now - 3_600_000,
+              type: 1,
+              outgoing: false,
+              subId: 1,
+              subscriptionId: 1,
+              channel: 'sms',
+            },
+            {
+              id: 'mb-otp',
+              address: 'BankMellat',
+              body: 'بانک ملت رمز پویا: 749201 مبلغ 1,200,000 ریال',
+              date: now - 3_500_000,
+              type: 1,
+              outgoing: false,
+              subId: 1,
+              subscriptionId: 1,
+              channel: 'sms',
+            },
+          ],
+          'th-bank-blu': [
+            {
+              id: 'mb2',
+              address: 'BluBank',
+              body: 'بلوبانک 62198618 واریز 5,000,000 تومان مانده 12,500,000 تومان',
+              date: now - dayMs,
+              type: 1,
+              outgoing: false,
+              subId: 1,
               subscriptionId: 1,
               channel: 'sms',
             },

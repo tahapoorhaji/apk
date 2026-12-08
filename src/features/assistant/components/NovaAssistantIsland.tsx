@@ -55,6 +55,7 @@ import { haptics } from '../../../platform/haptics/haptics';
 import { novaNative, type MediaStatus, type SocialAppType } from '../../../platform/android/novaNative';
 import { getUserSettings } from '../../../platform/settings/userSettings';
 import { recordLearnedIntentExample } from '../../../platform/nlu/personalLearning';
+import { formatMoneyRial, useFinanceStore } from '../../finance/financeStore';
 
 interface NovaAssistantIslandProps {
   isOpen: boolean;
@@ -800,6 +801,43 @@ export function NovaAssistantIsland({
 
       case 'SYSTEM_ACTION': {
         respond(`دستور سیستمی «${intent.actionName}» شناسایی شد.`);
+        break;
+      }
+
+      case 'FINANCE_LOG': {
+        const fin = useFinanceStore.getState();
+        await fin.addManualTransaction({
+          direction: 'debit',
+          category: intent.category,
+          amountRial: intent.amountRial,
+          note: intent.note,
+        });
+        respond(`هزینه ${formatMoneyRial(intent.amountRial, fin.displayCurrency)} ثبت شد.`);
+        break;
+      }
+
+      case 'FINANCE_SUMMARY': {
+        const fin = useFinanceStore.getState();
+        const total = fin.accounts.reduce((s, a) => s + a.balanceRial, 0);
+        const spent = fin.transactions
+          .filter((t) => t.direction === 'debit')
+          .reduce((s, t) => s + t.amountRial, 0);
+        respond(`موجودی کل ${formatMoneyRial(total, fin.displayCurrency)} و مجموع هزینه‌ها ${formatMoneyRial(spent, fin.displayCurrency)} است.`);
+        break;
+      }
+
+      case 'FINANCE_INSTALLMENTS': {
+        const fin = useFinanceStore.getState();
+        const openPlans = fin.installments.filter((p) => p.paidInstallments < p.totalInstallments);
+        if (openPlans.length === 0) {
+          respond('فعلاً قسط فعالی ثبت نشده است.');
+        } else {
+          respond(
+            `اقساط فعال: ${openPlans
+              .map((p) => `${p.title} (${formatMoneyRial(p.installmentAmountRial, fin.displayCurrency)})`)
+              .join('، ')}`
+          );
+        }
         break;
       }
 

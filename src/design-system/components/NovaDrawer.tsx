@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   Sparkles,
   Timer,
+  Wallet,
   X,
 } from 'lucide-react';
 import type { NovaPage } from '../../app/store';
@@ -51,6 +52,12 @@ const SECTIONS: DrawerSection[] = [
       { id: 'FOCUS', label: 'اتاق فوکوس', subtitle: 'پومودورو و تمرکز عمیق', icon: Timer },
       { id: 'PROJECTS', label: 'پروژه‌ها', subtitle: 'اهداف بزرگ و پیشرفت', icon: FolderKanban },
       { id: 'CALENDAR', label: 'تقویم شمسی', subtitle: 'برنامه‌ریزی و تشخیص تداخل', icon: CalendarDays },
+    ],
+  },
+  {
+    title: 'مالی و حسابداری',
+    items: [
+      { id: 'FINANCE', label: 'مدیریت مالی', subtitle: 'حساب‌ها، پیامک بانکی، دنگ و اقساط', icon: Wallet },
       { id: 'CALCULATOR', label: 'ماشین حساب', subtitle: 'مهندسی، تاریخچه و تبدیل واحد', icon: Calculator },
     ],
   },

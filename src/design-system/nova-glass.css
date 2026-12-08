@@ -166,3 +166,29 @@ html[data-glisse-refraction='off'] {
 .nova-pan-y {
   touch-action: pan-y;
 }
+
+/* Smooth GPU-composited edge-fade for horizontal scrollable rails */
+.nova-scroll-fade {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding-inline: 14px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 18px,
+    #000 calc(100% - 18px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 18px,
+    #000 calc(100% - 18px),
+    transparent 100%
+  );
+}
+.nova-scroll-fade::-webkit-scrollbar {
+  display: none;
+}

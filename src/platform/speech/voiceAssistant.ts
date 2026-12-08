@@ -74,6 +74,9 @@ export type AssistantIntent =
   | { type: 'CALCULATE'; expression: string; result: number }
   | { type: 'EXPORT_BACKUP' }
   | { type: 'WEATHER' }
+  | { type: 'FINANCE_LOG'; amountRial: number; category: 'food' | 'transport' | 'shopping' | 'bills' | 'installment' | 'other'; note: string }
+  | { type: 'FINANCE_SUMMARY' }
+  | { type: 'FINANCE_INSTALLMENTS' }
   | { type: 'CLARIFY_INTENT'; raw: string; options: Array<{ intent: string; labelFa: string }> }
   | { type: 'FALLBACK'; raw: string };
 
@@ -1113,9 +1116,43 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     matches.push({ confidence: 90, intent: { type: 'WEATHER' } });
   }
 
+  if (/بخش مالی|مدیریت مالی|حساب کتاب/.test(text) && /باز کن|بیار|برو/.test(text)) {
+    matches.push({ confidence: 93, intent: { type: 'NAVIGATE', page: 'FINANCE' } });
+  }
+  if (/اقساط|قسط/.test(text) && /چیاست|چنده|دارم|امروز|این ماه/.test(text)) {
+    matches.push({ confidence: 92, intent: { type: 'FINANCE_INSTALLMENTS' } });
+  }
+  if (/موجودی|خرج این ماه|درآمد این ماه|مخارج/.test(text)) {
+    matches.push({ confidence: 91, intent: { type: 'FINANCE_SUMMARY' } });
+  }
+  if (/خرج .* شد|هزینه کردم|خریدم|پول دادم|پرداخت کردم/.test(text)) {
+    const numMatch = text.match(/(\d+(?:[.,]\d+)?)/);
+    if (numMatch) {
+      let val = Number(numMatch[1]);
+      if (/میلیون/.test(text)) val *= 1_000_000;
+      else if (/هزار/.test(text) || val < 2000) val *= 1_000;
+      const isRial = /ریال/.test(text) && !/تومان|تومن/.test(text);
+      const amountRial = Math.round(isRial ? val : val * 10);
+      const cat = /کافه|قهوه|غذا|رستوران|شام|ناهار/.test(text)
+        ? 'food'
+        : /اسنپ|تاکسی|بنزین|مترو/.test(text)
+          ? 'transport'
+          : /قبض|شارژ|اینترنت/.test(text)
+            ? 'bills'
+            : /قسط/.test(text)
+              ? 'installment'
+              : 'shopping';
+      matches.push({
+        confidence: 91,
+        intent: { type: 'FINANCE_LOG', amountRial, category: cat, note: rawText.trim() },
+      });
+    }
+  }
+
   // 12. Skill: ناوبری داخل اپ
   if (text.length < 28) {
-    if (/ماشین حساب/.test(text)) matches.push({ confidence: 90, intent: { type: 'NAVIGATE', page: 'CALCULATOR' } });
+    if (/بخش مالی|مالی|دخل و خرج/.test(text)) matches.push({ confidence: 88, intent: { type: 'NAVIGATE', page: 'FINANCE' } });
+    else if (/ماشین حساب/.test(text)) matches.push({ confidence: 90, intent: { type: 'NAVIGATE', page: 'CALCULATOR' } });
     else if (/فوکوس|پومودورو|تایمر/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'FOCUS' } });
     else if (/تقویم/.test(text)) matches.push({ confidence: 86, intent: { type: 'NAVIGATE', page: 'CALENDAR' } });
     else if (/پروژه/.test(text)) matches.push({ confidence: 84, intent: { type: 'NAVIGATE', page: 'PROJECTS' } });

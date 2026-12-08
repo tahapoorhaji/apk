@@ -1,0 +1,3 @@
+# Intentional fixed debug keystore & synthetic QA test fixtures
+android/app/nova-debug.keystore
+qa/fixtures/native-mock.ts

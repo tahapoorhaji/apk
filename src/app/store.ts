@@ -25,6 +25,7 @@ export type NovaPage =
   | 'FOCUS'
   | 'PROJECTS'
   | 'CALENDAR'
+  | 'FINANCE'
   | 'CALCULATOR'
   | 'COMMS'
   | 'MESSAGES'

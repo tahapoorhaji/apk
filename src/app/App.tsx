@@ -12,7 +12,9 @@ import { DashboardPage } from '../features/dashboard/pages/DashboardPage';
 import { FocusPage } from '../features/focus/pages/FocusPage';
 import { ProjectsPage } from '../features/projects/pages/ProjectsPage';
 import { CalendarPage } from '../features/calendar/pages/CalendarPage';
+import { FinancePage } from '../features/finance/pages/FinancePage';
 import { CalculatorPage } from '../features/calculator/pages/CalculatorPage';
+import { useFinanceStore } from '../features/finance/financeStore';
 import { PhonePage } from '../features/comms/pages/PhonePage';
 import { MessagesPage } from '../features/comms/pages/MessagesPage';
 import { SosPage } from '../features/sos/pages/SosPage';
@@ -32,6 +34,7 @@ const PAGE_TITLES: Record<NovaPage, string> = {
   FOCUS: 'اتاق فوکوس',
   PROJECTS: 'پروژه‌ها',
   CALENDAR: 'تقویم شمسی',
+  FINANCE: 'مدیریت مالی',
   CALCULATOR: 'ماشین حساب',
   COMMS: 'تلفن و مخاطبین',
   MESSAGES: 'پیام‌ها',
@@ -56,6 +59,13 @@ export function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  useEffect(() => {
+    if (!novaNative.isAvailable()) return;
+    return novaNative.addSmsReceivedListener((ev) => {
+      void useFinanceStore.getState().importSmsList([ev]);
+    });
+  }, []);
 
   useEffect(() => {
     const syncSettings = (s: ReturnType<typeof getUserSettings>) => {
@@ -147,6 +157,8 @@ export function App() {
         return <ProjectsPage />;
       case 'CALENDAR':
         return <CalendarPage />;
+      case 'FINANCE':
+        return <FinancePage />;
       case 'CALCULATOR':
         return <CalculatorPage />;
       case 'COMMS':

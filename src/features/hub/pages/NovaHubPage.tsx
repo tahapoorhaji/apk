@@ -241,7 +241,7 @@ export function NovaHubPage({ onRunCommand }: NovaHubPageProps) {
         }}
       >
         {!isRecording && (
-          <div data-qa-overflow-ok="true" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
+          <div data-qa-overflow-ok="true" className="nova-scroll-fade" style={{ display: 'flex', gap: 6, paddingBottom: 2 }}>
             {QUICK_CHIPS.map((chip) => (
               <Button
                 key={chip}

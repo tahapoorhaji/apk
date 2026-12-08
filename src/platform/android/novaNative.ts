@@ -176,8 +176,10 @@ export interface SmsPermissionState {
 }
 
 export interface ActiveSimInfo {
+  subId: number;
   subscriptionId: number;
   slotIndex: number;
+  displayLabel: string;
   displayName: string;
   carrierName: string;
 }
@@ -189,6 +191,8 @@ export interface SmsThreadItem {
   snippet: string;
   date: number;
   unread: boolean;
+  unreadCount?: number;
+  subId?: number;
   subscriptionId: number;
   channel: 'sms' | 'nova';
 }
@@ -198,7 +202,10 @@ export interface SmsMessageItem {
   address: string;
   body: string;
   date: number;
+  type?: number;
+  status?: number;
   outgoing: boolean;
+  subId?: number;
   subscriptionId: number;
   channel: 'sms' | 'nova';
 }
@@ -238,7 +245,7 @@ export interface NovaNativePlugin {
   getActiveSims(): Promise<{ sims: ActiveSimInfo[] }>;
   getSmsThreads(options?: { limit?: number; offset?: number }): Promise<{ threads: SmsThreadItem[] }>;
   getThreadMessages(options: { threadId: string; beforeDateMs?: number; limit?: number }): Promise<{ messages: SmsMessageItem[] }>;
-  sendSmsWithSim(options: { subscriptionId?: number; destination: string; body: string }): Promise<{ sentDirect: boolean; launched: boolean }>;
+  sendSmsWithSim(options: { subscriptionId?: number; destination: string; body: string }): Promise<{ sentDirect: boolean; launched: boolean; message?: SmsMessageItem }>;
   getNotifications(): Promise<{ connected: boolean; notifications: string }>;
   clearNotifications(): Promise<void>;
   lookupContact(options: { name: string }): Promise<ContactLookupResult>;
@@ -638,7 +645,7 @@ export const novaNative = {
     return res?.messages ?? [];
   },
 
-  async sendSmsWithSim(subscriptionId: number, destination: string, body: string): Promise<{ sentDirect: boolean; launched: boolean }> {
+  async sendSmsWithSim(subscriptionId: number, destination: string, body: string): Promise<{ sentDirect: boolean; launched: boolean; message?: SmsMessageItem }> {
     if (!isAndroidNative()) return { sentDirect: false, launched: false };
     return NovaNative.sendSmsWithSim({ subscriptionId, destination, body });
   },
