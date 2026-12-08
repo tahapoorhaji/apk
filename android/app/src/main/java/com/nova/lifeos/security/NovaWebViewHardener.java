@@ -1,10 +1,9 @@
 package com.nova.lifeos.security;
 
+import android.content.pm.ApplicationInfo;
 import android.os.Build;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
-
-import com.nova.lifeos.BuildConfig;
 
 public final class NovaWebViewHardener {
     private NovaWebViewHardener() {}
@@ -20,6 +19,7 @@ public final class NovaWebViewHardener {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             settings.setSafeBrowsingEnabled(true);
         }
-        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
+        boolean isDebuggable = (webView.getContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        WebView.setWebContentsDebuggingEnabled(isDebuggable);
     }
 }
