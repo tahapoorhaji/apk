@@ -47,7 +47,7 @@ jobs:
         with:
           node-version: '20'
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -68,3 +68,18 @@ jobs:
         run: |
           chmod +x ./gradlew
           ./gradlew lintDebug --no-daemon
+
+      - name: Print Android Lint Report on Failure
+        if: failure()
+        run: |
+          if [ -f android/app/build/reports/lint-results-debug.txt ]; then
+            cat android/app/build/reports/lint-results-debug.txt
+          fi
+
+      - name: Upload Android Lint Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-results-debug
+          path: android/app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore

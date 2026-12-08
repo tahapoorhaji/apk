@@ -19,7 +19,11 @@ export type LearnableIntentId =
   | 'navigate'
   | 'sos'
   | 'weather'
-  | 'time';
+  | 'time'
+  | 'finance'
+  | 'calculator'
+  | 'calendar'
+  | 'read_sms';
 
 export interface LearnedIntentExample {
   id: string;

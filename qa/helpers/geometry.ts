@@ -9,6 +9,7 @@ export interface GeometryAuditResult {
   verticalTextClips: string[];
   segmentedParityErrors: string[];
   rowOverlapErrors: string[];
+  menuOverflowErrors: string[];
 }
 
 export async function auditViewportGeometry(page: Page): Promise<GeometryAuditResult> {
@@ -32,6 +33,7 @@ export async function auditViewportGeometry(page: Page): Promise<GeometryAuditRe
     const verticalTextClips: string[] = [];
     const segmentedParityErrors: string[] = [];
     const rowOverlapErrors: string[] = [];
+    const menuOverflowErrors: string[] = [];
 
     // 1. Viewport & size checks on buttons/switches
     document.querySelectorAll('button, [role="button"], [role="switch"]').forEach((el) => {
@@ -172,6 +174,17 @@ export async function auditViewportGeometry(page: Page): Promise<GeometryAuditRe
       }
     });
 
+    // 7. Open Glisse <Menu> cards must remain strictly within [2, vw - 2]
+    document.querySelectorAll('.lg-menu-card[data-phase="open"]').forEach((menuEl) => {
+      const mRect = menuEl.getBoundingClientRect();
+      if (mRect.width === 0) return;
+      if (mRect.left < 2 || mRect.right > vw - 2) {
+        menuOverflowErrors.push(
+          `Menu card overflow [left=${Math.round(mRect.left)}, right=${Math.round(mRect.right)}, vw=${vw}]`
+        );
+      }
+    });
+
     return {
       overflowX,
       clippedButtons,
@@ -181,6 +194,7 @@ export async function auditViewportGeometry(page: Page): Promise<GeometryAuditRe
       verticalTextClips,
       segmentedParityErrors,
       rowOverlapErrors,
+      menuOverflowErrors,
     };
   });
 }

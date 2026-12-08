@@ -27,9 +27,10 @@ async function assertCleanGeometry(page: Page, contextLabel: string) {
   expect(audit.verticalTextClips, `Vertical/text clip on ${contextLabel}`).toEqual([]);
   expect(audit.segmentedParityErrors, `Segmented dual-layer parity on ${contextLabel}`).toEqual([]);
   expect(audit.rowOverlapErrors, `Row overlap on ${contextLabel}`).toEqual([]);
+  expect(audit.menuOverflowErrors, `Open Menu viewport overflow on ${contextLabel}`).toEqual([]);
 }
 
-test.describe('NOVA OS v16.0 Strict Visual QA Gate', () => {
+test.describe('NOVA OS v16.5 Strict Visual & UX QA Gate', () => {
   test.beforeEach(async ({ page }) => {
     await installNovaMocks(page);
     await page.goto('/', { waitUntil: 'domcontentloaded' });
@@ -46,8 +47,10 @@ test.describe('NOVA OS v16.0 Strict Visual QA Gate', () => {
       if (screen !== 'HUB') {
         await page.getByRole('button', { name: 'منو' }).click();
         await expect(page.locator(`[data-qa-nav="${screen}"]`)).toBeVisible();
+        await page.waitForTimeout(320);
+        await page.locator(`[data-qa-nav="${screen}"]`).scrollIntoViewIfNeeded();
         await page.locator(`[data-qa-nav="${screen}"]`).click();
-        await expect(page.locator('[data-qa="overlay"]')).toBeHidden({ timeout: 8_000 });
+        await expect(page.locator('[data-qa="overlay"]')).toBeHidden({ timeout: 10_000 });
       }
       await expect(page.locator(`[data-qa-screen="${screen}"]`)).toBeVisible();
       await page.waitForTimeout(240);
@@ -71,7 +74,7 @@ test.describe('NOVA OS v16.0 Strict Visual QA Gate', () => {
     expect(errors, 'Uncaught page errors').toEqual([]);
   });
 
-  test('iMessage SMS Overhaul: date headers, chronological bubbles, OTP copy, SIM switcher & phishing warning', async ({ page }, testInfo) => {
+  test('iMessage SMS Overhaul: pinned header on scroll, zero quick-reply clutter, OTP copy & phishing alert', async ({ page }, testInfo) => {
     const tag = testInfo.project.name;
     await page.getByRole('button', { name: 'منو' }).click();
     await page.locator('[data-qa-nav="MESSAGES"]').click();
@@ -79,7 +82,6 @@ test.describe('NOVA OS v16.0 Strict Visual QA Gate', () => {
     await expect(page.locator('[data-qa-screen="MESSAGES"]')).toBeVisible();
     await page.screenshot({ path: `qa/artifacts/${tag}-Messages-Threads.png` });
 
-    // Open multi-day chat with OTP
     await page.getByText('متین رضایی').first().click();
     await expect(page.locator('[data-qa="chat-date-pill"]')).toHaveCount(2);
     await expect(page.locator('[data-qa="chat-bubble"]')).toHaveCount(3);
@@ -87,16 +89,27 @@ test.describe('NOVA OS v16.0 Strict Visual QA Gate', () => {
     await expect(page.getByRole('button', { name: /کپی کد 482915/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'انتخاب سیم‌کارت' })).toBeVisible();
 
+    // Ensure QUICK_REPLIES rail is completely gone
+    await expect(page.getByText('الان می‌رسم')).toHaveCount(0);
+
+    // Ensure conversation header stays pinned while scrolling inner stream
+    const header = page.locator('[data-qa="messages-pinned-header"]');
+    const beforeBox = await header.boundingBox();
+    await page.locator('[data-qa="messages-scroll-stream"]').evaluate((el) => {
+      el.scrollTop = 200;
+    });
+    const afterBox = await header.boundingBox();
+    expect(Math.abs((beforeBox?.y ?? 0) - (afterBox?.y ?? 0))).toBeLessThanOrEqual(2);
+
     await assertCleanGeometry(page, `Messages-Chat (${tag})`);
     await page.screenshot({ path: `qa/artifacts/${tag}-Messages-Chat.png` });
     await page.getByRole('button', { name: 'بازگشت به پیام‌ها' }).click();
 
-    // Verify phishing warning badge in suspicious SMS chat
     await page.getByText('+989120001122').first().click();
     await expect(page.getByText(/هشدار فیشینگ/)).toBeVisible();
   });
 
-  test('iOS 26 Calculator Overhaul: Standard 125×8=1000, Scientific 5-col, Converter & History', async ({ page }, testInfo) => {
+  test('iOS 26 Calculator & Converter Menu containment + Long-press micro-interactions', async ({ page }, testInfo) => {
     const tag = testInfo.project.name;
     await page.getByRole('button', { name: 'منو' }).click();
     await page.locator('[data-qa-nav="CALCULATOR"]').click();
@@ -106,69 +119,92 @@ test.describe('NOVA OS v16.0 Strict Visual QA Gate', () => {
       await page.getByRole('button', { name: key, exact: true }).click();
     }
     await expect(page.locator('[data-qa="calc-display"]')).toHaveText('1000');
+
+    // Long-press ⌫ >800ms clears entire display to 0
+    const backBtn = page.getByRole('button', { name: '⌫', exact: true });
+    await backBtn.dispatchEvent('pointerdown');
+    await page.waitForTimeout(880);
+    await backBtn.dispatchEvent('pointerup');
+    await expect(page.locator('[data-qa="calc-display"]')).toHaveText('0');
+
     await assertCleanGeometry(page, `Calculator-Standard (${tag})`);
 
-    // Switch to Scientific (middle tab in RTL)
     const tabs = page.locator('[data-qa="segmented-control"]').first().locator('.lg-tab');
     await tabs.nth(1).click();
     await expect(page.getByRole('button', { name: 'sin' })).toBeVisible();
     await assertCleanGeometry(page, `Calculator-Scientific (${tag})`);
     await page.screenshot({ path: `qa/artifacts/${tag}-Calculator.png` });
 
-    // Switch to Unit Converter (leftmost tab index 0 in RTL)
+    // Unit Converter & NovaMenuSelect viewport containment
     await tabs.nth(0).click();
     await expect(page.locator('[data-qa="converter-output"]')).toBeVisible();
-    await assertCleanGeometry(page, `Calculator-Converter (${tag})`);
+    await page.getByRole('button', { name: 'واحد مبدا' }).click();
+    await page.waitForTimeout(220);
+    await assertCleanGeometry(page, `Calculator-Converter-MenuOpen (${tag})`);
+    expect(await assertTopMenuNotOccluded(page)).toBe(true);
   });
 
-  test('NOVA Finance (All 4 Tabs): Bank SMS scan + dedup, manual expense, Group Split & Installments', async ({ page }, testInfo) => {
+  test('Tallio-Grade NOVA Finance: Home, Staged Bank SMS Wizard, Add Expense (000 Calc), Dues, Groups & Analytics', async ({ page }, testInfo) => {
     const tag = testInfo.project.name;
     await page.getByRole('button', { name: 'منو' }).click();
     await page.locator('[data-qa-nav="FINANCE"]').click();
     await expect(page.locator('[data-qa="overlay"]')).toBeHidden({ timeout: 8_000 });
     await expect(page.locator('[data-qa-screen="FINANCE"]')).toBeVisible();
 
+    // 1. Staged 3-Step Bank SMS Review Wizard from Home
+    await page.locator('[data-qa="finance-open-sms-review"]').click();
+    await page.getByRole('button', { name: 'خواندن پیامک‌های بانکی جدید گوشی' }).click();
+    await expect(page.getByText(/پیامک جدید آماده بررسی/)).toBeVisible();
+    await page.getByRole('button', { name: /ادامه با .* پیامک/ }).click();
+    await expect(page.getByText(/پیامک 1 از/)).toBeVisible();
+    await page.getByRole('button', { name: /ثبت .* هزینه/ }).click();
+    await expect(page.getByText(/بلوبانک/).first()).toBeVisible();
+
+    // 2. Floating + ثبت خرج with inline 000 calculator
+    await page.locator('[data-qa="finance-floating-add"]').click();
+    await page.getByRole('button', { name: 'ماشین حساب سریع' }).click();
+    await page.getByRole('button', { name: '5', exact: true }).click();
+    await page.getByRole('button', { name: '000', exact: true }).click();
+    await page.getByRole('button', { name: /تایید و جایگذاری/ }).click();
+    await page.getByPlaceholder(/بابتِ چه؟/).fill('کافه دنج');
+    await page.getByRole('button', { name: 'ذخیره تراکنش' }).click();
+    await expect(page.getByText('کافه دنج').first()).toBeVisible();
+
     const segTabs = page.locator('[data-qa="segmented-control"]').first().locator('.lg-tab');
 
-    // 1. Bank & SMS tab (index 2 in RTL) -> Scan mocked bank SMS twice to test dedup & OTP rejection
+    // 3. Dues tab (index 2 in RTL: خانه=3, سررسیدها=2, گروهها=1, تحلیل=0)
     await segTabs.nth(2).click();
-    await page.getByRole('button', { name: 'همگام‌سازی پیامک‌های بانکی' }).click();
-    await expect(page.getByText('بلوبانک').first()).toBeVisible();
-    await expect(page.getByText('بانک ملت').first()).toBeVisible();
-    await assertCleanGeometry(page, `Finance-Bank (${tag})`);
+    await page.getByRole('button', { name: 'افزودن سررسید' }).click();
+    await page.getByRole('button', { name: 'وام و قسط' }).click();
+    await page.getByPlaceholder('مبلغ هر پرداخت (تومان)').fill('250000');
+    await page.getByRole('button', { name: 'ثبت سررسید' }).click();
+    await expect(page.getByText('وام و قسط').first()).toBeVisible();
+    await assertCleanGeometry(page, `Finance-Dues (${tag})`);
 
-    // Re-scan should NOT duplicate
-    await page.getByRole('button', { name: 'همگام‌سازی پیامک‌های بانکی' }).click();
-    await page.waitForTimeout(150);
-
-    // 2. Group Split tab (index 1 in RTL) -> Create group, add expense, verify settlement
+    // 4. Groups tab (index 1 in RTL)
     await segTabs.nth(1).click();
-    await page.getByPlaceholder('نام گروه (مثلاً: سفر شمال)').fill('ناهار شرکت');
-    await page.getByRole('button', { name: 'ساخت گروه' }).click();
-    await page.getByPlaceholder('عنوان هزینه (مثلاً: شام)').fill('پیتزا');
-    await page.getByPlaceholder(/مبلغ/).fill('400000');
-    await page.getByRole('button', { name: 'ثبت هزینه' }).click();
-    await expect(page.getByText(/باید .* بزند/)).toBeVisible();
-    await assertCleanGeometry(page, `Finance-Split (${tag})`);
+    await page.getByRole('button', { name: 'ساخت گروه جدید' }).click();
+    await page.getByPlaceholder(/نام گروه/).fill('ناهار شرکت');
+    await page.getByRole('button', { name: 'ایجاد گروه' }).click();
+    await expect(page.getByText('ناهار شرکت').first()).toBeVisible();
+    await assertCleanGeometry(page, `Finance-Groups (${tag})`);
 
-    // 3. Installments tab (index 0 in RTL) -> Add plan & pay 1 installment
+    // 5. Analytics & Budget tab (index 0 in RTL)
     await segTabs.nth(0).click();
-    await page.getByPlaceholder(/عنوان خرید/).fill('هدفون');
-    await page.getByPlaceholder(/مبلغ هر قسط/).fill('500000');
-    await page.getByRole('button', { name: 'ثبت قسط' }).click();
-    await expect(page.getByText('هدفون')).toBeVisible();
-    await page.getByRole('button', { name: /ثبت پرداخت قسط/ }).first().click();
-    await expect(page.getByText('1 از 4 قسط')).toBeVisible();
-    await assertCleanGeometry(page, `Finance-Installments (${tag})`);
+    await page.getByRole('button', { name: 'دسته اصلی' }).click();
+    await assertCleanGeometry(page, `Finance-Analytics (${tag})`);
+    await page.getByRole('button', { name: 'بودجه', exact: true }).click();
+    await expect(page.getByText(/سهمیه روزانه/)).toBeVisible();
+    await assertCleanGeometry(page, `Finance-Budget (${tag})`);
 
-    // 4. Overview tab (index 3 in RTL)
+    // 6. Home Hero screenshot
     await segTabs.nth(3).click();
-    await expect(page.locator('[data-qa="finance-total-balance"]')).toBeVisible();
-    await assertCleanGeometry(page, `Finance-Overview (${tag})`);
+    await expect(page.locator('[data-qa="finance-hero-spend"]')).toBeVisible();
+    await assertCleanGeometry(page, `Finance-Home (${tag})`);
     await page.screenshot({ path: `qa/artifacts/${tag}-Finance.png` });
   });
 
-  test('Task editing works and Settings Menu non-occlusion passes', async ({ page }) => {
+  test('Task editing works and Phone dialpad long-press + and clear', async ({ page }) => {
     await page.getByRole('button', { name: 'منو' }).click();
     await page.locator('[data-qa-nav="DASHBOARD"]').click();
     await expect(page.locator('[data-qa="overlay"]')).toBeHidden({ timeout: 8_000 });
@@ -182,11 +218,19 @@ test.describe('NOVA OS v16.0 Strict Visual QA Gate', () => {
     await expect(page.getByText('تسک ویرایش‌شده تایید').first()).toBeVisible();
 
     await page.getByRole('button', { name: 'منو' }).click();
-    await page.locator('[data-qa-nav="SETTINGS"]').click();
+    await page.locator('[data-qa-nav="COMMS"]').click();
     await expect(page.locator('[data-qa="overlay"]')).toBeHidden({ timeout: 8_000 });
-    await page.locator('[data-qa="segmented-control"]').first().locator('.lg-tab').nth(1).click();
-    await page.getByRole('button', { name: 'ارائه‌دهنده هوش مصنوعی' }).click();
-    await page.waitForTimeout(180);
-    expect(await assertTopMenuNotOccluded(page)).toBe(true);
+
+    const zeroBtn = page.getByRole('button', { name: '0', exact: true });
+    await zeroBtn.dispatchEvent('pointerdown');
+    await page.waitForTimeout(560);
+    await zeroBtn.dispatchEvent('pointerup');
+    await expect(page.locator('[data-qa="phone-dial-display"]')).toHaveText('+');
+
+    const delBtn = page.getByRole('button', { name: 'پاک کردن رقم' });
+    await delBtn.dispatchEvent('pointerdown');
+    await page.waitForTimeout(860);
+    await delBtn.dispatchEvent('pointerup');
+    await expect(page.locator('[data-qa="phone-dial-display"]')).toHaveText('');
   });
 });

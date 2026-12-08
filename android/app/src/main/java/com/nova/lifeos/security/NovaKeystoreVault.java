@@ -27,6 +27,9 @@ public final class NovaKeystoreVault {
     private NovaKeystoreVault() {}
 
     private static SecretKey getOrCreateKey() throws Exception {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            throw new UnsupportedOperationException("Android Keystore AES-GCM requires API 23+");
+        }
         KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
         ks.load(null);
         KeyStore.Entry entry = ks.getEntry(KEY_ALIAS, null);

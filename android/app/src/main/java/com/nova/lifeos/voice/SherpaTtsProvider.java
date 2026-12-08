@@ -3,7 +3,9 @@ package com.nova.lifeos.voice;
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioTrack;
+import android.os.Build;
 import android.util.LruCache;
 
 import com.getcapacitor.JSObject;
@@ -264,19 +266,33 @@ public class SherpaTtsProvider implements TtsProvider {
                             AudioFormat.ENCODING_PCM_16BIT
                         );
                         int bufSize = Math.max(minBuf * 2, 8192);
-                        track = new AudioTrack.Builder()
-                            .setAudioAttributes(new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build())
-                            .setAudioFormat(new AudioFormat.Builder()
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .setSampleRate(sampleRate)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                .build())
-                            .setBufferSizeInBytes(bufSize)
-                            .setTransferMode(AudioTrack.MODE_STREAM)
-                            .build();
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            int usage = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                                ? AudioAttributes.USAGE_ASSISTANT
+                                : AudioAttributes.USAGE_MEDIA;
+                            track = new AudioTrack.Builder()
+                                .setAudioAttributes(new AudioAttributes.Builder()
+                                    .setUsage(usage)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build())
+                                .setAudioFormat(new AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(sampleRate)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .build())
+                                .setBufferSizeInBytes(bufSize)
+                                .setTransferMode(AudioTrack.MODE_STREAM)
+                                .build();
+                        } else {
+                            track = new AudioTrack(
+                                AudioManager.STREAM_MUSIC,
+                                sampleRate,
+                                AudioFormat.CHANNEL_OUT_MONO,
+                                AudioFormat.ENCODING_PCM_16BIT,
+                                bufSize,
+                                AudioTrack.MODE_STREAM
+                            );
+                        }
                         activeTrack = track;
                         track.play();
                         started = true;

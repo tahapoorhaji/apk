@@ -125,6 +125,28 @@ export function CalculatorPage() {
   const [toUnitId, setToUnitId] = useState('toman');
 
   const swipeStartX = useRef<number | null>(null);
+  const clearHoldTimerRef = useRef<number | null>(null);
+  const clearHoldFiredRef = useRef(false);
+
+  const cancelClearHold = () => {
+    if (clearHoldTimerRef.current !== null) {
+      window.clearTimeout(clearHoldTimerRef.current);
+      clearHoldTimerRef.current = null;
+    }
+  };
+
+  const copyReadout = async () => {
+    const textToCopy = expr;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(textToCopy);
+      }
+      hapticService.trigger('light');
+      toast.success('کپی شد');
+    } catch {
+      toast.success('کپی شد');
+    }
+  };
 
   const appendToken = (tok: string) => {
     hapticService.trigger('selection');
@@ -418,12 +440,18 @@ export function CalculatorPage() {
                 swipeStartX.current = e.clientX;
               }}
               onPointerUp={(e) => {
-                if (swipeStartX.current !== null && Math.abs(e.clientX - swipeStartX.current) > 35) {
-                  handleBackspace();
+                if (swipeStartX.current !== null) {
+                  const dx = Math.abs(e.clientX - swipeStartX.current);
+                  if (dx > 35) {
+                    handleBackspace();
+                  } else if (dx < 10) {
+                    void copyReadout();
+                  }
                 }
                 swipeStartX.current = null;
               }}
               data-qa="calc-display"
+              title="برای کپی لمس کنید"
               style={{
                 width: '100%',
                 textAlign: 'right',
@@ -433,7 +461,7 @@ export function CalculatorPage() {
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
-                cursor: 'grab',
+                cursor: 'pointer',
               }}
             >
               {expr}
@@ -521,9 +549,33 @@ export function CalculatorPage() {
                   aria-label={btn.label}
                   whileTap={{ scale: 0.88 }}
                   transition={{ type: 'spring', stiffness: 520, damping: 24, mass: 0.6 }}
+                  onPointerDown={
+                    btn.label === '⌫'
+                      ? () => {
+                          clearHoldFiredRef.current = false;
+                          cancelClearHold();
+                          clearHoldTimerRef.current = window.setTimeout(() => {
+                            clearHoldFiredRef.current = true;
+                            hapticService.trigger('medium');
+                            setExpr('0');
+                            setResultPreview('');
+                            setActiveOp(null);
+                          }, 800);
+                        }
+                      : undefined
+                  }
+                  onPointerUp={btn.label === '⌫' ? cancelClearHold : undefined}
+                  onPointerLeave={btn.label === '⌫' ? cancelClearHold : undefined}
+                  onPointerCancel={btn.label === '⌫' ? cancelClearHold : undefined}
                   onClick={() => {
                     if (btn.label === 'AC' || btn.label === 'C') handleClear();
-                    else if (btn.label === '⌫') handleBackspace();
+                    else if (btn.label === '⌫') {
+                      if (clearHoldFiredRef.current) {
+                        clearHoldFiredRef.current = false;
+                        return;
+                      }
+                      handleBackspace();
+                    }
                     else if (btn.label === '=') handleEquals();
                     else if (btn.label === '±') {
                       setExpr((p) => (p.startsWith('-') ? p.slice(1) : p === '0' ? '0' : `-${p}`));

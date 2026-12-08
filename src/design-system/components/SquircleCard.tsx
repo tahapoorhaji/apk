@@ -10,6 +10,7 @@ interface SquircleCardProps {
   className?: string;
   style?: CSSProperties;
   onClick?: () => void;
+  'data-qa'?: string;
 }
 
 const pathCache = new Map<string, { outer: string; inner: string }>();
@@ -48,6 +49,7 @@ export function SquircleCard({
   className = '',
   style,
   onClick,
+  'data-qa': dataQa,
 }: SquircleCardProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const maskId = useId();
@@ -113,6 +115,7 @@ export function SquircleCard({
     <div
       ref={ref}
       className={`squircle-card ${className}`.trim()}
+      data-qa={dataQa}
       onClick={onClick}
       style={{
         position: 'relative',

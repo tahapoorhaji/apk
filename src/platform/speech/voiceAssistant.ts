@@ -9,7 +9,8 @@ import {
   type VolumeAction,
 } from '../android/novaNative';
 import { getUserSettings } from '../settings/userSettings';
-import { replacePersianWordNumbers } from './persianNumbers';
+import { replacePersianWordNumbers, parseCompoundPersianAmount, amountToRial } from './persianNumbers';
+import type { FinanceCategoryId, TransactionDirection } from '../../features/finance/iranBankSmsParser';
 import { preparePersianForPiperTts } from './persianPronunciation';
 import { prepareTextForNlu } from './voicePipeline';
 import { classifySemanticIntent } from '../nlu/semanticRouter';
@@ -21,7 +22,8 @@ export type AssistantIntent =
   | { type: 'COMPLETE_TASK_FUZZY'; query: string }
   | { type: 'DELETE_TASK_FUZZY'; query: string }
   | { type: 'BLOCK_TASK_FUZZY'; query: string; reason: string }
-  | { type: 'CREATE_TASK'; title: string; priority: TaskPriority; scheduledAt: string | null; ambiguousTime?: boolean }
+  | { type: 'CREATE_TASK'; title: string; priority: TaskPriority; scheduledAt: string | null; durationMinutes?: number | null; ambiguousTime?: boolean }
+  | { type: 'RESCHEDULE_OVERDUE' }
   | { type: 'CREATE_PROJECT'; title: string }
   | { type: 'READ_TODAY' }
   | { type: 'READ_STATS' }
@@ -71,12 +73,16 @@ export type AssistantIntent =
   | { type: 'KNOWLEDGE_QUERY'; query: string }
   | { type: 'SYSTEM_ACTION'; actionName: string }
   | { type: 'TIME_DATE' }
-  | { type: 'CALCULATE'; expression: string; result: number }
+  | { type: 'CALCULATE'; expression: string; result: number; detailText?: string; openCalculatorHint?: boolean }
   | { type: 'EXPORT_BACKUP' }
   | { type: 'WEATHER' }
-  | { type: 'FINANCE_LOG'; amountRial: number; category: 'food' | 'transport' | 'shopping' | 'bills' | 'installment' | 'other'; note: string }
+  | { type: 'FINANCE_LOG'; direction: TransactionDirection; amountRial: number; category: FinanceCategoryId; note: string }
   | { type: 'FINANCE_SUMMARY' }
   | { type: 'FINANCE_INSTALLMENTS' }
+  | { type: 'FINANCE_OPEN_SMS_REVIEW' }
+  | { type: 'FINANCE_SPLIT'; totalRial: number; peopleCount: number; title: string }
+  | { type: 'READ_UNREAD_SMS' }
+  | { type: 'READ_LATEST_OTP' }
   | { type: 'CLARIFY_INTENT'; raw: string; options: Array<{ intent: string; labelFa: string }> }
   | { type: 'FALLBACK'; raw: string };
 
@@ -462,6 +468,7 @@ export async function fetchLiveSummary(query: string): Promise<LiveRichResult | 
 
 function extractPersianDateTime(rawText: string, normalized: string): {
   scheduledAt: string | null;
+  durationMinutes: number | null;
   cleanedTitle: string;
   ambiguousTime: boolean;
 } {
@@ -469,17 +476,18 @@ function extractPersianDateTime(rawText: string, normalized: string): {
   const target = new Date();
   let hasDateOrTime = false;
   let hasExplicitTime = false;
+  let durationMinutes: number | null = null;
 
   if (/یه ربع دیگ|یک ربع دیگ|1 ربع دیگ|ربع ساعت دیگ/.test(normalized)) {
     target.setMinutes(target.getMinutes() + 15);
     cleaned = cleaned.replace(/(یه|یک|۱|1)?\s*ربع(\s*ساعت)?\s*(دیگه|دیگر|بعد)/g, '');
-    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim(), ambiguousTime: false };
+    return { scheduledAt: target.toISOString(), durationMinutes: null, cleanedTitle: cleaned.trim(), ambiguousTime: false };
   }
 
   if (/نیم ساعت دیگ|نیم ساعت بعد/.test(normalized)) {
     target.setMinutes(target.getMinutes() + 30);
     cleaned = cleaned.replace(/نیم ساعت\s*(دیگه|دیگر|بعد)/g, '');
-    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim(), ambiguousTime: false };
+    return { scheduledAt: target.toISOString(), durationMinutes: null, cleanedTitle: cleaned.trim(), ambiguousTime: false };
   }
 
   const relHour = normalized.match(/(\d+|یه|یک)\s*ساعت\s*(دیگه|دیگر|بعد)/);
@@ -487,14 +495,14 @@ function extractPersianDateTime(rawText: string, normalized: string): {
     const hrs = relHour[1] === 'یه' || relHour[1] === 'یک' ? 1 : Number(relHour[1]);
     target.setHours(target.getHours() + hrs);
     cleaned = cleaned.replace(/([۰-۹0-9]+|یه|یک)\s*ساعت\s*(دیگه|دیگر|بعد)/g, '');
-    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim(), ambiguousTime: false };
+    return { scheduledAt: target.toISOString(), durationMinutes: null, cleanedTitle: cleaned.trim(), ambiguousTime: false };
   }
 
   const relMin = normalized.match(/(\d+)\s*(دقیقه|دقه)\s*(دیگه|دیگر|بعد)/);
   if (relMin) {
     target.setMinutes(target.getMinutes() + Number(relMin[1]));
     cleaned = cleaned.replace(/[۰-۹0-9]+\s*(دقیقه|دقه)\s*(دیگه|دیگر|بعد)/g, '');
-    return { scheduledAt: target.toISOString(), cleanedTitle: cleaned.trim(), ambiguousTime: false };
+    return { scheduledAt: target.toISOString(), durationMinutes: null, cleanedTitle: cleaned.trim(), ambiguousTime: false };
   }
 
   if (/پس فردا|پسفردا/.test(normalized)) {
@@ -518,34 +526,57 @@ function extractPersianDateTime(rawText: string, normalized: string): {
     hasExplicitTime = true;
   }
 
-  const timeMatch = normalized.match(/ساعت\s*(\d{1,2})(?::(\d{2}))?(?:\s*و\s*(نیم|ربع|(\d{1,2})\s*دقیقه))?/);
-  if (timeMatch) {
-    let h = Math.min(23, Number(timeMatch[1]));
-    let m = timeMatch[2] ? Math.min(59, Number(timeMatch[2])) : 0;
-    if (timeMatch[3] === 'نیم') m = 30;
-    else if (timeMatch[3] === 'ربع') m = 15;
-    else if (timeMatch[4]) m = Math.min(59, Number(timeMatch[4]));
-
-    if (/عصر|شب|بعدازظهر|بعد از ظهر/.test(normalized) && h < 12) {
-      h += 12;
+  // Timed range e.g. "از ساعت 10 تا 12" or "ساعت 14 تا 15:30"
+  const rangeMatch = normalized.match(
+    /(?:از\s*)?ساعت\s*(\d{1,2})(?::(\d{2}))?(?:\s*و\s*(نیم))?\s*(?:تا|الی)\s*(?:ساعت\s*)?(\d{1,2})(?::(\d{2}))?(?:\s*و\s*(نیم))?/
+  );
+  if (rangeMatch) {
+    let h1 = Math.min(23, Number(rangeMatch[1]));
+    const m1 = rangeMatch[3] === 'نیم' ? 30 : rangeMatch[2] ? Math.min(59, Number(rangeMatch[2])) : 0;
+    let h2 = Math.min(23, Number(rangeMatch[4]));
+    const m2 = rangeMatch[6] === 'نیم' ? 30 : rangeMatch[5] ? Math.min(59, Number(rangeMatch[5])) : 0;
+    if (/عصر|شب|بعدازظهر|بعد از ظهر/.test(normalized) && h1 < 12) {
+      h1 += 12;
+      if (h2 < 12) h2 += 12;
     }
-    target.setHours(h, m, 0, 0);
-    cleaned = cleaned.replace(/ساعت\s*[۰-۹0-9]{1,2}(?::[۰-۹0-9]{2})?(\s*و\s*(نیم|ربع|[۰-۹0-9]{1,2}\s*دقیقه))?/g, '');
-    cleaned = cleaned.replace(/اول\s*صبح|صبح|ظهر|عصر|شب|بعد\s*از\s*ظهر/g, '');
+    if (h2 < h1) h2 += 12;
+    target.setHours(h1, m1, 0, 0);
+    const diffMin = (h2 * 60 + m2) - (h1 * 60 + m1);
+    durationMinutes = diffMin > 0 ? diffMin : 60;
+    cleaned = cleaned.replace(/(?:از\s*)?ساعت\s*[۰-۹0-9]{1,2}(?::[۰-۹0-9]{2})?(?:\s*و\s*نیم)?\s*(?:تا|الی)\s*(?:ساعت\s*)?[۰-۹0-9]{1,2}(?::[۰-۹0-9]{2})?(?:\s*و\s*نیم)?/g, '');
     hasDateOrTime = true;
     hasExplicitTime = true;
-  } else if (hasDateOrTime) {
-    if (/اول صبح/.test(normalized)) { target.setHours(8, 0, 0, 0); hasExplicitTime = true; }
-    else if (/صبح/.test(normalized)) { target.setHours(9, 0, 0, 0); hasExplicitTime = true; }
-    else if (/ظهر/.test(normalized)) { target.setHours(13, 0, 0, 0); hasExplicitTime = true; }
-    else if (/عصر/.test(normalized)) { target.setHours(17, 0, 0, 0); hasExplicitTime = true; }
-    else if (/شب/.test(normalized)) { target.setHours(21, 0, 0, 0); hasExplicitTime = true; }
-    else target.setHours(9, 0, 0, 0);
-    cleaned = cleaned.replace(/اول\s*صبح|صبح|ظهر|عصر|شب/g, '');
+  } else {
+    const timeMatch = normalized.match(/ساعت\s*(\d{1,2})(?::(\d{2}))?(?:\s*و\s*(نیم|ربع|(\d{1,2})\s*دقیقه))?/);
+    if (timeMatch) {
+      let h = Math.min(23, Number(timeMatch[1]));
+      let m = timeMatch[2] ? Math.min(59, Number(timeMatch[2])) : 0;
+      if (timeMatch[3] === 'نیم') m = 30;
+      else if (timeMatch[3] === 'ربع') m = 15;
+      else if (timeMatch[4]) m = Math.min(59, Number(timeMatch[4]));
+
+      if (/عصر|شب|بعدازظهر|بعد از ظهر/.test(normalized) && h < 12) {
+        h += 12;
+      }
+      target.setHours(h, m, 0, 0);
+      cleaned = cleaned.replace(/ساعت\s*[۰-۹0-9]{1,2}(?::[۰-۹0-9]{2})?(\s*و\s*(نیم|ربع|[۰-۹0-9]{1,2}\s*دقیقه))?/g, '');
+      cleaned = cleaned.replace(/اول\s*صبح|صبح|ظهر|عصر|شب|بعد\s*از\s*ظهر/g, '');
+      hasDateOrTime = true;
+      hasExplicitTime = true;
+    } else if (hasDateOrTime) {
+      if (/اول صبح/.test(normalized)) { target.setHours(8, 0, 0, 0); hasExplicitTime = true; }
+      else if (/صبح/.test(normalized)) { target.setHours(9, 0, 0, 0); hasExplicitTime = true; }
+      else if (/ظهر/.test(normalized)) { target.setHours(13, 0, 0, 0); hasExplicitTime = true; }
+      else if (/عصر/.test(normalized)) { target.setHours(17, 0, 0, 0); hasExplicitTime = true; }
+      else if (/شب/.test(normalized)) { target.setHours(21, 0, 0, 0); hasExplicitTime = true; }
+      else target.setHours(9, 0, 0, 0);
+      cleaned = cleaned.replace(/اول\s*صبح|صبح|ظهر|عصر|شب/g, '');
+    }
   }
 
   return {
     scheduledAt: hasDateOrTime ? target.toISOString() : null,
+    durationMinutes,
     cleanedTitle: cleaned.replace(/\s+/g, ' ').trim(),
     ambiguousTime: hasDateOrTime && !hasExplicitTime,
   };
@@ -598,14 +629,83 @@ function evaluateSafeArithmetic(tokens: string[]): number | null {
   return Number(nums[0].toFixed(4).replace(/\.?0+$/, ''));
 }
 
-function tryCalculate(normalized: string): { expression: string; result: number } | null {
+function tryCalculate(
+  normalized: string
+): { expression: string; result: number; detailText?: string; openCalculatorHint?: boolean } | null {
+  // 0. تخفیف (مثلاً: ۲۰ درصد تخفیف روی ۵۰۰ هزار)
+  if (/تخفیف/.test(normalized)) {
+    const pctM = normalized.match(/(\d+(?:\.\d+)?)\s*درصد/);
+    const afterPct = pctM ? normalized.slice(normalized.indexOf(pctM[0]) + pctM[0].length) : normalized;
+    const baseParsed = parseCompoundPersianAmount(afterPct);
+    if (pctM && baseParsed && baseParsed.value > 0) {
+      const p = Number(pctM[1]);
+      const base = baseParsed.value;
+      const saved = Number(((p / 100) * base).toFixed(2).replace(/\.?0+$/, ''));
+      const finalVal = Number((base - saved).toFixed(2).replace(/\.?0+$/, ''));
+      return {
+        expression: `${base} - ${p}%`,
+        result: finalVal,
+        detailText: `بعد از ${p}% تخفیف (${saved.toLocaleString('fa-IR')} کاهش)، مبلغ نهایی برابر ${finalVal.toLocaleString('fa-IR')} می‌شود.`,
+        openCalculatorHint: true,
+      };
+    }
+  }
+
+  // 0b. تبدیل ارز و واحد آفلاین (دلار/یورو/کیلومتر/کیلوگرم/دما)
+  const usdM = normalized.match(/(\d+(?:\.\d+)?)\s*دلار.*?(تومان|تومن|ریال)/);
+  if (usdM) {
+    const usd = Number(usdM[1]);
+    const isRial = usdM[2] === 'ریال';
+    const res = Math.round(usd * 68_000 * (isRial ? 10 : 1));
+    return {
+      expression: `${usd} USD`,
+      result: res,
+      detailText: `${usd.toLocaleString('fa-IR')} دلار ≈ ${res.toLocaleString('fa-IR')} ${isRial ? 'ریال' : 'تومان'} (مرجع آفلاین)`,
+      openCalculatorHint: true,
+    };
+  }
+  const eurM = normalized.match(/(\d+(?:\.\d+)?)\s*یورو.*?(تومان|تومن|ریال)/);
+  if (eurM) {
+    const eur = Number(eurM[1]);
+    const isRial = eurM[2] === 'ریال';
+    const res = Math.round(eur * 73_500 * (isRial ? 10 : 1));
+    return {
+      expression: `${eur} EUR`,
+      result: res,
+      detailText: `${eur.toLocaleString('fa-IR')} یورو ≈ ${res.toLocaleString('fa-IR')} ${isRial ? 'ریال' : 'تومان'} (مرجع آفلاین)`,
+      openCalculatorHint: true,
+    };
+  }
+  const cToFM = normalized.match(/(\d+(?:\.\d+)?)\s*(?:درجه\s*)?سانتی\s*گراد.*فارنهایت/);
+  if (cToFM) {
+    const c = Number(cToFM[1]);
+    const f = Number(((c * 9) / 5 + 32).toFixed(1));
+    return {
+      expression: `${c}°C → °F`,
+      result: f,
+      detailText: `${c} درجه سانتی‌گراد برابر ${f} درجه فارنهایت است.`,
+      openCalculatorHint: true,
+    };
+  }
+  const kmToMM = normalized.match(/(\d+(?:\.\d+)?)\s*کیلومتر.*متر/);
+  if (kmToMM) {
+    const km = Number(kmToMM[1]);
+    const m = Math.round(km * 1000);
+    return {
+      expression: `${km} km → m`,
+      result: m,
+      detailText: `${km} کیلومتر برابر ${m.toLocaleString('fa-IR')} متر است.`,
+      openCalculatorHint: true,
+    };
+  }
+
   // 1. جذر / رادیکال (مثلاً: جذر ۱۶، رادیکال ۲۵)
   const sqrtMatch = normalized.match(/(?:جذر|رادیکال)\s*(\d+(?:\.\d+)?)/);
   if (sqrtMatch) {
     const n = Number(sqrtMatch[1]);
     if (n >= 0) {
       const res = Number(Math.sqrt(n).toFixed(4).replace(/\.?0+$/, ''));
-      return { expression: `√${n}`, result: res };
+      return { expression: `√${n}`, result: res, openCalculatorHint: true };
     }
   }
 
@@ -615,11 +715,11 @@ function tryCalculate(normalized: string): { expression: string; result: number 
     const p = Number(pctMatch[1]);
     const base = Number(pctMatch[2]);
     const res = Number(((p / 100) * base).toFixed(4).replace(/\.?0+$/, ''));
-    return { expression: `${p}% * ${base}`, result: res };
+    return { expression: `${p}% * ${base}`, result: res, openCalculatorHint: true };
   }
 
   // 3. عبارت‌های چندمرحله‌ای (+، -، *، /، به توان)
-  let expr = normalized
+  const expr = normalized
     .replace(/به اضافه|بعلاوه/g, ' + ')
     .replace(/منهای/g, ' - ')
     .replace(/ضربدر|ضرب در|ضرب/g, ' * ')
@@ -633,7 +733,7 @@ function tryCalculate(normalized: string): { expression: string; result: number 
   if (rawTokens.length >= 3 && rawTokens.some((t) => t in { '+': 1, '-': 1, '*': 1, '/': 1, '^': 1 })) {
     const result = evaluateSafeArithmetic(rawTokens);
     if (result !== null) {
-      return { expression: rawTokens.join(' '), result };
+      return { expression: rawTokens.join(' '), result, openCalculatorHint: true };
     }
   }
 
@@ -1073,11 +1173,15 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
   }
 
   // ساخت تسک فقط وقتی نشانهٔ صریح تسک/یادآوری یا زمان وجود داشته باشد!
-  const { scheduledAt, cleanedTitle, ambiguousTime } = extractPersianDateTime(rawText, text);
-  const hasExplicitTaskTrigger = /یادم بنداز|یادآوری کن|ثبت کن|اضافه کن|تسک جدید|ماموریت جدید|باید برم|باید انجام|قراره/.test(text);
-  if (hasExplicitTaskTrigger || scheduledAt) {
+  if (/عقب افتاده.*جابجا|جابجا.*عقب افتاده|زمان.*مجدد/.test(text)) {
+    matches.push({ confidence: 95, intent: { type: 'RESCHEDULE_OVERDUE' } });
+  }
+
+  const { scheduledAt, durationMinutes, cleanedTitle, ambiguousTime } = extractPersianDateTime(rawText, text);
+  const hasExplicitTaskTrigger = /یادم بنداز|یادآوری کن|ثبت کن|اضافه کن|تسک جدید|ماموریت جدید|باید برم|باید انجام|قراره|جلسه بذار/.test(text);
+  if ((hasExplicitTaskTrigger || scheduledAt) && !/خرج|هزینه|درآمد|واریز|حقوق|کد تایید/.test(text)) {
     let taskTitle = cleanedTitle
-      .replace(/^(?:به\s+کارام|به\s+تسک\s*ها|به\s+لیست)?\s*(?:اضافه کن|ثبت کن|یادم بنداز|یادآوری کن|تسک جدید|ماموریت جدید)\s*/i, '')
+      .replace(/^(?:به\s+کارام|به\s+تسک\s*ها|به\s+لیست)?\s*(?:اضافه کن|ثبت کن|یادم بنداز|یادآوری کن|تسک جدید|ماموریت جدید|جلسه بذار)\s*/i, '')
       .replace(/\s*(?:رو|را)?\s*(?:به\s+کارام|به\s+تسک\s*ها)?\s*(?:اضافه کن|ثبت کن|یادم بنداز|یادآوری کن)$/i, '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -1096,12 +1200,13 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
         title: taskTitle || rawText.trim(),
         priority,
         scheduledAt,
+        durationMinutes,
         ambiguousTime,
       },
     });
   }
 
-  // 11. Skill: پروژه‌ها، آمار، برنامه امروز، آب‌وهوا
+  // 11. Skill: پروژه‌ها، آمار، برنامه امروز، آب‌وهوا، مالی، پیامک خوانی
   if (/پروژه جدید|پروژه بساز|یه پروژه/.test(text)) {
     const title = text.replace(/پروژه جدید|پروژه بساز|یه پروژه|به اسم|با نام|بساز/g, '').trim();
     if (title) matches.push({ confidence: 92, intent: { type: 'CREATE_PROJECT', title } });
@@ -1116,35 +1221,71 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
     matches.push({ confidence: 90, intent: { type: 'WEATHER' } });
   }
 
+  if (/(کد تایید|کد پویا|رمز پویا)/.test(text) && /(آخرین|چنده|چیه|کپی|بخون)/.test(text)) {
+    matches.push({ confidence: 96, intent: { type: 'READ_LATEST_OTP' } });
+  }
+  if (/(پیامک|اس ام اس).*?(نخوانده|جدید).*(بخون|چیه|چی اومده)/.test(text)) {
+    matches.push({ confidence: 94, intent: { type: 'READ_UNREAD_SMS' } });
+  }
+
+  if (/پیامک.*بانکی.*(بررسی|بخوان|بخون|ثبت)/.test(text)) {
+    matches.push({ confidence: 94, intent: { type: 'FINANCE_OPEN_SMS_REVIEW' } });
+  }
   if (/بخش مالی|مدیریت مالی|حساب کتاب/.test(text) && /باز کن|بیار|برو/.test(text)) {
     matches.push({ confidence: 93, intent: { type: 'NAVIGATE', page: 'FINANCE' } });
   }
-  if (/اقساط|قسط/.test(text) && /چیاست|چنده|دارم|امروز|این ماه/.test(text)) {
+  if (/اقساط|قسط|سررسید/.test(text) && /چیاست|چنده|دارم|امروز|این ماه/.test(text)) {
     matches.push({ confidence: 92, intent: { type: 'FINANCE_INSTALLMENTS' } });
   }
   if (/موجودی|خرج این ماه|درآمد این ماه|مخارج/.test(text)) {
     matches.push({ confidence: 91, intent: { type: 'FINANCE_SUMMARY' } });
   }
-  if (/خرج .* شد|هزینه کردم|خریدم|پول دادم|پرداخت کردم/.test(text)) {
-    const numMatch = text.match(/(\d+(?:[.,]\d+)?)/);
-    if (numMatch) {
-      let val = Number(numMatch[1]);
-      if (/میلیون/.test(text)) val *= 1_000_000;
-      else if (/هزار/.test(text) || val < 2000) val *= 1_000;
-      const isRial = /ریال/.test(text) && !/تومان|تومن/.test(text);
-      const amountRial = Math.round(isRial ? val : val * 10);
-      const cat = /کافه|قهوه|غذا|رستوران|شام|ناهار/.test(text)
-        ? 'food'
-        : /اسنپ|تاکسی|بنزین|مترو/.test(text)
-          ? 'transport'
-          : /قبض|شارژ|اینترنت/.test(text)
-            ? 'bills'
-            : /قسط/.test(text)
-              ? 'installment'
-              : 'shopping';
+  if (/(دنگ|تقسیم|بین)/.test(text) && /نفر/.test(text)) {
+    const parsedAmt = parseCompoundPersianAmount(rawText);
+    const peopleM = text.match(/(\d+)\s*نفر/);
+    if (parsedAmt && peopleM) {
+      const totalRial = amountToRial(parsedAmt);
+      const peopleCount = Math.max(2, Number(peopleM[1]));
       matches.push({
-        confidence: 91,
-        intent: { type: 'FINANCE_LOG', amountRial, category: cat, note: rawText.trim() },
+        confidence: 93,
+        intent: { type: 'FINANCE_SPLIT', totalRial, peopleCount, title: rawText.trim() },
+      });
+    }
+  }
+  if (/درآمد|واریز شد|حقوقم|حقوق گرفتم|پول اومد/.test(text)) {
+    const parsedAmt = parseCompoundPersianAmount(rawText);
+    if (parsedAmt) {
+      matches.push({
+        confidence: 92,
+        intent: {
+          type: 'FINANCE_LOG',
+          direction: 'credit',
+          amountRial: amountToRial(parsedAmt),
+          category: 'income',
+          note: rawText.trim(),
+        },
+      });
+    }
+  } else if (/خرج .* شد|هزینه کردم|خریدم|پول دادم|پرداخت کردم|ثبت هزینه/.test(text)) {
+    const parsedAmt = parseCompoundPersianAmount(rawText);
+    if (parsedAmt) {
+      const amountRial = amountToRial(parsedAmt);
+      const cat: FinanceCategoryId = /کافه|قهوه/.test(text)
+        ? 'cafe'
+        : /سوپر|نان|شیر/.test(text)
+          ? 'grocery'
+          : /غذا|رستوران|شام|ناهار/.test(text)
+            ? 'food'
+            : /اسنپ|تپسی|تاکسی|بنزین|مترو/.test(text)
+              ? 'transport'
+              : /قبض|شارژ|اینترنت/.test(text)
+                ? 'bills'
+                : /قسط/.test(text)
+                  ? 'installment'
+                  : 'shopping';
+      matches.push({
+        confidence: 92,
+        intent: { type: 'FINANCE_LOG', direction: 'debit', amountRial, category: cat, note: rawText.trim() },
       });
     }
   }
@@ -1192,6 +1333,14 @@ export function parsePersianCommand(rawText: string): AssistantIntent {
           return { type: 'TOGGLE_CONNECTIVITY', target: 'wifi', enabled: !/خاموش|قطع/.test(text) };
         case 'bluetooth':
           return { type: 'TOGGLE_CONNECTIVITY', target: 'bluetooth', enabled: !/خاموش|قطع/.test(text) };
+        case 'finance':
+          return { type: 'NAVIGATE', page: 'FINANCE' };
+        case 'calculator':
+          return { type: 'NAVIGATE', page: 'CALCULATOR' };
+        case 'calendar':
+          return { type: 'NAVIGATE', page: 'CALENDAR' };
+        case 'read_sms':
+          return { type: 'READ_UNREAD_SMS' };
         case 'task_create':
           return {
             type: 'CREATE_TASK',

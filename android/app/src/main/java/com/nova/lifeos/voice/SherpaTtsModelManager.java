@@ -2,6 +2,7 @@ package com.nova.lifeos.voice;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
@@ -185,7 +186,9 @@ public final class SherpaTtsModelManager {
                     return;
                 }
 
-                long totalBytes = conn.getContentLengthLong();
+                long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                    ? conn.getContentLengthLong()
+                    : conn.getContentLength();
                 long downloaded = 0;
                 int lastPercent = -1;
 

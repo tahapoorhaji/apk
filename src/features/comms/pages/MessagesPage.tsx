@@ -46,13 +46,6 @@ const FALLBACK_MESSENGERS: Array<{ id: string; label: string }> = [
   { id: 'instagram', label: 'اینستاگرام' },
 ];
 
-const QUICK_REPLIES = [
-  'الان می‌رسم',
-  'در حال رانندگی هستم، بعداً تماس می‌گیرم',
-  'باشه، حتماً',
-  'لطفاً لوکیشن بفرست',
-];
-
 const LOCAL_CONTACTS_KEY = 'nova_local_contacts_v1';
 const MOCK_THREADS_KEY = 'nova_mock_sms_threads_v1';
 const MOCK_MESSAGES_KEY = 'nova_mock_sms_messages_v1';
@@ -490,25 +483,27 @@ export function MessagesPage() {
 
     return (
       <div
-        className="nova-page-shell nova-pan-y"
+        className="nova-page-shell"
+        data-qa="messages-thread-shell"
         style={{
           display: 'flex',
           flexDirection: 'column',
-          gap: 10,
-          paddingBottom: 102,
+          gap: 8,
+          height: 'calc(100dvh - 64px)',
+          overflow: 'hidden',
+          paddingBottom: 0,
           width: '100%',
           maxWidth: '100%',
           minWidth: 0,
-          overflowX: 'hidden',
           boxSizing: 'border-box',
         }}
       >
-        {/* Sticky Conversation Header */}
+        {/* Permanently Pinned Conversation Header */}
         <Glass
           variant="regular"
+          data-qa="messages-pinned-header"
           style={{
-            position: 'sticky',
-            top: 4,
+            flexShrink: 0,
             zIndex: 20,
             borderRadius: 22,
             padding: '10px 12px',
@@ -570,7 +565,22 @@ export function MessagesPage() {
         </Glass>
 
         {/* Chronological Message Stream with Date Pills & Burst Grouping */}
-        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingInline: 2 }}>
+        <div
+          className="nova-pan-y"
+          data-qa="messages-scroll-stream"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            overflowX: 'hidden',
+            display: 'flex',
+            flexDirection: 'column',
+            minWidth: 0,
+            paddingInline: 4,
+            paddingBottom: 8,
+            WebkitOverflowScrolling: 'touch',
+          }}
+        >
           {ordered.map((m, idx) => {
             const prev = idx > 0 ? ordered[idx - 1] : null;
             const next = idx < ordered.length - 1 ? ordered[idx + 1] : null;
@@ -596,17 +606,23 @@ export function MessagesPage() {
             const otpCode = !isOut ? extractOtpCode(cleanBody) : null;
             const msgSim = sims.find((s) => (s.subId ?? s.subscriptionId) === (m.subId ?? m.subscriptionId));
 
-            const bubbleTint = !isOut
-              ? undefined
+            const bubbleBg = !isOut
+              ? 'rgba(26, 31, 42, 0.90)'
               : m.channel === 'nova'
-                ? 'rgba(10, 132, 255, 0.42)'
-                : 'rgba(16, 185, 129, 0.38)';
+                ? 'rgba(10, 132, 255, 0.22)'
+                : 'rgba(16, 185, 129, 0.22)';
 
-            const radiusStyle = !sameNextBurst
-              ? isOut
-                ? '20px 20px 6px 20px'
-                : '20px 20px 20px 6px'
-              : '20px';
+            const bubbleBorder = !isOut
+              ? '1px solid rgba(255, 255, 255, 0.08)'
+              : m.channel === 'nova'
+                ? '1px solid rgba(10, 132, 255, 0.36)'
+                : '1px solid rgba(16, 185, 129, 0.36)';
+
+            const bubbleRadius: Record<string, string | number> = {
+              borderRadius: 18,
+              borderEndEndRadius: !sameNextBurst && isOut ? 8 : 18,
+              borderEndStartRadius: !sameNextBurst && !isOut ? 8 : 18,
+            };
 
             const statusGlyph =
               m.type === 5 ? '!' : m.type === 4 ? '…' : m.status === 0 ? '✓✓' : '✓';
@@ -647,13 +663,13 @@ export function MessagesPage() {
                     maxWidth: '100%',
                   }}
                 >
-                  <Glass
-                    variant="regular"
-                    tint={bubbleTint}
+                  <div
                     style={{
                       maxWidth: '84%',
-                      borderRadius: radiusStyle,
-                      background: !isOut ? 'rgba(32, 37, 48, 0.82)' : undefined,
+                      ...bubbleRadius,
+                      background: bubbleBg,
+                      border: bubbleBorder,
+                      boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)',
                       padding: '9px 13px',
                       display: 'flex',
                       flexDirection: 'column',
@@ -707,13 +723,14 @@ export function MessagesPage() {
                         </span>
                       )}
                     </div>
-                  </Glass>
+                  </div>
 
                   {otpCode && (
                     <div style={{ marginTop: 4 }}>
                       <Button
                         variant="glass"
                         size="sm"
+                        style={{ paddingInline: 14, minWidth: 144 }}
                         icon={<Copy size={13} />}
                         onClick={async () => {
                           try {
@@ -735,36 +752,15 @@ export function MessagesPage() {
           <div ref={chatEndRef} />
         </div>
 
-        {/* Quick Reply Rail */}
+        {/* Dual-SIM Composer Dock (Flex-pinned, no QUICK_REPLIES rail) */}
         <div
-          data-qa-overflow-ok="true"
-          className="nova-scroll-fade"
+          data-qa="messages-composer-dock"
           style={{
-            position: 'fixed',
-            left: 0,
-            right: 0,
-            bottom: keyboardOffset > 0 ? keyboardOffset + 64 : 74,
-            display: 'flex',
-            gap: 6,
-            zIndex: 35,
-          }}
-        >
-          {QUICK_REPLIES.map((qr) => (
-            <Button key={qr} variant="glass" size="sm" onClick={() => setChatInput(qr)}>
-              {qr}
-            </Button>
-          ))}
-        </div>
-
-        {/* Dual-SIM Composer Dock */}
-        <div
-          style={{
-            position: 'fixed',
-            left: 12,
-            right: 12,
-            bottom: keyboardOffset > 0 ? keyboardOffset + 8 : 14,
+            flexShrink: 0,
+            paddingTop: 4,
+            paddingBottom: keyboardOffset > 0 ? keyboardOffset + 6 : 10,
             zIndex: 40,
-            maxWidth: 'calc(100vw - 24px)',
+            width: '100%',
             boxSizing: 'border-box',
           }}
         >

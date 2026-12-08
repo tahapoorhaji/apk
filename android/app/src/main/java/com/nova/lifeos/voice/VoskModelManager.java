@@ -2,6 +2,7 @@ package com.nova.lifeos.voice;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -183,7 +184,9 @@ public final class VoskModelManager {
                     return;
                 }
 
-                long totalBytes = conn.getContentLengthLong();
+                long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                    ? conn.getContentLengthLong()
+                    : conn.getContentLength();
                 long downloaded = 0;
                 int lastPercent = -1;
 
@@ -326,7 +329,9 @@ public final class VoskModelManager {
                     throw new IllegalStateException("HTTP " + code + " برای " + url.getHost());
                 }
 
-                long totalBytes = conn.getContentLengthLong();
+                long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                    ? conn.getContentLengthLong()
+                    : conn.getContentLength();
                 long downloaded = 0;
                 try (InputStream in = new BufferedInputStream(conn.getInputStream());
                      FileOutputStream out = new FileOutputStream(dest)) {

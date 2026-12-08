@@ -169,6 +169,7 @@ public class NovaAccessibilityService extends AccessibilityService {
     }
 
     public static boolean scrollScreen(boolean down) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false;
         NovaAccessibilityService svc = instance;
         if (svc == null) return false;
         DisplayMetrics dm = svc.getResources().getDisplayMetrics();

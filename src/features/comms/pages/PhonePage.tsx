@@ -236,6 +236,29 @@ export function PhonePage() {
   const dialFontSize =
     dialNumber.length > 14 ? '1.45rem' : dialNumber.length > 10 ? '1.85rem' : '2.25rem';
 
+  const holdTimerRef = useRef<number | null>(null);
+  const holdFiredRef = useRef(false);
+
+  const cancelHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
+  const copyDialNumber = async () => {
+    if (!dialNumber.trim()) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(dialNumber);
+      }
+    } catch {
+      // Ignore clipboard sandbox restrictions
+    }
+    hapticService.trigger('light');
+    toast.success('کپی شد');
+  };
+
   return (
     <div className="nova-page-shell nova-pan-y" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <NovaSegmentedControl
@@ -264,6 +287,10 @@ export function PhonePage() {
         >
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, paddingTop: 6 }}>
             <div
+              data-qa="phone-dial-display"
+              onClick={() => {
+                if (dialNumber.trim()) void copyDialNumber();
+              }}
               style={{
                 minHeight: 48,
                 display: 'flex',
@@ -278,6 +305,7 @@ export function PhonePage() {
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
+                cursor: dialNumber.trim() ? 'pointer' : 'default',
               }}
             >
               {dialNumber || ' '}
@@ -316,7 +344,27 @@ export function PhonePage() {
                 aria-label={k.digit}
                 whileTap={{ scale: 0.88 }}
                 transition={{ type: 'spring', stiffness: 520, damping: 24, mass: 0.6 }}
+                onPointerDown={
+                  k.digit === '0'
+                    ? () => {
+                        holdFiredRef.current = false;
+                        cancelHoldTimer();
+                        holdTimerRef.current = window.setTimeout(() => {
+                          holdFiredRef.current = true;
+                          hapticService.trigger('medium');
+                          setDialNumber((prev) => (prev + '+').slice(0, 20));
+                        }, 500);
+                      }
+                    : undefined
+                }
+                onPointerUp={k.digit === '0' ? cancelHoldTimer : undefined}
+                onPointerLeave={k.digit === '0' ? cancelHoldTimer : undefined}
+                onPointerCancel={k.digit === '0' ? cancelHoldTimer : undefined}
                 onClick={() => {
+                  if (k.digit === '0' && holdFiredRef.current) {
+                    holdFiredRef.current = false;
+                    return;
+                  }
                   hapticService.trigger('selection');
                   setDialNumber((prev) => (prev + k.digit).slice(0, 20));
                 }}
@@ -395,7 +443,22 @@ export function PhonePage() {
               </motion.button>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              onPointerDown={() => {
+                if (!dialNumber) return;
+                holdFiredRef.current = false;
+                cancelHoldTimer();
+                holdTimerRef.current = window.setTimeout(() => {
+                  holdFiredRef.current = true;
+                  hapticService.trigger('medium');
+                  setDialNumber('');
+                }, 800);
+              }}
+              onPointerUp={cancelHoldTimer}
+              onPointerLeave={cancelHoldTimer}
+              onPointerCancel={cancelHoldTimer}
+            >
               <Button
                 variant="glass"
                 size="lg"
@@ -404,6 +467,10 @@ export function PhonePage() {
                 aria-label="پاک کردن رقم"
                 disabled={!dialNumber}
                 onClick={() => {
+                  if (holdFiredRef.current) {
+                    holdFiredRef.current = false;
+                    return;
+                  }
                   hapticService.trigger('selection');
                   setDialNumber((prev) => prev.slice(0, -1));
                 }}

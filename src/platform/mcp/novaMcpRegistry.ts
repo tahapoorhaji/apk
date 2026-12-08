@@ -1,6 +1,8 @@
 import { novaNative, type RingerModeType } from '../android/novaNative';
 import { getUserSettings, updateUserSettings } from '../settings/userSettings';
 import { memoryRoutineStore } from '../../data/repositories/MemoryRoutineStore';
+import type { Task } from '../../domain/entities/Task';
+import { planOverdueReschedule } from '../planning/adaptiveScheduler';
 
 export type McpToolResult = {
   reply: string;
@@ -267,4 +269,115 @@ export async function executeRoutineTool(
     else if (act === 'FOCUS_25') onStartFocus(25);
   }
   return { reply: `${routine.label} اجرا شد!` };
+}
+
+export function extractOtpFromSmsText(body: string): string | null {
+  if (!/(کد|رمز|تایید|تأیید|otp|code|verification|پویا)/i.test(body)) return null;
+  const normalized = body
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  const m = normalized.match(/\b(\d{4,8})\b/);
+  return m ? m[1] : null;
+}
+
+export async function fetchRecentSmsList(
+  threadLimit = 15
+): Promise<Array<{ address: string; body: string; date: number; read?: boolean }>> {
+  if (novaNative.isAvailable()) {
+    const threads = await novaNative.getSmsThreads(threadLimit, 0);
+    const allMsgs = await Promise.all(
+      threads.slice(0, 12).map(async (t) => {
+        const msgs = await novaNative.getThreadMessages(t.threadId, 0, 15);
+        return msgs.map((m) => ({
+          address: m.address || t.address,
+          body: m.body,
+          date: m.date,
+          read: m.type !== 1 ? true : !t.unread,
+        }));
+      })
+    );
+    return allMsgs.flat().sort((a, b) => b.date - a.date);
+  }
+  try {
+    const rawMap = window.localStorage.getItem('nova_mock_sms_messages_v1');
+    if (!rawMap) return [];
+    const map = JSON.parse(rawMap) as Record<string, Array<{ address: string; body: string; date: number; type?: number }>>;
+    const rawThreads = window.localStorage.getItem('nova_mock_sms_threads_v1');
+    const threadUnread = new Map<string, boolean>();
+    if (rawThreads) {
+      const threads = JSON.parse(rawThreads) as Array<{ threadId: string; unread?: boolean }>;
+      for (const t of threads) threadUnread.set(t.threadId, Boolean(t.unread));
+    }
+    return Object.entries(map)
+      .flatMap(([tid, list]) =>
+        list.map((m) => ({
+          address: m.address,
+          body: m.body,
+          date: m.date,
+          read: m.type !== 1 ? true : !threadUnread.get(tid),
+        }))
+      )
+      .sort((a, b) => b.date - a.date);
+  } catch {
+    return [];
+  }
+}
+
+export async function executeReadUnreadSmsTool(): Promise<McpToolResult & { count: number }> {
+  const list = await fetchRecentSmsList();
+  const unread = list.filter((m) => m.read === false || !m.read).slice(0, 4);
+  if (unread.length === 0) {
+    return { count: 0, reply: 'در حال حاضر پیامک جدیدی در صندوق پیامک نیست.' };
+  }
+  const summary = unread
+    .map((m) => `از ${m.address}: ${m.body.slice(0, 52).replace(/\s+/g, ' ')}`)
+    .join(' | ');
+  return {
+    count: unread.length,
+    reply: `${unread.length} پیامک اخیر: ${summary}`,
+  };
+}
+
+export async function executeLatestOtpTool(): Promise<McpToolResult & { code?: string }> {
+  const list = await fetchRecentSmsList();
+  for (const m of list) {
+    const code = extractOtpFromSmsText(m.body);
+    if (code) {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(code);
+        }
+      } catch {
+        // Ignore clipboard errors in background context
+      }
+      return {
+        code,
+        reply: `آخرین کد تایید (${m.address}): ${code} — کپی شد.`,
+      };
+    }
+  }
+  return { reply: 'کد تایید فعالی در پیامک‌های اخیر پیدا نشد.' };
+}
+
+export function executePlanOverdueRescheduleTool(tasks: Task[]): {
+  updates: Array<{ task: Task; newScheduledAt: string }>;
+  reply: string;
+} {
+  const updates = planOverdueReschedule(tasks);
+  if (updates.length === 0) {
+    return { updates: [], reply: 'هیچ کار عقب‌افتاده زمان‌بندی‌شده‌ای نداری.' };
+  }
+  const preview = updates
+    .slice(0, 3)
+    .map((u) => {
+      const d = new Date(u.newScheduledAt);
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      return `«${u.task.title}» ← ساعت ${hh}:${mm}`;
+    })
+    .join('، ');
+  return {
+    updates,
+    reply: `برای ${updates.length} کار عقب‌افتاده زمان پیشنهادی آماده شد: ${preview}`,
+  };
 }

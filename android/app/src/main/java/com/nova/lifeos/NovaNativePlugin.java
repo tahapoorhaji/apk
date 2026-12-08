@@ -816,7 +816,9 @@ public class NovaNativePlugin extends Plugin {
         if (sendDirect && targetNumber != null && !targetNumber.isEmpty() && body != null && !body.isEmpty()
             && ContextCompat.checkSelfPermission(getContext(), Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
             try {
-                SmsManager smsManager = getContext().getSystemService(SmsManager.class);
+                SmsManager smsManager = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? getContext().getSystemService(SmsManager.class)
+                    : null;
                 if (smsManager == null) smsManager = SmsManager.getDefault();
                 ArrayList<String> parts = smsManager.divideMessage(body);
                 if (parts.size() > 1) {
@@ -1584,6 +1586,10 @@ public class NovaNativePlugin extends Plugin {
                 call.reject("چراغ قوه روی این دستگاه پیدا نشد");
                 return;
             }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                call.reject("تغییر وضعیت چراغ قوه نیازمند اندروید ۶ یا بالاتر است");
+                return;
+            }
             Boolean explicitState = call.getBoolean("enabled");
             boolean nextState = explicitState != null ? explicitState : !torchEnabled;
             camManager.setTorchMode(targetCameraId, nextState);
@@ -1714,7 +1720,7 @@ public class NovaNativePlugin extends Plugin {
             cursor.close();
         }
 
-        list.sort((a, b) -> Double.compare(b.score, a.score));
+        java.util.Collections.sort(list, (a, b) -> Double.compare(b.score, a.score));
         if (list.size() > limit) {
             return list.subList(0, limit);
         }

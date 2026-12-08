@@ -124,7 +124,8 @@ public final class SmsRepository {
                 if (threadId < 0) continue;
                 boolean read = idxRead < 0 || cursor.getInt(idxRead) == 1;
                 if (!read) {
-                    unreadCountMap.put(threadId, unreadCountMap.getOrDefault(threadId, 0) + 1);
+                    Integer prevUnread = unreadCountMap.get(threadId);
+                    unreadCountMap.put(threadId, (prevUnread != null ? prevUnread : 0) + 1);
                 }
                 if (map.containsKey(threadId)) continue;
                 if (skipped < offset) {
@@ -145,7 +146,8 @@ public final class SmsRepository {
                 item.put("snippet", body != null ? body : "");
                 item.put("date", date);
                 item.put("unread", !read);
-                item.put("unreadCount", unreadCountMap.getOrDefault(threadId, !read ? 1 : 0));
+                Integer unreadCount = unreadCountMap.get(threadId);
+                item.put("unreadCount", unreadCount != null ? unreadCount : (!read ? 1 : 0));
                 item.put("subId", subId);
                 item.put("subscriptionId", subId);
                 item.put("channel", "sms");
@@ -243,9 +245,14 @@ public final class SmsRepository {
 
         if (canSendDirect) {
             try {
-                SmsManager smsManager = (subscriptionId > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
-                    ? context.getSystemService(SmsManager.class).createForSubscriptionId(subscriptionId)
-                    : SmsManager.getDefault();
+                SmsManager smsManager;
+                if (subscriptionId > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    smsManager = context.getSystemService(SmsManager.class).createForSubscriptionId(subscriptionId);
+                } else if (subscriptionId > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                    smsManager = SmsManager.getSmsManagerForSubscriptionId(subscriptionId);
+                } else {
+                    smsManager = SmsManager.getDefault();
+                }
 
                 ArrayList<String> parts = smsManager.divideMessage(body);
                 if (parts.size() > 1) {

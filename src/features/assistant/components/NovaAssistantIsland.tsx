@@ -39,7 +39,10 @@ import {
   executeClipboardTool,
   executeConnectivityTool,
   executeGlobalAccessibilityTool,
+  executeLatestOtpTool,
   executeNotificationsTool,
+  executePlanOverdueRescheduleTool,
+  executeReadUnreadSmsTool,
   executeRecallMemoryTool,
   executeRingerTool,
   executeRoutineTool,
@@ -48,6 +51,7 @@ import {
   executeSosAlertTool,
   executeSosCallTool,
 } from '../../../platform/mcp/novaMcpRegistry';
+import type { Task } from '../../../domain/entities/Task';
 import { runNovaAgentBrain } from '../../../platform/ai/novaBrain';
 import { formatJalaliDate, formatLocalTime, nowUtcIso } from '../../../core/utils/date';
 import { soundEngine } from '../../../platform/audio/soundEngine';
@@ -88,6 +92,7 @@ export function NovaAssistantIsland({
     gamification,
     islandMessage,
     createTask,
+    updateTask,
     completeTask,
     deleteTask,
     setTaskBlocked,
@@ -113,6 +118,8 @@ export function NovaAssistantIsland({
   const [richCard, setRichCard] = useState<LiveRichResult | null>(null);
   const [agentSteps, setAgentSteps] = useState<string[]>([]);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
+  const [assistantActionPill, setAssistantActionPill] = useState<{ label: string; onClick: () => void } | null>(null);
+  const [overdueProposals, setOverdueProposals] = useState<Array<{ task: Task; newScheduledAt: string }> | null>(null);
   const [manualInput, setManualInput] = useState('');
   const [mediaStatus, setMediaStatus] = useState<MediaStatus>({ active: false });
   const [musicExpanded, setMusicExpanded] = useState(false);
@@ -256,6 +263,8 @@ export function NovaAssistantIsland({
     setRichCard(null);
     setAgentSteps([]);
     setPendingConfirm(null);
+    setAssistantActionPill(null);
+    setOverdueProposals(null);
     setPhase('thinking');
     const contextFollowUp = resolveContextualFollowUp(spokenText, getValidLastActionContext());
     const intent = contextFollowUp ?? parsePersianCommand(spokenText);
@@ -315,11 +324,22 @@ export function NovaAssistantIsland({
           priority: intent.priority,
           scheduledAt: intent.scheduledAt,
         });
-        if (intent.ambiguousTime) {
+        if (intent.durationMinutes && intent.durationMinutes > 0) {
+          respond(`باشه، «${intent.title}» رو برای بازه ${intent.durationMinutes} دقیقه‌ای ثبت کردم.`);
+        } else if (intent.ambiguousTime) {
           respond(`باشه، «${intent.title}» رو برای ساعت ۹ صبح ثبت کردم. اگه ساعت دیگه‌ای مدنظرته بگو.`);
         } else {
           respond(`باشه، «${intent.title}» رو برات ثبت کردم.`);
         }
+        break;
+      }
+
+      case 'RESCHEDULE_OVERDUE': {
+        const res = executePlanOverdueRescheduleTool(tasks);
+        if (res.updates.length > 0) {
+          setOverdueProposals(res.updates);
+        }
+        respond(res.reply);
         break;
       }
 
@@ -408,7 +428,16 @@ export function NovaAssistantIsland({
       }
 
       case 'CALCULATE': {
-        respond(`جوابش میشه ${intent.result}.`);
+        if (intent.openCalculatorHint) {
+          setAssistantActionPill({
+            label: 'باز کردن در ماشین‌حساب',
+            onClick: () => {
+              setActivePage('CALCULATOR');
+              onClose();
+            },
+          });
+        }
+        respond(intent.detailText ?? `جوابش میشه ${intent.result.toLocaleString('fa-IR')}.`);
         break;
       }
 
@@ -807,12 +836,68 @@ export function NovaAssistantIsland({
       case 'FINANCE_LOG': {
         const fin = useFinanceStore.getState();
         await fin.addManualTransaction({
-          direction: 'debit',
+          direction: intent.direction,
           category: intent.category,
           amountRial: intent.amountRial,
           note: intent.note,
         });
-        respond(`هزینه ${formatMoneyRial(intent.amountRial, fin.displayCurrency)} ثبت شد.`);
+        const latestTx = useFinanceStore.getState().transactions[0];
+        setAssistantActionPill(
+          latestTx
+            ? {
+                label: 'لغو این تراکنش / باز کردن مالی',
+                onClick: () => {
+                  useFinanceStore.getState().deleteTransaction(latestTx.id);
+                  setActivePage('FINANCE');
+                  onClose();
+                },
+              }
+            : {
+                label: 'باز کردن بخش مالی',
+                onClick: () => {
+                  setActivePage('FINANCE');
+                  onClose();
+                },
+              }
+        );
+        respond(
+          `${intent.direction === 'credit' ? 'درآمد' : 'هزینه'} ${formatMoneyRial(intent.amountRial, fin.displayCurrency)} ثبت شد.`
+        );
+        break;
+      }
+
+      case 'FINANCE_OPEN_SMS_REVIEW': {
+        setActivePage('FINANCE');
+        respond('رفتیم بخش مالی — می‌تونی از «بررسی پیامک بانکی» پیامک‌ها رو مرحله‌ای تایید کنی.');
+        window.setTimeout(onClose, 700);
+        break;
+      }
+
+      case 'FINANCE_SPLIT': {
+        const fin = useFinanceStore.getState();
+        const perPersonRial = Math.round(intent.totalRial / Math.max(2, intent.peopleCount));
+        setAssistantActionPill({
+          label: 'باز کردن گروه‌ها در مالی',
+          onClick: () => {
+            setActivePage('FINANCE');
+            onClose();
+          },
+        });
+        respond(
+          `سهم هر نفر از ${formatMoneyRial(intent.totalRial, fin.displayCurrency)} بین ${intent.peopleCount} نفر می‌شود ${formatMoneyRial(perPersonRial, fin.displayCurrency)}.`
+        );
+        break;
+      }
+
+      case 'READ_UNREAD_SMS': {
+        const res = await executeReadUnreadSmsTool();
+        respond(res.reply);
+        break;
+      }
+
+      case 'READ_LATEST_OTP': {
+        const res = await executeLatestOtpTool();
+        respond(res.reply);
         break;
       }
 
@@ -1279,6 +1364,49 @@ export function NovaAssistantIsland({
                           }}
                         >
                           لغو
+                        </Button>
+                      </div>
+                    </div>
+                  </SquircleCard>
+                )}
+
+                {assistantActionPill && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Button variant="filled" size="sm" onClick={assistantActionPill.onClick}>
+                      {assistantActionPill.label}
+                    </Button>
+                  </div>
+                )}
+
+                {overdueProposals && overdueProposals.length > 0 && (
+                  <SquircleCard gold style={{ padding: 12 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <strong style={{ fontSize: '0.84rem' }}>زمان‌بندی مجدد {overdueProposals.length} کار عقب‌افتاده</strong>
+                      {overdueProposals.slice(0, 3).map((u) => {
+                        const d = new Date(u.newScheduledAt);
+                        return (
+                          <span key={u.task.id} style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                            «{u.task.title}» ← ساعت {String(d.getHours()).padStart(2, '0')}:{String(d.getMinutes()).padStart(2, '0')}
+                          </span>
+                        );
+                      })}
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <Button
+                          variant="filled"
+                          tint="#10B981"
+                          size="sm"
+                          onClick={async () => {
+                            for (const u of overdueProposals) {
+                              await updateTask({ id: u.task.id, scheduledAt: u.newScheduledAt });
+                            }
+                            setOverdueProposals(null);
+                            respond('تمام کارهای عقب‌افتاده زمان‌بندی مجدد شدند.');
+                          }}
+                        >
+                          اعمال زمان‌بندی جدید
+                        </Button>
+                        <Button variant="glass" size="sm" onClick={() => setOverdueProposals(null)}>
+                          انصراف
                         </Button>
                       </div>
                     </div>

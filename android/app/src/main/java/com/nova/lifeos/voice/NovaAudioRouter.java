@@ -51,16 +51,21 @@ public final class NovaAudioRouter {
 
         // Android 11 و پایین‌تر: بررسی دستگاه‌های خروجی/ورودی متصل و فعال‌سازی SCO
         try {
-            AudioDeviceInfo[] outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
             boolean hasBt = false;
             boolean hasWired = false;
-            for (AudioDeviceInfo dev : outputs) {
-                int type = dev.getType();
-                if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
-                    hasBt = true;
-                } else if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET || type == AudioDeviceInfo.TYPE_USB_HEADSET) {
-                    hasWired = true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                AudioDeviceInfo[] outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+                for (AudioDeviceInfo dev : outputs) {
+                    int type = dev.getType();
+                    if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                        hasBt = true;
+                    } else if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET || type == AudioDeviceInfo.TYPE_USB_HEADSET) {
+                        hasWired = true;
+                    }
                 }
+            } else {
+                hasBt = audioManager.isBluetoothScoAvailableOffCall();
+                hasWired = audioManager.isWiredHeadsetOn();
             }
             if (hasBt) {
                 audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);

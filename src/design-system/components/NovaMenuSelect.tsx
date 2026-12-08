@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Menu } from 'glisse';
 import { Check, ChevronDown } from 'lucide-react';
 import { hapticService } from '../../platform/haptics/hapticService';
@@ -17,7 +17,12 @@ interface NovaMenuSelectProps {
 }
 
 /**
- * Liquid Glass dropdown selector using Glisse <Menu> instead of native Android <select>.
+ * Liquid Glass dropdown selector using Glisse <Menu> with viewport-safe align calculation.
+ * In Glisse Menu (styles.css + index.js):
+ *   RTL: align="start" -> data-held="end" (right: 0, expands LEFTWARD to r.right - 200)
+ *        align="end"   -> data-held="start" (left: 0, expands RIGHTWARD to r.left + 200)
+ *   LTR: align="start" -> data-held="start" (expands RIGHTWARD)
+ *        align="end"   -> data-held="end" (expands LEFTWARD)
  */
 export function NovaMenuSelect({
   items,
@@ -25,11 +30,40 @@ export function NovaMenuSelect({
   onValueChange,
   'aria-label': ariaLabel,
 }: NovaMenuSelectProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [menuAlign, setMenuAlign] = useState<'start' | 'end'>('end');
   const active = items.find((i) => i.value === value) ?? items[0];
+
+  const computeSafeAlign = () => {
+    const host = hostRef.current;
+    if (!host || typeof window === 'undefined') return;
+    const triggerEl = (host.querySelector('.lg-menu') as HTMLElement | null) ?? host;
+    const r = triggerEl.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const isRtl = window.getComputedStyle(host).direction === 'rtl';
+    const MENU_W = 204;
+
+    const canExpandLeft = r.right >= MENU_W;
+    const canExpandRight = r.left + MENU_W <= vw - 2;
+
+    // Pick whichever physical direction keeps [left >= 2, right <= vw - 2]
+    const wantExpandRight = canExpandRight && (!canExpandLeft || r.left < 204);
+    if (isRtl) {
+      setMenuAlign(wantExpandRight ? 'end' : 'start');
+    } else {
+      setMenuAlign(wantExpandRight ? 'start' : 'end');
+    }
+  };
+
+  useLayoutEffect(() => {
+    computeSafeAlign();
+  }, [value, items.length]);
 
   return (
     <div
+      ref={hostRef}
       className="nova-stack-owner"
+      onPointerDownCapture={computeSafeAlign}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -49,7 +83,7 @@ export function NovaMenuSelect({
       </div>
       <Menu
         aria-label={ariaLabel}
-        align="end"
+        align={menuAlign}
         icon={<ChevronDown size={16} strokeWidth={1.5} />}
         items={items.map((opt) => ({
           label: opt.label,

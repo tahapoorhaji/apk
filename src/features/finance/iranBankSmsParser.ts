@@ -13,7 +13,22 @@ export type BankCode =
 
 export type TransactionDirection = 'debit' | 'credit';
 export type TransactionKind = 'purchase' | 'p2p' | 'paya' | 'satna' | 'atm' | 'salary' | 'other';
-export type FinanceCategoryId = 'food' | 'transport' | 'shopping' | 'bills' | 'installment' | 'income' | 'other';
+export type FinanceCategoryId =
+  | 'food'
+  | 'cafe'
+  | 'grocery'
+  | 'transport'
+  | 'shopping'
+  | 'bills'
+  | 'housing'
+  | 'health'
+  | 'education'
+  | 'entertainment'
+  | 'travel'
+  | 'installment'
+  | 'gift'
+  | 'income'
+  | 'other';
 
 export interface ParsedBankSms {
   bankCode: BankCode;
@@ -172,17 +187,25 @@ export async function parseIranianBankSms(
   const category: FinanceCategoryId =
     direction === 'credit'
       ? 'income'
-      : /(کافه|رستوران|غذا|اسنپ‌فود|سوپر)/.test(text)
-        ? 'food'
-        : /(اسنپ|تپسی|بنزین|مترو|بلیت)/.test(text)
-          ? 'transport'
-          : /(قسط|وام|اسنپ‌پی|دیجی‌پی)/.test(text)
-            ? 'installment'
-            : /(قبض|شارژ|اینترنت|برق|گاز|آب)/.test(text)
-              ? 'bills'
-              : kind === 'purchase'
-                ? 'shopping'
-                : 'other';
+      : /(کافه|قهوه|بستنی)/.test(text)
+        ? 'cafe'
+        : /(سوپر|هایپر|نانوایی|افق کوروش|رفاه|شهروند)/.test(text)
+          ? 'grocery'
+          : /(رستوران|غذا|اسنپ‌فود|اسنپ فود|فست‌فود|پیتزا)/.test(text)
+            ? 'food'
+            : /(اسنپ|تپسی|بنزین|مترو|بلیت|تاکسی)/.test(text)
+              ? 'transport'
+              : /(قسط|وام|اسنپ‌پی|اسنپ پی|دیجی‌پی|دیجی پی|تارا)/.test(text)
+                ? 'installment'
+                : /(اجاره|رهن|شارژ ساختمان|مسکن)/.test(text)
+                  ? 'housing'
+                  : /(دارو|داروخانه|دکتر|درمان|کلینیک|بیمارستان)/.test(text)
+                    ? 'health'
+                    : /(قبض|شارژ|اینترنت|برق|گاز|آب|مخابرات)/.test(text)
+                      ? 'bills'
+                      : kind === 'purchase'
+                        ? 'shopping'
+                        : 'other';
 
   const cardMatch = /(?:کارت|شماره کارت|حساب)?\s*(?:\*{2,4}|x{2,4})?(\d{4})\b/.exec(text);
   const cardLast4 = cardMatch ? cardMatch[1] : '0000';
