@@ -108,6 +108,7 @@ export function CapabilitiesPage({ onTestCommand }: CapabilitiesPageProps) {
               size="sm"
               loading={scanning}
               icon={<RefreshCw size={13} strokeWidth={1.5} />}
+              style={{ flexShrink: 0 }}
               onClick={() => void runScan(true)}
             >
               اسکن

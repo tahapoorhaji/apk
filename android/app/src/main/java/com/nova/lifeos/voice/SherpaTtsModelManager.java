@@ -157,11 +157,11 @@ public final class SherpaTtsModelManager {
 
     public static void downloadAndInstall(Context context, String voice, DownloadCallback callback) {
         final String id = normalizeVoiceId(voice);
-        final String downloadUrl = VOICE_GYRO.equals(id)
-            ? GYRO_URL
+        final String[] mirrorUrls = VOICE_GYRO.equals(id)
+            ? new String[]{ GYRO_URL }
             : VOICE_GANJI.equals(id)
-                ? GANJI_URL
-                : AMIR_URL;
+                ? new String[]{ GANJI_URL }
+                : new String[]{ AMIR_URL };
 
         new Thread(() -> {
             File ttsRoot = getTtsRoot(context);
@@ -171,43 +171,23 @@ public final class SherpaTtsModelManager {
             File tempExtract = new File(ttsRoot, id + "-tmp");
             File targetDir = new File(ttsRoot, id);
 
-            HttpURLConnection conn = null;
             try {
                 callback.onProgress(0, 0, 0, "connecting");
-                URL url = new URL(downloadUrl);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(30000);
-                conn.setInstanceFollowRedirects(true);
-                conn.connect();
-
-                if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                    callback.onComplete(false, "خطا در اتصال به سرور دانلود صدا (" + conn.getResponseCode() + ")");
-                    return;
-                }
-
-                long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
-                    ? conn.getContentLengthLong()
-                    : conn.getContentLength();
-                long downloaded = 0;
-                int lastPercent = -1;
-
-                try (InputStream in = new BufferedInputStream(conn.getInputStream());
-                     FileOutputStream out = new FileOutputStream(archiveFile)) {
-                    byte[] buffer = new byte[16384];
-                    int read;
-                    while ((read = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, read);
-                        downloaded += read;
-                        int pct = totalBytes > 0 ? (int) ((downloaded * 82) / totalBytes) : 40;
-                        if (pct != lastPercent) {
-                            lastPercent = pct;
-                            callback.onProgress(pct, downloaded, totalBytes, "downloading");
+                final int[] lastPercent = { -1 };
+                long downloaded = VoskModelManager.downloadFileWithMirrors(
+                    mirrorUrls,
+                    archiveFile,
+                    20_000_000L,
+                    (done, total) -> {
+                        int pct = total > 0 ? (int) ((done * 82) / total) : 40;
+                        if (pct != lastPercent[0]) {
+                            lastPercent[0] = pct;
+                            callback.onProgress(pct, done, total, "downloading");
                         }
                     }
-                }
+                );
 
-                callback.onProgress(86, downloaded, totalBytes, "extracting");
+                callback.onProgress(86, downloaded, downloaded, "extracting");
                 deleteRecursive(tempExtract);
                 tempExtract.mkdirs();
 
@@ -258,14 +238,13 @@ public final class SherpaTtsModelManager {
                 }
 
                 setActiveVoiceId(context, id);
-                callback.onProgress(100, downloaded, totalBytes, "ready");
+                callback.onProgress(100, downloaded, downloaded, "ready");
                 callback.onComplete(true, "صدای فارسی آفلاین با موفقیت نصب و فعال شد.");
             } catch (Exception e) {
                 callback.onComplete(false, "خطا در دانلود صدای فارسی: " + e.getMessage());
             } finally {
                 deleteRecursive(tempExtract);
                 archiveFile.delete();
-                if (conn != null) conn.disconnect();
             }
         }).start();
     }

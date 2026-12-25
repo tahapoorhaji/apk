@@ -1,6 +1,6 @@
 ﻿{
-  "appId": "com.nova.lifeos",
-  "appName": "NOVA",
+  "appId": "com.nava.lifeos",
+  "appName": "نوا",
   "webDir": "dist",
   "server": {
     "androidScheme": "https",

@@ -35,7 +35,7 @@ export const UnifiedVoiceOrb: React.FC<UnifiedVoiceOrbProps> = ({
   size = 56,
   onPress,
   disabled = false,
-  ariaLabel = 'دستیار صوتی NOVA',
+  ariaLabel = 'دستیار صوتی نوا',
   className = '',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -59,8 +59,9 @@ export const UnifiedVoiceOrb: React.FC<UnifiedVoiceOrbProps> = ({
 
     let rafId = 0;
     let phase = 0;
+    let visible = true;
 
-    const render = () => {
+    const drawFrame = () => {
       const currentState = stateRef.current;
       const targetRms =
         currentState === 'listening'
@@ -138,13 +139,37 @@ export const UnifiedVoiceOrb: React.FC<UnifiedVoiceOrbProps> = ({
       ctx.beginPath();
       ctx.arc(cx, cy, baseR * 0.72, 0, Math.PI * 2);
       ctx.fill();
-
-      rafId = requestAnimationFrame(render);
     };
 
-    rafId = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(rafId);
-  }, [size]);
+    const render = () => {
+      drawFrame();
+      if (stateRef.current !== 'idle' && visible && document.visibilityState !== 'hidden') {
+        rafId = requestAnimationFrame(render);
+      } else {
+        rafId = 0;
+      }
+    };
+
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver((entries) => {
+        visible = entries[0]?.isIntersecting ?? true;
+        if (visible && stateRef.current !== 'idle' && !rafId) {
+          rafId = requestAnimationFrame(render);
+        }
+      });
+      io.observe(canvas);
+    }
+
+    drawFrame();
+    if (state !== 'idle') {
+      rafId = requestAnimationFrame(render);
+    }
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      io?.disconnect();
+    };
+  }, [size, state]);
 
   const scale =
     state === 'listening'

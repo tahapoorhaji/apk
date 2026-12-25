@@ -116,7 +116,7 @@
             android:name=".AssistActivity"
             android:label="دستیار NOVA"
             android:theme="@style/AppTheme.Translucent"
-            android:taskAffinity="com.nova.lifeos.assist"
+            android:taskAffinity="com.nava.lifeos.assist"
             android:launchMode="singleInstance"
             android:excludeFromRecents="true"
             android:windowSoftInputMode="adjustResize"

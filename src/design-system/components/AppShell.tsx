@@ -50,8 +50,8 @@ export function AppShell({
         style={{
           position: 'sticky',
           top: 0,
-          zIndex: 40,
-          paddingTop: 'calc(var(--safe-top) + 8px)',
+          zIndex: 'var(--z-sticky-header, 20)' as unknown as number,
+          paddingTop: 'calc(max(var(--safe-top), var(--nova-cutout-top, 0px)) + 8px)',
           paddingBottom: 8,
           paddingLeft: 14,
           paddingRight: 14,

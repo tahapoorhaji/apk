@@ -103,6 +103,17 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
         }
     }
 
+    public void warmUpModel() {
+        if (cachedRecognizer != null || !VoskModelManager.isModelInstalled(context, VoskModelManager.MODEL_SHENAVA)) {
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                ensureRecognizer();
+            } catch (Throwable ignored) {}
+        });
+    }
+
     @Override
     public void start(boolean preferOffline, Listener listener) {
         stop();

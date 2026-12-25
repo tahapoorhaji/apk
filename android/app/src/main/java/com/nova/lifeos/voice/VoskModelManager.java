@@ -26,10 +26,17 @@ public final class VoskModelManager {
         "https://alphacephei.com/vosk/models/vosk-model-small-fa-0.5.zip";
     public static final String SHENAVA_MODEL_URL =
         "https://huggingface.co/mah92/sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26/resolve/main/model.int8.onnx";
+    public static final String SHENAVA_MODEL_MIRROR_URL =
+        "https://hf-mirror.com/mah92/sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26/resolve/main/model.int8.onnx";
     public static final String SHENAVA_TOKENS_URL =
         "https://huggingface.co/mah92/sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26/resolve/main/tokens.txt";
-    public static final String SILERO_VAD_URL =
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx";
+    public static final String SHENAVA_TOKENS_MIRROR_URL =
+        "https://hf-mirror.com/mah92/sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26/resolve/main/tokens.txt";
+
+    private static final String[] VOSK_FA_042_MIRRORS = { VOSK_FA_042_URL };
+    private static final String[] VOSK_FA_05_MIRRORS = { VOSK_FA_05_URL };
+    private static final String[] SHENAVA_MODEL_MIRRORS = { SHENAVA_MODEL_URL, SHENAVA_MODEL_MIRROR_URL };
+    private static final String[] SHENAVA_TOKENS_MIRRORS = { SHENAVA_TOKENS_URL, SHENAVA_TOKENS_MIRROR_URL };
 
     private static final String PREFS_NAME = "nova_model_prefs";
     private static final String KEY_ACTIVE_STT = "active_stt_model_id";
@@ -159,7 +166,7 @@ public final class VoskModelManager {
             downloadShenavaBundle(context, callback);
             return;
         }
-        final String downloadUrl = MODEL_FA_05.equals(id) ? VOSK_FA_05_URL : VOSK_FA_042_URL;
+        final String[] mirrorUrls = MODEL_FA_05.equals(id) ? VOSK_FA_05_MIRRORS : VOSK_FA_042_MIRRORS;
 
         new Thread(() -> {
             File sttRoot = getSttRoot(context);
@@ -169,41 +176,22 @@ public final class VoskModelManager {
             File tempExtract = new File(sttRoot, id + "-tmp");
             File targetDir = new File(sttRoot, id);
 
-            HttpURLConnection conn = null;
             try {
                 callback.onProgress(0, 0, 0, "connecting");
-                URL url = new URL(downloadUrl);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(30000);
-                conn.setInstanceFollowRedirects(true);
-                conn.connect();
-
-                if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                    callback.onComplete(false, "خطا در اتصال به سرور دانلود (" + conn.getResponseCode() + ")");
-                    return;
-                }
-
-                long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
-                    ? conn.getContentLengthLong()
-                    : conn.getContentLength();
-                long downloaded = 0;
-                int lastPercent = -1;
-
-                try (InputStream in = new BufferedInputStream(conn.getInputStream());
-                     FileOutputStream out = new FileOutputStream(zipFile)) {
-                    byte[] buffer = new byte[16384];
-                    int read;
-                    while ((read = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, read);
-                        downloaded += read;
-                        int pct = totalBytes > 0 ? (int) ((downloaded * 90) / totalBytes) : 45;
-                        if (pct != lastPercent) {
-                            lastPercent = pct;
-                            callback.onProgress(pct, downloaded, totalBytes, "downloading");
+                final int[] lastPercent = { -1 };
+                long downloaded = downloadFileWithMirrors(
+                    mirrorUrls,
+                    zipFile,
+                    20_000_000L,
+                    (done, total) -> {
+                        int pct = total > 0 ? (int) ((done * 90) / total) : 45;
+                        if (pct != lastPercent[0]) {
+                            lastPercent[0] = pct;
+                            callback.onProgress(pct, done, total, "downloading");
                         }
                     }
-                }
+                );
+                long totalBytes = downloaded;
 
                 callback.onProgress(92, downloaded, totalBytes, "extracting");
                 deleteRecursive(tempExtract);
@@ -255,7 +243,6 @@ public final class VoskModelManager {
             } finally {
                 deleteRecursive(tempExtract);
                 zipFile.delete();
-                if (conn != null) conn.disconnect();
             }
         }).start();
     }
@@ -270,15 +257,12 @@ public final class VoskModelManager {
             File modelFile = new File(targetDir, "model.int8.onnx");
             try {
                 callback.onProgress(2, 0, 0, "connecting");
-                downloadWithRedirects(SHENAVA_TOKENS_URL, tokensFile, null);
+                downloadFileWithMirrors(SHENAVA_TOKENS_MIRRORS, tokensFile, 5_000L, null);
                 callback.onProgress(14, 0, 0, "downloading");
-                downloadWithRedirects(SHENAVA_MODEL_URL, modelFile, (done, total) -> {
+                downloadFileWithMirrors(SHENAVA_MODEL_MIRRORS, modelFile, 10_000_000L, (done, total) -> {
                     int pct = total > 0 ? 14 + (int) ((done * 84) / total) : 55;
                     callback.onProgress(Math.min(98, pct), done, total, "downloading");
                 });
-                if (modelFile.length() < 10_000_000L || tokensFile.length() < 5_000L) {
-                    throw new IllegalStateException("فایل‌های مدل شنوا کوچیک ناقص دانلود شدند.");
-                }
                 setActiveModelId(context, MODEL_SHENAVA);
                 callback.onProgress(100, modelFile.length(), modelFile.length(), "ready");
                 callback.onComplete(true, "مدل شنوا کوچیک INT8 با موفقیت نصب شد.");
@@ -289,21 +273,47 @@ public final class VoskModelManager {
         }).start();
     }
 
-    private interface ByteProgressListener {
+    public interface ByteProgressListener {
         void onBytes(long downloaded, long total);
     }
 
-    private static void downloadWithRedirects(String urlStr, File dest, ByteProgressListener progress) throws Exception {
+    public static long downloadFileWithMirrors(
+            String[] urls,
+            File dest,
+            long minBytes,
+            ByteProgressListener progress
+    ) throws Exception {
+        Exception lastErr = null;
+        for (String url : urls) {
+            try {
+                if (dest.exists()) dest.delete();
+                long bytes = downloadWithRedirects(url, dest, minBytes, progress);
+                if (bytes >= minBytes) return bytes;
+            } catch (Exception e) {
+                lastErr = e;
+                if (dest.exists()) dest.delete();
+            }
+        }
+        String detail = lastErr != null && lastErr.getMessage() != null ? lastErr.getMessage() : "سرور پاسخ نداد";
+        throw new IllegalStateException("خطای شبکه / فیلترشکن را چک کنید (" + detail + ")");
+    }
+
+    private static long downloadWithRedirects(
+            String urlStr,
+            File dest,
+            long minBytes,
+            ByteProgressListener progress
+    ) throws Exception {
         String currentUrl = urlStr;
         HttpURLConnection conn = null;
         try {
-            for (int hop = 0; hop < 8; hop++) {
+            for (int hop = 0; hop < 5; hop++) {
                 URL url = new URL(currentUrl);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(60000);
-                conn.setRequestProperty("User-Agent", "NOVA-OS-Android/1.0");
+                conn.setRequestProperty("User-Agent", "Nava-OS-Android/1.0");
                 conn.connect();
 
                 int code = conn.getResponseCode();
@@ -316,7 +326,7 @@ public final class VoskModelManager {
                     conn.disconnect();
                     conn = null;
                     if (location == null || location.isEmpty()) {
-                        throw new IllegalStateException("Redirect without Location header (HTTP " + code + ")");
+                        throw new IllegalStateException("ریدایرکت بدون آدرس مقصد (HTTP " + code + ")");
                     }
                     currentUrl = new URL(url, location).toString();
                     continue;
@@ -324,6 +334,11 @@ public final class VoskModelManager {
 
                 if (code != HttpURLConnection.HTTP_OK) {
                     throw new IllegalStateException("HTTP " + code + " برای " + url.getHost());
+                }
+
+                String contentType = conn.getContentType();
+                if (contentType != null && contentType.toLowerCase(java.util.Locale.US).startsWith("text/html")) {
+                    throw new IllegalStateException("پاسخ HTML نامعتبر به جای فایل مدل دریافت شد");
                 }
 
                 long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
@@ -340,7 +355,10 @@ public final class VoskModelManager {
                         if (progress != null) progress.onBytes(downloaded, totalBytes);
                     }
                 }
-                return;
+                if (downloaded < minBytes) {
+                    throw new IllegalStateException("فایل ناقص دانلود شد (" + downloaded + " بایت)");
+                }
+                return downloaded;
             }
             throw new IllegalStateException("تعداد ریدایرکت‌ها بیش از حد مجاز بود.");
         } finally {

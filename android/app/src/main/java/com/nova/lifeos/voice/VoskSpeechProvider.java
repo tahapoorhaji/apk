@@ -146,15 +146,6 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
             AcousticEchoCanceler aec = null;
 
             try {
-                synchronized (MODEL_LOCK) {
-                    if (cachedModel == null) {
-                        cachedModel = new Model(modelDir.getAbsolutePath());
-                    }
-                }
-                if (!active || stopRequested || cachedModel == null) return;
-
-                recognizer = new Recognizer(cachedModel, (float) SAMPLE_RATE);
-
                 int minBuf = AudioRecord.getMinBufferSize(
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
@@ -162,6 +153,7 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                 );
                 int bufSize = Math.max(minBuf * 2, 4096);
 
+                // Start AudioRecord IMMEDIATELY (<50ms) before recognizer/model bind so zero words are lost
                 record = NativeVoiceEngine.acquireAudioRecord(bufSize);
                 if (record == null || record.getState() != AudioRecord.STATE_INITIALIZED) {
                     record = createAudioRecord(bufSize);
@@ -197,6 +189,30 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                         mainHandler.postDelayed(endpointWatchdog, 120L);
                     }
                 });
+
+                // Bind Vosk model & Recognizer in parallel while PCM frames are captured cleanly
+                final java.util.concurrent.atomic.AtomicReference<Recognizer> recRef = new java.util.concurrent.atomic.AtomicReference<>(null);
+                final java.util.concurrent.atomic.AtomicReference<Throwable> bindErrRef = new java.util.concurrent.atomic.AtomicReference<>(null);
+                final java.util.concurrent.CountDownLatch bindLatch = new java.util.concurrent.CountDownLatch(1);
+                Thread binder = new Thread(() -> {
+                    try {
+                        synchronized (MODEL_LOCK) {
+                            if (cachedModel == null) {
+                                cachedModel = new Model(modelDir.getAbsolutePath());
+                            }
+                        }
+                        if (active && !stopRequested && cachedModel != null) {
+                            recRef.set(new Recognizer(cachedModel, (float) SAMPLE_RATE));
+                        }
+                    } catch (Throwable t) {
+                        bindErrRef.set(t);
+                    } finally {
+                        bindLatch.countDown();
+                    }
+                }, "nova-vosk-bind");
+                binder.start();
+
+                java.util.ArrayList<short[]> preBindRing = new java.util.ArrayList<>(24);
 
                 short[] buffer = new short[1600]; // 100ms chunks
                 double ambientRmsSum = 0;
@@ -256,6 +272,27 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
                         sustainedVoiceChunks = 0;
                     }
 
+                    if (recognizer == null) {
+                        if (bindErrRef.get() != null) {
+                            throw bindErrRef.get();
+                        }
+                        if (bindLatch.getCount() == 0) {
+                            recognizer = recRef.get();
+                            if (recognizer != null && !preBindRing.isEmpty()) {
+                                for (short[] chunk : preBindRing) {
+                                    recognizer.acceptWaveForm(chunk, chunk.length);
+                                }
+                                preBindRing.clear();
+                            }
+                        } else {
+                            if (preBindRing.size() < 40) {
+                                preBindRing.add(java.util.Arrays.copyOf(buffer, read));
+                            }
+                            continue;
+                        }
+                    }
+                    if (recognizer == null) continue;
+
                     boolean isFinal = recognizer.acceptWaveForm(buffer, read);
                     if (isFinal) {
                         String txt = extractField(recognizer.getResult(), "text");
@@ -285,9 +322,23 @@ public class VoskSpeechProvider implements SpeechRecognitionProvider {
 
                 // Flush final result STRICTLY on this same executor thread (zero JNI race!)
                 if (finalEmitted.isEmpty() && !cancelRequested) {
-                    try {
-                        finalEmitted = extractField(recognizer.getFinalResult(), "text");
-                    } catch (Throwable ignored) {}
+                    if (recognizer == null) {
+                        try {
+                            bindLatch.await(1500L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                            recognizer = recRef.get();
+                            if (recognizer != null && !preBindRing.isEmpty()) {
+                                for (short[] chunk : preBindRing) {
+                                    recognizer.acceptWaveForm(chunk, chunk.length);
+                                }
+                                preBindRing.clear();
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                    if (recognizer != null) {
+                        try {
+                            finalEmitted = extractField(recognizer.getFinalResult(), "text");
+                        } catch (Throwable ignored) {}
+                    }
                     if (finalEmitted.isEmpty()) {
                         finalEmitted = lastPartialText;
                     }

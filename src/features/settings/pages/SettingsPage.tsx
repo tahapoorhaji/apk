@@ -90,6 +90,9 @@ export function SettingsPage({ initialSection = 'voice' }: SettingsPageProps) {
     state?: string;
     provider?: string;
     micStartLatencyMs?: number;
+    tapToFirstPcmMs?: number;
+    permLatencyMs?: number;
+    focusLatencyMs?: number;
     firstPartialLatencyMs?: number;
     finalLatencyMs?: number;
   } | null>(null);
@@ -340,7 +343,7 @@ export function SettingsPage({ initialSection = 'voice' }: SettingsPageProps) {
 
             {voiceDiag && voiceDiag.micStartLatencyMs !== undefined && voiceDiag.micStartLatencyMs >= 0 && (
               <div style={{ fontSize: '0.74rem', direction: 'ltr', color: 'var(--text-muted)' }}>
-                State: {voiceDiag.state} | Provider: {voiceDiag.provider} | MicReady: {voiceDiag.micStartLatencyMs}ms
+                State: {voiceDiag.state} | Provider: {voiceDiag.provider} | Tap-&gt;PCM: {voiceDiag.tapToFirstPcmMs ?? voiceDiag.micStartLatencyMs}ms (Perm: {voiceDiag.permLatencyMs ?? 0}ms · Focus: {voiceDiag.focusLatencyMs ?? 0}ms)
               </div>
             )}
 

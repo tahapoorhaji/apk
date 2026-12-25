@@ -216,6 +216,9 @@ export interface NovaNativePlugin {
     state?: string;
     provider?: string;
     micStartLatencyMs?: number;
+    tapToFirstPcmMs?: number;
+    permLatencyMs?: number;
+    focusLatencyMs?: number;
     firstPartialLatencyMs?: number;
     finalLatencyMs?: number;
     recoveryCount?: number;
@@ -798,6 +801,47 @@ export const novaNative = {
     return () => {
       active = false;
       void handle?.remove();
+    };
+  },
+
+  bindFastSpeechHandlers(handlers: {
+    onPartial: (text: string) => void;
+    onResult: (text: string) => void;
+    onError: (message: string) => void;
+    onState?: (state: SpeechStateEvent['state']) => void;
+    onCaptureStarted?: () => void;
+    onRmsLevel?: (rms: number) => void;
+  }): () => void {
+    const win = window as unknown as {
+      __novaSharedSpeechBound?: boolean;
+      __novaActiveSpeechHandlers?: typeof handlers | null;
+    };
+    win.__novaActiveSpeechHandlers = handlers;
+    if (!win.__novaSharedSpeechBound && isAndroidNative()) {
+      win.__novaSharedSpeechBound = true;
+      void NovaNative.addListener('speechPartial', (e) => {
+        if (e?.text) win.__novaActiveSpeechHandlers?.onPartial(e.text);
+      });
+      void NovaNative.addListener('speechResult', (e) => {
+        if (e?.text) win.__novaActiveSpeechHandlers?.onResult(e.text);
+      });
+      void NovaNative.addListener('speechError', (e) => {
+        win.__novaActiveSpeechHandlers?.onError(e?.message || 'خطا در تشخیص گفتار');
+      });
+      void NovaNative.addListener('speechState', (e) => {
+        if (e?.state) win.__novaActiveSpeechHandlers?.onState?.(e.state);
+      });
+      void NovaNative.addListener('captureStarted', () => {
+        win.__novaActiveSpeechHandlers?.onCaptureStarted?.();
+      });
+      void NovaNative.addListener('speechLevel', (e) => {
+        if (typeof e?.rms === 'number') win.__novaActiveSpeechHandlers?.onRmsLevel?.(e.rms);
+      });
+    }
+    return () => {
+      if (win.__novaActiveSpeechHandlers === handlers) {
+        win.__novaActiveSpeechHandlers = null;
+      }
     };
   },
 

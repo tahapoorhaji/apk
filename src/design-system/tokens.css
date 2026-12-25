@@ -65,6 +65,17 @@
 
   /* Typography */
   --font-sans: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+
+  /* Strict Layer Stacking Scale */
+  --z-content: 1;
+  --z-sticky-header: 20;
+  --z-floating-bar: 30;
+  --z-menu-card: 50;
+  --z-island: 60;
+  --z-drawer: 80;
+  --z-sheet: 90;
+  --z-dialog: 100;
+  --z-toast: 110;
 }
 
 [data-theme='light'] {

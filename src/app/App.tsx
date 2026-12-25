@@ -49,6 +49,14 @@ export function App() {
 
   useEffect(() => {
     void init();
+    if (novaNative.isAvailable()) {
+      const release = novaNative.bindFastSpeechHandlers({
+        onPartial: () => {},
+        onResult: () => {},
+        onError: () => {},
+      });
+      release();
+    }
   }, [init]);
 
   useEffect(() => {

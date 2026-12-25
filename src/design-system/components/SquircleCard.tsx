@@ -59,6 +59,7 @@ export function SquircleCard({
     const el = ref.current;
     if (!el) return;
 
+    let rafId = 0;
     const measure = () => {
       const rect = el.getBoundingClientRect();
       const w = Math.round(rect.width);
@@ -73,20 +74,16 @@ export function SquircleCard({
       const borderSize = entry.borderBoxSize?.[0];
       const w = Math.round(borderSize ? borderSize.inlineSize : entry.contentRect.width);
       const h = Math.round(borderSize ? borderSize.blockSize : entry.contentRect.height);
-      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      });
     });
     ro.observe(el);
-
-    let cancelled = false;
-    if (typeof document !== 'undefined' && document.fonts?.ready) {
-      void document.fonts.ready.then(() => {
-        if (!cancelled) measure();
-      });
-    }
-    window.addEventListener('resize', measure);
+    window.addEventListener('resize', measure, { passive: true });
 
     return () => {
-      cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
       ro.disconnect();
       window.removeEventListener('resize', measure);
     };

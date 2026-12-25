@@ -65,7 +65,7 @@ export function NovaDrawer({ isOpen, activePage, onClose, onNavigate }: NovaDraw
           style={{
             position: 'fixed',
             inset: 0,
-            zIndex: 90,
+            zIndex: 'var(--z-drawer, 80)' as unknown as number,
             background: 'rgba(5, 7, 11, 0.56)',
             display: 'flex',
             justifyContent: 'flex-start',
@@ -113,7 +113,7 @@ export function NovaDrawer({ isOpen, activePage, onClose, onNavigate }: NovaDraw
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Sparkles size={18} strokeWidth={1.5} color="var(--luxury-gold)" />
-                  <span style={{ fontWeight: 800, fontSize: '1rem' }}>نوا · NOVA</span>
+                  <span style={{ fontWeight: 800, fontSize: '1rem' }}>نوا · Nava</span>
                 </div>
                 <Button
                   variant="glass"

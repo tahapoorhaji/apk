@@ -1,8 +1,8 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">NOVA</string>
-    <string name="title_activity_main">NOVA</string>
-    <string name="package_name">com.nova.lifeos</string>
-    <string name="custom_url_scheme">com.nova.lifeos</string>
-    <string name="nova_accessibility_desc">کمک اختیاری برای ارسال خودکار پیام‌های تاییدشده توسط دستیار صوتی NOVA</string>
+    <string name="app_name">نوا</string>
+    <string name="title_activity_main">نوا</string>
+    <string name="package_name">com.nava.lifeos</string>
+    <string name="custom_url_scheme">com.nava.lifeos</string>
+    <string name="nova_accessibility_desc">کمک اختیاری برای ارسال خودکار پیام‌های تاییدشده توسط دستیار صوتی نوا</string>
 </resources>

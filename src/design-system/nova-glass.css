@@ -1,10 +1,56 @@
-/* Glisse Liquid Glass + NOVA 60fps Obsidian Surfaces (Zero legacy backdrop-filter) */
+/* Glisse Liquid Glass + NOVA 60fps Obsidian Surfaces (Zero SVG displacement / Zero scroll backdrop-filter) */
+
+:root,
+html {
+  --lg-filter: none !important;
+  --lg-finish: none !important;
+}
 
 html[data-glisse-refraction='off'] {
   --lg-blur: 0px !important;
   --lg-glass-bend: 0 !important;
   --lg-glass-dispersion: 0 !important;
   --lg-glass-zoom: 1 !important;
+}
+
+/* Pure GPU-composited Liquid Glass surface: ZERO backdrop-filter or SVG filter inside scrolling views */
+.lg-glass,
+.lg-surface,
+.lg-btn,
+.lg-input,
+.lg-field,
+.lg-card,
+.squircle-card {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  filter: none !important;
+}
+
+[data-theme='dark'] .lg-glass:not(.lg-btn),
+[data-theme='dark'] .lg-card {
+  background: rgba(18, 22, 32, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 8px 24px rgba(0, 0, 0, 0.24);
+}
+
+[data-theme='light'] .lg-glass:not(.lg-btn),
+[data-theme='light'] .lg-card {
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
+/* Lightweight blur ONLY on static floating chrome (island / active sheet) */
+.nova-legible-glass,
+.lg-sheet {
+  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: blur(12px) !important;
+}
+
+/* Ensure flex scroll containers never clip or collapse */
+.nova-page-shell,
+.nova-pan-y {
+  min-height: 0;
 }
 
 /* Page & Shell Layout */
@@ -32,12 +78,24 @@ html[data-glisse-refraction='off'] {
 .squircle-card,
 .nova-stack-owner {
   position: relative;
-  z-index: 0;
+  z-index: var(--z-content, 1);
 }
 
 .squircle-card[data-menu-open='true'],
 .nova-stack-owner[data-menu-open='true'] {
-  z-index: 100;
+  z-index: var(--z-menu-card, 50);
+}
+
+.lg-menu-card {
+  z-index: var(--z-menu-card, 50) !important;
+}
+
+.lg-sheet {
+  z-index: var(--z-sheet, 90) !important;
+}
+
+.lg-dialog {
+  z-index: var(--z-dialog, 100) !important;
 }
 
 @supports not (backdrop-filter: blur(1px)) {

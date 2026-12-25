@@ -246,7 +246,7 @@ export function createPersianRecognizer(callbacks: {
   onCaptureStarted?: () => void;
   onRmsLevel?: (rms: number) => void;
 }): PersianRecognizerHandle | null {
-  // 1. مسیر نیتیو اندروید (SpeechRecognizer واقعی بدون محدودیت WebView)
+  // 1. مسیر نیتیو اندروید (ثبت یک‌باره شنونده‌ها + اجرای فوری تک‌فراخوانی برای شروع زیر ۲۰۰ms)
   if (novaNative.isAvailable()) {
     let cleanup: (() => void) | null = null;
     let finished = false;
@@ -266,31 +266,34 @@ export function createPersianRecognizer(callbacks: {
         finished = false;
         cancelled = false;
         cleanup?.();
-        void (async () => {
-          const remove = await novaNative.addSpeechListenersReady({
-            onPartial: (txt) => callbacks.onInterim(txt.trim()),
-            onResult: (txt) => {
+        cleanup = novaNative.bindFastSpeechHandlers({
+          onPartial: (txt) => {
+            if (!cancelled && !finished) callbacks.onInterim(txt.trim());
+          },
+          onResult: (txt) => {
+            if (!cancelled && !finished) {
               callbacks.onFinal(txt.trim());
               finish();
-            },
-            onError: (msg) => {
+            }
+          },
+          onError: (msg) => {
+            if (!cancelled && !finished) {
               callbacks.onError(msg);
               finish();
-            },
-            onState: (state) => {
-              if (state === 'ended') finish();
-            },
-            onCaptureStarted: () => callbacks.onCaptureStarted?.(),
-            onRmsLevel: (rms) => callbacks.onRmsLevel?.(rms),
-          });
-          if (cancelled || finished) {
-            remove();
-            return;
-          }
-          cleanup = remove;
-          const { sttMode } = getUserSettings();
-          await novaNative.startListening({ preferOffline: sttMode === 'vosk', sttMode });
-        })().catch((err: unknown) => {
+            }
+          },
+          onState: (state) => {
+            if (!cancelled && !finished && state === 'ended') finish();
+          },
+          onCaptureStarted: () => {
+            if (!cancelled && !finished) callbacks.onCaptureStarted?.();
+          },
+          onRmsLevel: (rms) => {
+            if (!cancelled && !finished) callbacks.onRmsLevel?.(rms);
+          },
+        });
+        const { sttMode } = getUserSettings();
+        void novaNative.startListening({ preferOffline: sttMode === 'vosk', sttMode }).catch((err: unknown) => {
           const msg = err instanceof Error ? err.message : 'دسترسی میکروفون داده نشده';
           callbacks.onError(msg);
           finish();

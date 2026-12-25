@@ -54,7 +54,7 @@ test.describe('NOVA OS Release 1 QA Gate', () => {
 
       const seg = page.locator('[data-qa="segmented-control"]').first();
       if ((await seg.count()) > 0 && (await seg.isVisible())) {
-        const tabs = seg.locator('.lg-tab');
+        const tabs = seg.locator('.lg-tab-labels:not(.lg-tab-lensed) .lg-tab');
         const tabCount = await tabs.count();
         for (let i = 0; i < tabCount; i++) {
           const tab = tabs.nth(i);

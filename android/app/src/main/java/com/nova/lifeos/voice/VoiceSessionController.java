@@ -12,6 +12,7 @@ import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.NoiseSuppressor;
 import android.os.Build;
+import android.os.SystemClock;
 import android.os.Trace;
 
 import androidx.core.content.ContextCompat;
@@ -55,8 +56,10 @@ public final class VoiceSessionController {
     private volatile TtsProvider activeTtsProvider;
     private volatile long activeTurnId = 0L;
 
-    // Latency & diagnostics timestamps (ns / ms)
+    // Latency & diagnostics timestamps (SystemClock.elapsedRealtime ms)
     private volatile long startRequestedMs = 0L;
+    private volatile long tPermOkMs = 0L;
+    private volatile long tFocusOkMs = 0L;
     private volatile long firstFrameMs = 0L;
     private volatile long firstPartialMs = 0L;
     private volatile long finalResultMs = 0L;
@@ -96,12 +99,14 @@ public final class VoiceSessionController {
     ) {
         Trace.beginSection("nova.voice.start");
         try {
+            long entryMs = SystemClock.elapsedRealtime();
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED) {
                 state = State.ERROR;
                 lastError = "RECORD_AUDIO_DENIED";
                 throw new SecurityException("دسترسی میکروفون داده نشد.");
             }
+            long permMs = SystemClock.elapsedRealtime();
 
             // Sequential cleanup of any prior capture/TTS before opening a new AudioRecord
             stopTtsOnly();
@@ -110,17 +115,21 @@ public final class VoiceSessionController {
             final long sid = sessionSeq.incrementAndGet();
             state = State.INITIALIZING;
             retrying.set(false);
-            startRequestedMs = System.currentTimeMillis();
+            startRequestedMs = entryMs;
+            tPermOkMs = permMs;
             firstFrameMs = 0L;
             firstPartialMs = 0L;
             finalResultMs = 0L;
             lastError = "";
 
             requestAudioFocus();
+            tFocusOkMs = SystemClock.elapsedRealtime();
             if (audioRouter != null) {
-                try {
-                    audioRouter.routeToHandsfreeIfConnected();
-                } catch (Throwable ignored) {}
+                new Thread(() -> {
+                    try {
+                        audioRouter.routeToHandsfreeIfConnected();
+                    } catch (Throwable ignored) {}
+                }, "nova-audio-route").start();
             }
 
             activeSpeechProvider = primary;
@@ -169,7 +178,7 @@ public final class VoiceSessionController {
             public void onPartial(String text) {
                 if (sessionSeq.get() != sid) return;
                 if (firstPartialMs == 0L) {
-                    firstPartialMs = System.currentTimeMillis();
+                    firstPartialMs = SystemClock.elapsedRealtime();
                 }
                 JSObject data = new JSObject();
                 data.put("text", text);
@@ -179,7 +188,7 @@ public final class VoiceSessionController {
             @Override
             public void onResult(String text) {
                 if (sessionSeq.get() != sid) return;
-                finalResultMs = System.currentTimeMillis();
+                finalResultMs = SystemClock.elapsedRealtime();
                 state = State.PROCESSING;
                 JSObject data = new JSObject();
                 data.put("text", text);
@@ -216,7 +225,7 @@ public final class VoiceSessionController {
             @Override
             public void onCaptureStarted(long timestampNs, int sampleRate) {
                 if (sessionSeq.get() != sid) return;
-                firstFrameMs = System.currentTimeMillis();
+                firstFrameMs = SystemClock.elapsedRealtime();
                 state = State.LISTENING;
                 JSObject data = new JSObject();
                 data.put("timestampNs", timestampNs);
@@ -293,9 +302,13 @@ public final class VoiceSessionController {
 
     public JSObject getDiagnostics() {
         JSObject d = new JSObject();
+        long tapToPcm = firstFrameMs > 0 && startRequestedMs > 0 ? Math.max(0L, firstFrameMs - startRequestedMs) : -1;
         d.put("state", state.name());
         d.put("provider", activeProviderName);
-        d.put("micStartLatencyMs", firstFrameMs > 0 && startRequestedMs > 0 ? Math.max(0L, firstFrameMs - startRequestedMs) : -1);
+        d.put("micStartLatencyMs", tapToPcm);
+        d.put("tapToFirstPcmMs", tapToPcm);
+        d.put("permLatencyMs", tPermOkMs > 0 && startRequestedMs > 0 ? Math.max(0L, tPermOkMs - startRequestedMs) : -1);
+        d.put("focusLatencyMs", tFocusOkMs > 0 && tPermOkMs > 0 ? Math.max(0L, tFocusOkMs - tPermOkMs) : -1);
         d.put("firstPartialLatencyMs", firstPartialMs > 0 && startRequestedMs > 0 ? Math.max(0L, firstPartialMs - startRequestedMs) : -1);
         d.put("finalLatencyMs", finalResultMs > 0 && startRequestedMs > 0 ? Math.max(0L, finalResultMs - startRequestedMs) : -1);
         d.put("recoveryCount", recoveryCount);

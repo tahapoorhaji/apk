@@ -1189,7 +1189,7 @@ export function NovaAssistantIsland({
       : phase === 'thinking'
         ? 'در حال پردازش...'
         : phase === 'speaking'
-          ? 'پاسخ NOVA'
+          ? 'پاسخ نوا'
           : phase === 'confirm'
             ? 'نیاز به تأیید'
             : 'آماده';
@@ -1201,7 +1201,7 @@ export function NovaAssistantIsland({
         top: 'calc(max(var(--safe-top), var(--nova-cutout-top, 0px)) + 8px)',
         left: '50%',
         transform: 'translateX(-50%)',
-        zIndex: 85,
+        zIndex: 'var(--z-island, 60)' as unknown as number,
         width: isOpen || (musicIslandEnabled && musicExpanded) ? 'min(94vw, 420px)' : 'auto',
         pointerEvents: isOpen || islandMessage || (musicIslandEnabled && mediaStatus.active) ? 'auto' : 'none',
       }}
