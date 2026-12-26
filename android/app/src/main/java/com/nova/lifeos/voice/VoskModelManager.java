@@ -3,6 +3,7 @@ package com.nova.lifeos.voice;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.SystemClock;
 
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -11,6 +12,8 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -33,21 +36,25 @@ public final class VoskModelManager {
     public static final String SHENAVA_TOKENS_MIRROR_URL =
         "https://hf-mirror.com/mah92/sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26/resolve/main/tokens.txt";
 
-    private static final String[] VOSK_FA_042_MIRRORS = { VOSK_FA_042_URL };
-    private static final String[] VOSK_FA_05_MIRRORS = { VOSK_FA_05_URL };
-    private static final String[] SHENAVA_MODEL_MIRRORS = { SHENAVA_MODEL_URL, SHENAVA_MODEL_MIRROR_URL };
-    private static final String[] SHENAVA_TOKENS_MIRRORS = { SHENAVA_TOKENS_URL, SHENAVA_TOKENS_MIRROR_URL };
-
     private static final String PREFS_NAME = "nova_model_prefs";
     private static final String KEY_ACTIVE_STT = "active_stt_model_id";
+    private static final long PROGRESS_THROTTLE_MS = 150L;
 
     public interface DownloadCallback {
         void onProgress(int percent, long downloadedBytes, long totalBytes, String status);
         void onComplete(boolean success, String message);
     }
 
+    public interface ByteProgressListener {
+        void onBytes(long downloaded, long total);
+    }
+
     private VoskModelManager() {}
 
+    /**
+     * Unified model storage root keeping "nova_models" so previously downloaded models
+     * on existing devices are recognized immediately with zero re-download.
+     */
     public static File getNovaModelsBaseDir(Context context) {
         File ext = context.getExternalFilesDir("nova_models");
         if (ext != null) return ext;
@@ -66,8 +73,7 @@ public final class VoskModelManager {
 
     public static String getActiveModelId(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String saved = prefs.getString(KEY_ACTIVE_STT, MODEL_FA_042);
-        return normalizeModelId(saved);
+        return normalizeModelId(prefs.getString(KEY_ACTIVE_STT, MODEL_FA_042));
     }
 
     public static boolean setActiveModelId(Context context, String modelId) {
@@ -76,15 +82,18 @@ public final class VoskModelManager {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         prefs.edit().putString(KEY_ACTIVE_STT, id).apply();
         VoskSpeechProvider.clearCachedModel();
+        SherpaSttProvider.clearCachedModel();
         return true;
     }
 
     public static File getModelDir(Context context, String modelId) {
         String id = normalizeModelId(modelId);
         File persistentDir = new File(getSttRoot(context), id);
+        if (MODEL_SHENAVA.equals(id)) {
+            return persistentDir;
+        }
         if (hasValidVoskFiles(persistentDir)) return persistentDir;
 
-        // Backward compatibility with legacy v8.0 path
         if (MODEL_FA_042.equals(id)) {
             File legacyExt = context.getExternalFilesDir("models");
             if (legacyExt != null) {
@@ -98,7 +107,13 @@ public final class VoskModelManager {
     }
 
     public static File getVoskModelDir(Context context) {
-        return getModelDir(context, getActiveModelId(context));
+        String active = getActiveModelId(context);
+        if (!MODEL_SHENAVA.equals(active) && isModelInstalled(context, active)) {
+            return getModelDir(context, active);
+        }
+        if (isModelInstalled(context, MODEL_FA_042)) return getModelDir(context, MODEL_FA_042);
+        if (isModelInstalled(context, MODEL_FA_05)) return getModelDir(context, MODEL_FA_05);
+        return new File(getSttRoot(context), MODEL_FA_042);
     }
 
     private static boolean hasValidVoskFiles(File dir) {
@@ -109,8 +124,15 @@ public final class VoskModelManager {
         return amDir.exists() && confDir.exists() && amFiles != null && amFiles.length > 0;
     }
 
+    private static boolean hasValidShenavaFiles(File dir) {
+        return dir != null && dir.exists()
+            && new File(dir, "model.int8.onnx").length() > 10_000_000L
+            && new File(dir, "tokens.txt").length() > 5_000L;
+    }
+
     public static boolean isModelInstalled(Context context) {
         return isModelInstalled(context, getActiveModelId(context))
+            || isModelInstalled(context, MODEL_SHENAVA)
             || isModelInstalled(context, MODEL_FA_042)
             || isModelInstalled(context, MODEL_FA_05);
     }
@@ -119,22 +141,19 @@ public final class VoskModelManager {
         String id = normalizeModelId(modelId);
         File dir = getModelDir(context, id);
         if (MODEL_SHENAVA.equals(id)) {
-            return dir != null && dir.exists()
-                && new File(dir, "model.int8.onnx").length() > 10_000_000L
-                && new File(dir, "tokens.txt").length() > 5_000L;
+            return hasValidShenavaFiles(dir);
         }
         return hasValidVoskFiles(dir);
     }
 
-    public static double getInstalledSizeMb(Context context) {
-        return getInstalledSizeMb(context, getActiveModelId(context));
+    public static long getInstalledBytes(Context context, String modelId) {
+        File dir = getModelDir(context, modelId);
+        if (!dir.exists()) return 0L;
+        return folderSize(dir);
     }
 
-    public static double getInstalledSizeMb(Context context, String modelId) {
-        File dir = getModelDir(context, modelId);
-        if (!dir.exists()) return 0;
-        long bytes = folderSize(dir);
-        return Math.round((bytes / (1024.0 * 1024.0)) * 10.0) / 10.0;
+    public static long getAllSttBytes(Context context) {
+        return folderSize(getSttRoot(context));
     }
 
     public static boolean deleteModels(Context context) {
@@ -143,6 +162,7 @@ public final class VoskModelManager {
         boolean b = legacyExt != null && deleteRecursive(new File(legacyExt, "vosk-fa"));
         boolean c = deleteRecursive(new File(new File(context.getFilesDir(), "models"), "vosk-fa"));
         VoskSpeechProvider.clearCachedModel();
+        SherpaSttProvider.clearCachedModel();
         return a || b || c;
     }
 
@@ -152,143 +172,221 @@ public final class VoskModelManager {
         boolean deleted = deleteRecursive(dir);
         if (id.equals(getActiveModelId(context))) {
             VoskSpeechProvider.clearCachedModel();
+            SherpaSttProvider.clearCachedModel();
         }
         return deleted;
     }
 
-    public static void downloadAndInstall(Context context, DownloadCallback callback) {
-        downloadAndInstall(context, getActiveModelId(context), callback);
-    }
-
-    public static void downloadAndInstall(Context context, String modelId, DownloadCallback callback) {
+    /**
+     * Synchronous install intended for WorkManager background execution.
+     */
+    public static boolean downloadAndInstallSync(
+        Context context,
+        String modelId,
+        String[] primaryMirrors,
+        String[] secondaryMirrors,
+        AtomicBoolean cancelled,
+        DownloadCallback callback
+    ) {
         final String id = normalizeModelId(modelId);
         if (MODEL_SHENAVA.equals(id)) {
-            downloadShenavaBundle(context, callback);
-            return;
+            String[] modelUrls = (primaryMirrors != null && primaryMirrors.length > 0)
+                ? primaryMirrors : new String[]{ SHENAVA_MODEL_URL, SHENAVA_MODEL_MIRROR_URL };
+            String[] tokenUrls = (secondaryMirrors != null && secondaryMirrors.length > 0)
+                ? secondaryMirrors : new String[]{ SHENAVA_TOKENS_URL, SHENAVA_TOKENS_MIRROR_URL };
+            return downloadShenavaBundleSync(context, modelUrls, tokenUrls, cancelled, callback);
         }
-        final String[] mirrorUrls = MODEL_FA_05.equals(id) ? VOSK_FA_05_MIRRORS : VOSK_FA_042_MIRRORS;
 
-        new Thread(() -> {
-            File sttRoot = getSttRoot(context);
-            if (!sttRoot.exists()) sttRoot.mkdirs();
+        final String[] mirrorUrls = (primaryMirrors != null && primaryMirrors.length > 0)
+            ? primaryMirrors
+            : (MODEL_FA_05.equals(id) ? new String[]{ VOSK_FA_05_URL } : new String[]{ VOSK_FA_042_URL });
 
-            File zipFile = new File(sttRoot, id + "-tmp.zip");
-            File tempExtract = new File(sttRoot, id + "-tmp");
-            File targetDir = new File(sttRoot, id);
+        File sttRoot = getSttRoot(context);
+        if (!sttRoot.exists()) sttRoot.mkdirs();
 
-            try {
-                callback.onProgress(0, 0, 0, "connecting");
-                final int[] lastPercent = { -1 };
-                long downloaded = downloadFileWithMirrors(
-                    mirrorUrls,
-                    zipFile,
-                    20_000_000L,
-                    (done, total) -> {
-                        int pct = total > 0 ? (int) ((done * 90) / total) : 45;
-                        if (pct != lastPercent[0]) {
-                            lastPercent[0] = pct;
-                            callback.onProgress(pct, done, total, "downloading");
-                        }
-                    }
-                );
-                long totalBytes = downloaded;
+        File zipFile = new File(sttRoot, id + "-tmp.zip");
+        File tempExtract = new File(sttRoot, id + "-tmp");
+        File targetDir = new File(sttRoot, id);
 
-                callback.onProgress(92, downloaded, totalBytes, "extracting");
-                deleteRecursive(tempExtract);
-                tempExtract.mkdirs();
+        try {
+            if (callback != null) callback.onProgress(0, 0, 0, "connecting");
+            final int[] lastPct = { -1 };
+            final long[] lastEmit = { 0L };
 
-                try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)))) {
-                    ZipEntry entry;
-                    byte[] buffer = new byte[16384];
-                    String canonicalRoot = tempExtract.getCanonicalPath() + File.separator;
-
-                    while ((entry = zis.getNextEntry()) != null) {
-                        File outFile = new File(tempExtract, entry.getName());
-                        if (!outFile.getCanonicalPath().startsWith(canonicalRoot)) {
-                            throw new SecurityException("Zip path traversal blocked");
-                        }
-                        if (entry.isDirectory()) {
-                            outFile.mkdirs();
-                        } else {
-                            File parent = outFile.getParentFile();
-                            if (parent != null && !parent.exists()) parent.mkdirs();
-                            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                                int len;
-                                while ((len = zis.read(buffer)) > 0) {
-                                    fos.write(buffer, 0, len);
-                                }
-                            }
-                        }
-                        zis.closeEntry();
+            long downloaded = downloadFileWithMirrors(
+                mirrorUrls,
+                zipFile,
+                20_000_000L,
+                cancelled,
+                (done, total) -> {
+                    int pct = total > 0 ? (int) ((done * 90) / total) : 45;
+                    long now = SystemClock.elapsedRealtime();
+                    if (pct != lastPct[0] && (now - lastEmit[0] >= PROGRESS_THROTTLE_MS || pct >= 90)) {
+                        lastPct[0] = pct;
+                        lastEmit[0] = now;
+                        if (callback != null) callback.onProgress(pct, done, total, "downloading");
                     }
                 }
+            );
 
-                File sourceRoot = tempExtract;
-                File[] children = tempExtract.listFiles();
-                if (children != null && children.length == 1 && children[0].isDirectory()) {
-                    sourceRoot = children[0];
-                }
+            if (cancelled != null && cancelled.get()) {
+                throw new InterruptedException("دانلود لغو شد.");
+            }
+            if (callback != null) callback.onProgress(92, downloaded, downloaded, "extracting");
 
-                deleteRecursive(targetDir);
-                if (!sourceRoot.renameTo(targetDir)) {
-                    callback.onComplete(false, "خطا در ذخیره‌سازی مدل استخراج‌شده");
-                    return;
-                }
+            deleteRecursive(tempExtract);
+            tempExtract.mkdirs();
+            unzipSafe(zipFile, tempExtract, cancelled);
 
-                setActiveModelId(context, id);
-                callback.onProgress(100, downloaded, totalBytes, "ready");
+            File sourceRoot = tempExtract;
+            File[] children = tempExtract.listFiles();
+            if (children != null && children.length == 1 && children[0].isDirectory()) {
+                sourceRoot = children[0];
+            }
+
+            if (!hasValidVoskFiles(sourceRoot)) {
+                throw new IllegalStateException("فایل‌های مدل ناقص استخراج شدند.");
+            }
+
+            atomicSwapDir(sourceRoot, targetDir);
+            setActiveModelId(context, id);
+            if (callback != null) {
+                callback.onProgress(100, downloaded, downloaded, "ready");
                 callback.onComplete(true, "مدل آفلاین فارسی با موفقیت نصب و فعال شد.");
-            } catch (Exception e) {
-                callback.onComplete(false, "خطا در دانلود مدل آفلاین: " + e.getMessage());
-            } finally {
-                deleteRecursive(tempExtract);
-                zipFile.delete();
             }
-        }).start();
+            return true;
+        } catch (Exception e) {
+            if (callback != null) {
+                callback.onComplete(false, e.getMessage() != null ? e.getMessage() : "خطا در دانلود مدل");
+            }
+            return false;
+        } finally {
+            deleteRecursive(tempExtract);
+            if (zipFile.exists()) zipFile.delete();
+        }
     }
 
-    private static void downloadShenavaBundle(Context context, DownloadCallback callback) {
-        new Thread(() -> {
-            File targetDir = new File(getSttRoot(context), MODEL_SHENAVA);
-            if (!targetDir.exists()) targetDir.mkdirs();
-            File tokensFile = new File(targetDir, "tokens.txt");
-            File oldVadFile = new File(targetDir, "silero_vad.onnx");
-            if (oldVadFile.exists()) oldVadFile.delete();
-            File modelFile = new File(targetDir, "model.int8.onnx");
-            try {
-                callback.onProgress(2, 0, 0, "connecting");
-                downloadFileWithMirrors(SHENAVA_TOKENS_MIRRORS, tokensFile, 5_000L, null);
-                callback.onProgress(14, 0, 0, "downloading");
-                downloadFileWithMirrors(SHENAVA_MODEL_MIRRORS, modelFile, 10_000_000L, (done, total) -> {
-                    int pct = total > 0 ? 14 + (int) ((done * 84) / total) : 55;
-                    callback.onProgress(Math.min(98, pct), done, total, "downloading");
-                });
-                setActiveModelId(context, MODEL_SHENAVA);
-                callback.onProgress(100, modelFile.length(), modelFile.length(), "ready");
-                callback.onComplete(true, "مدل شنوا کوچیک INT8 با موفقیت نصب شد.");
-            } catch (Exception e) {
-                deleteRecursive(targetDir);
-                callback.onComplete(false, "خطا در دانلود مدل شنوا کوچیک: " + e.getMessage());
+    private static boolean downloadShenavaBundleSync(
+        Context context,
+        String[] modelMirrors,
+        String[] tokenMirrors,
+        AtomicBoolean cancelled,
+        DownloadCallback callback
+    ) {
+        File sttRoot = getSttRoot(context);
+        if (!sttRoot.exists()) sttRoot.mkdirs();
+        File stagingDir = new File(sttRoot, MODEL_SHENAVA + "-staging");
+        File targetDir = new File(sttRoot, MODEL_SHENAVA);
+
+        try {
+            deleteRecursive(stagingDir);
+            stagingDir.mkdirs();
+
+            File tokensFile = new File(stagingDir, "tokens.txt");
+            File modelFile = new File(stagingDir, "model.int8.onnx");
+
+            if (callback != null) callback.onProgress(2, 0, 0, "connecting");
+            downloadFileWithMirrors(tokenMirrors, tokensFile, 5_000L, cancelled, null);
+
+            if (callback != null) callback.onProgress(8, 0, 0, "downloading");
+            final int[] lastPct = { 8 };
+            final long[] lastEmit = { 0L };
+
+            long downloaded = downloadFileWithMirrors(
+                modelMirrors,
+                modelFile,
+                10_000_000L,
+                cancelled,
+                (done, total) -> {
+                    int pct = total > 0 ? 8 + (int) ((done * 89) / total) : 50;
+                    long now = SystemClock.elapsedRealtime();
+                    if (pct != lastPct[0] && (now - lastEmit[0] >= PROGRESS_THROTTLE_MS || pct >= 97)) {
+                        lastPct[0] = pct;
+                        lastEmit[0] = now;
+                        if (callback != null) callback.onProgress(Math.min(97, pct), done, total, "downloading");
+                    }
+                }
+            );
+
+            if (!hasValidShenavaFiles(stagingDir)) {
+                throw new IllegalStateException("فایل‌های مدل شنوا ناقص دریافت شدند.");
             }
-        }).start();
+            atomicSwapDir(stagingDir, targetDir);
+            setActiveModelId(context, MODEL_SHENAVA);
+            if (callback != null) {
+                callback.onProgress(100, downloaded, downloaded, "ready");
+                callback.onComplete(true, "مدل شنوا کوچیک با موفقیت نصب و فعال شد.");
+            }
+            return true;
+        } catch (Exception e) {
+            if (callback != null) {
+                callback.onComplete(false, e.getMessage() != null ? e.getMessage() : "خطا در دانلود مدل شنوا");
+            }
+            return false;
+        } finally {
+            deleteRecursive(stagingDir);
+        }
     }
 
-    public interface ByteProgressListener {
-        void onBytes(long downloaded, long total);
+    public static void atomicSwapDir(File stagingDir, File targetDir) {
+        File backupDir = new File(targetDir.getParentFile(), targetDir.getName() + "-bak");
+        deleteRecursive(backupDir);
+        boolean hadOld = targetDir.exists();
+        if (hadOld && !targetDir.renameTo(backupDir)) {
+            throw new IllegalStateException("خطا در آماده‌سازی پوشه مدل");
+        }
+        if (!stagingDir.renameTo(targetDir)) {
+            if (hadOld) backupDir.renameTo(targetDir);
+            throw new IllegalStateException("خطا در جایگزینی اتمیک مدل");
+        }
+        deleteRecursive(backupDir);
+    }
+
+    private static void unzipSafe(File zipFile, File destDir, AtomicBoolean cancelled) throws Exception {
+        try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)))) {
+            ZipEntry entry;
+            byte[] buffer = new byte[16384];
+            String canonicalRoot = destDir.getCanonicalPath() + File.separator;
+            while ((entry = zis.getNextEntry()) != null) {
+                if (cancelled != null && cancelled.get()) throw new InterruptedException("دانلود لغو شد.");
+                File outFile = new File(destDir, entry.getName());
+                if (!outFile.getCanonicalPath().startsWith(canonicalRoot)) {
+                    throw new SecurityException("Zip path traversal blocked");
+                }
+                if (entry.isDirectory()) {
+                    outFile.mkdirs();
+                } else {
+                    File parent = outFile.getParentFile();
+                    if (parent != null && !parent.exists()) parent.mkdirs();
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        int len;
+                        while ((len = zis.read(buffer)) > 0) {
+                            fos.write(buffer, 0, len);
+                        }
+                    }
+                }
+                zis.closeEntry();
+            }
+        }
     }
 
     public static long downloadFileWithMirrors(
-            String[] urls,
-            File dest,
-            long minBytes,
-            ByteProgressListener progress
+        String[] urls,
+        File dest,
+        long minBytes,
+        AtomicBoolean cancelled,
+        ByteProgressListener progress
     ) throws Exception {
         Exception lastErr = null;
         for (String url : urls) {
+            if (cancelled != null && cancelled.get()) throw new InterruptedException("دانلود لغو شد.");
             try {
                 if (dest.exists()) dest.delete();
-                long bytes = downloadWithRedirects(url, dest, minBytes, progress);
+                long bytes = downloadWithRedirects(url, dest, minBytes, cancelled, progress);
                 if (bytes >= minBytes) return bytes;
+            } catch (InterruptedException ie) {
+                if (dest.exists()) dest.delete();
+                throw ie;
             } catch (Exception e) {
                 lastErr = e;
                 if (dest.exists()) dest.delete();
@@ -299,21 +397,23 @@ public final class VoskModelManager {
     }
 
     private static long downloadWithRedirects(
-            String urlStr,
-            File dest,
-            long minBytes,
-            ByteProgressListener progress
+        String urlStr,
+        File dest,
+        long minBytes,
+        AtomicBoolean cancelled,
+        ByteProgressListener progress
     ) throws Exception {
         String currentUrl = urlStr;
         HttpURLConnection conn = null;
         try {
             for (int hop = 0; hop < 5; hop++) {
+                if (cancelled != null && cancelled.get()) throw new InterruptedException("دانلود لغو شد.");
                 URL url = new URL(currentUrl);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(60000);
-                conn.setRequestProperty("User-Agent", "Nava-OS-Android/1.0");
+                conn.setRequestProperty("User-Agent", "Nava-Android/2.0");
                 conn.connect();
 
                 int code = conn.getResponseCode();
@@ -326,30 +426,33 @@ public final class VoskModelManager {
                     conn.disconnect();
                     conn = null;
                     if (location == null || location.isEmpty()) {
-                        throw new IllegalStateException("ریدایرکت بدون آدرس مقصد (HTTP " + code + ")");
+                        throw new IllegalStateException("ریدایرکت بدون مقصد (HTTP " + code + ")");
                     }
                     currentUrl = new URL(url, location).toString();
                     continue;
                 }
 
                 if (code != HttpURLConnection.HTTP_OK) {
-                    throw new IllegalStateException("HTTP " + code + " برای " + url.getHost());
+                    throw new IllegalStateException("HTTP " + code + " (" + url.getHost() + ")");
                 }
 
                 String contentType = conn.getContentType();
-                if (contentType != null && contentType.toLowerCase(java.util.Locale.US).startsWith("text/html")) {
-                    throw new IllegalStateException("پاسخ HTML نامعتبر به جای فایل مدل دریافت شد");
+                if (contentType != null && contentType.toLowerCase(Locale.US).startsWith("text/html")) {
+                    throw new IllegalStateException("پاسخ HTML نامعتبر دریافت شد");
                 }
 
                 long totalBytes = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
                     ? conn.getContentLengthLong()
                     : conn.getContentLength();
-                long downloaded = 0;
+                long downloaded = 0L;
                 try (InputStream in = new BufferedInputStream(conn.getInputStream());
                      FileOutputStream out = new FileOutputStream(dest)) {
                     byte[] buf = new byte[32768];
                     int n;
                     while ((n = in.read(buf)) != -1) {
+                        if (cancelled != null && cancelled.get()) {
+                            throw new InterruptedException("دانلود لغو شد.");
+                        }
                         out.write(buf, 0, n);
                         downloaded += n;
                         if (progress != null) progress.onBytes(downloaded, totalBytes);
@@ -366,17 +469,19 @@ public final class VoskModelManager {
         }
     }
 
-    private static long folderSize(File dir) {
-        long sum = 0;
+    public static long folderSize(File dir) {
+        if (dir == null || !dir.exists()) return 0L;
+        if (dir.isFile()) return dir.length();
+        long sum = 0L;
         File[] files = dir.listFiles();
-        if (files == null) return 0;
+        if (files == null) return 0L;
         for (File f : files) {
             sum += f.isDirectory() ? folderSize(f) : f.length();
         }
         return sum;
     }
 
-    private static boolean deleteRecursive(File file) {
+    public static boolean deleteRecursive(File file) {
         if (file == null || !file.exists()) return true;
         if (file.isDirectory()) {
             File[] children = file.listFiles();

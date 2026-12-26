@@ -237,7 +237,6 @@ public class NovaAccessibilityService extends AccessibilityService {
 
     private static boolean tryExecuteToggleMacro(AccessibilityNodeInfo root) {
         if (toggleMacroLabels == null) return false;
-        // 1. جستجو بر اساس متن برچسب در فارسی و انگلیسی
         for (String label : toggleMacroLabels) {
             List<AccessibilityNodeInfo> matches = root.findAccessibilityNodeInfosByText(label);
             if (matches == null) continue;
@@ -253,15 +252,6 @@ public class NovaAccessibilityService extends AccessibilityService {
                     return true;
                 }
             }
-        }
-        // 2. جستجوی مستقیم گره‌های Switch / CompoundButton در پنل بازشده
-        AccessibilityNodeInfo firstSwitch = findSwitchClassNode(root);
-        if (firstSwitch != null) {
-            if (firstSwitch.isChecked() != toggleMacroTargetState) {
-                AccessibilityNodeInfo target = firstSwitch.isClickable() ? firstSwitch : findClickableParent(firstSwitch);
-                if (target != null) target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-            }
-            return true;
         }
         return false;
     }

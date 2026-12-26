@@ -4,6 +4,6 @@
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
-    android:description="@string/nova_accessibility_desc"
+    android:description="@string/nava_accessibility_desc"
     android:notificationTimeout="150"
-    android:settingsActivity="com.nova.lifeos.MainActivity" />
+    android:settingsActivity="com.nava.lifeos.MainActivity" />

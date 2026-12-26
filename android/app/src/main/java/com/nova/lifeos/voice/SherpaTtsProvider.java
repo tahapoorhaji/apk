@@ -8,7 +8,6 @@ import android.media.AudioTrack;
 import android.os.Build;
 import android.util.LruCache;
 
-import com.getcapacitor.JSObject;
 import com.k2fsa.sherpa.onnx.GeneratedAudio;
 import com.k2fsa.sherpa.onnx.OfflineTts;
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig;
@@ -17,7 +16,6 @@ import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig;
 
 import java.io.File;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -25,23 +23,49 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicLong;
 
+/**
+ * Hardened, Capacitor-free Sherpa-ONNX Piper Persian TTS provider:
+ *  - MODEL_LOCK guards ensureInitialized(), generate(), resetEngine(), and resetModel() (zero JNI UAF!).
+ *  - TRACK_LOCK guards AudioTrack write/getPlaybackHeadPosition/pause/stop/release (zero race!).
+ *  - Preserves ZWNJ (\u200C) for accurate Persian word stress.
+ *  - Guarantees onComplete() or onError() fires for every turn so Auto-Relisten NEVER deadlocks.
+ */
 public class SherpaTtsProvider implements TtsProvider {
 
     private static final short[] END_OF_STREAM = new short[0];
+    private static final Object MODEL_LOCK = new Object();
 
     private final Context context;
-    private final ExecutorService synthExecutor = Executors.newSingleThreadExecutor();
-    private final ExecutorService playExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService synthExecutor = Executors.newSingleThreadExecutor(r -> new Thread(r, "nava-tts-synth"));
+    private final ExecutorService playExecutor = Executors.newSingleThreadExecutor(r -> new Thread(r, "nava-tts-play"));
     private static volatile OfflineTts cachedTts;
+    private static volatile int cachedSampleRate = 22050;
     private static final LruCache<String, short[]> pcmCache = new LruCache<>(40);
+
+    private final Object trackLock = new Object();
     private volatile AudioTrack activeTrack;
     private final AtomicLong activeTurnId = new AtomicLong(0L);
     private volatile BlockingQueue<short[]> activeQueue;
-    private PlaybackListener playbackListener;
-
-    private volatile int lastSampleRate = 0;
-    private volatile int lastSampleCount = 0;
+    private volatile PlaybackListener playbackListener;
     private volatile String lastError = "";
+    private volatile int lastSampleCount = 0;
+
+    public static final class TtsDiagnostics {
+        public final String aarVersion = "1.12.21";
+        public final boolean installed;
+        public final String activeVoiceId;
+        public final int sampleRate;
+        public final int lastSampleCount;
+        public final String lastError;
+
+        TtsDiagnostics(boolean installed, String activeVoiceId, int sampleRate, int lastSampleCount, String lastError) {
+            this.installed = installed;
+            this.activeVoiceId = activeVoiceId;
+            this.sampleRate = sampleRate;
+            this.lastSampleCount = lastSampleCount;
+            this.lastError = lastError;
+        }
+    }
 
     public SherpaTtsProvider(Context context) {
         this.context = context.getApplicationContext();
@@ -52,40 +76,40 @@ public class SherpaTtsProvider implements TtsProvider {
         this.playbackListener = listener;
     }
 
-    public static synchronized void resetEngine() {
-        if (cachedTts != null) {
-            try {
-                cachedTts.release();
-            } catch (Throwable ignored) {}
-            cachedTts = null;
+    public static void resetEngine() {
+        synchronized (MODEL_LOCK) {
+            if (cachedTts != null) {
+                try { cachedTts.release(); } catch (Throwable ignored) {}
+                cachedTts = null;
+            }
+            pcmCache.evictAll();
         }
-        pcmCache.evictAll();
     }
 
     public void warmUp() {
         if (cachedTts != null || !SherpaTtsModelManager.isInstalled(context)) return;
         synthExecutor.execute(() -> {
-            try {
-                ensureInitialized();
-            } catch (Throwable ignored) {}
+            synchronized (MODEL_LOCK) {
+                try { ensureInitializedLocked(); } catch (Throwable ignored) {}
+            }
         });
     }
 
-    private synchronized void ensureInitialized() {
-        if (cachedTts != null) return;
+    private OfflineTts ensureInitializedLocked() {
+        if (cachedTts != null) return cachedTts;
 
         File onnx = SherpaTtsModelManager.findOnnxFile(context);
         File tokens = SherpaTtsModelManager.findTokensFile(context);
         File espeak = SherpaTtsModelManager.findEspeakDataDir(context);
 
-        if (onnx == null || !onnx.exists() || onnx.length() < 100_000) {
-            throw new IllegalStateException("فایل مدل صوتی (.onnx) یافت نشد یا ناقص است.");
+        if (onnx == null || !onnx.exists() || onnx.length() < 100_000L) {
+            throw new IllegalStateException("فایل مدل صوتی (.onnx) یافت نشد.");
         }
-        if (tokens == null || !tokens.exists() || tokens.length() == 0) {
+        if (tokens == null || !tokens.exists() || tokens.length() == 0L) {
             throw new IllegalStateException("فایل tokens.txt یافت نشد.");
         }
         if (espeak == null || !espeak.exists() || !new File(espeak, "phontab").exists()) {
-            throw new IllegalStateException("پوشه espeak-ng-data (شامل phontab) یافت نشد.");
+            throw new IllegalStateException("پوشه espeak-ng-data یافت نشد.");
         }
 
         OfflineTtsVitsModelConfig vitsConfig = new OfflineTtsVitsModelConfig();
@@ -110,7 +134,9 @@ public class SherpaTtsProvider implements TtsProvider {
         config.setMaxNumSentences(1);
 
         cachedTts = new OfflineTts(null, config);
-        lastSampleRate = cachedTts.sampleRate();
+        int sr = cachedTts.sampleRate();
+        if (sr > 0) cachedSampleRate = sr;
+        return cachedTts;
     }
 
     public static String sanitizePersianForTts(String raw) {
@@ -120,8 +146,8 @@ public class SherpaTtsProvider implements TtsProvider {
             .replace('ك', 'ک')
             .replace('ة', 'ه')
             .replace('أ', 'ا')
-            .replace('إ', 'ا')
-            .replace('\u200c', ' ');
+            .replace('إ', 'ا');
+        // Preserve ZWNJ (\u200C) so espeak-ng / Piper pronounces Persian compound words naturally!
 
         StringBuilder sb = new StringBuilder(normalized.length());
         for (int i = 0; i < normalized.length(); i++) {
@@ -131,6 +157,7 @@ public class SherpaTtsProvider implements TtsProvider {
             } else if (c >= '٠' && c <= '٩') {
                 sb.append((char) ('0' + (c - '٠')));
             } else if (
+                c == '\u200c' ||
                 (c >= '\u0600' && c <= '\u06FF') ||
                 (c >= 'a' && c <= 'z') ||
                 (c >= 'A' && c <= 'Z') ||
@@ -155,7 +182,7 @@ public class SherpaTtsProvider implements TtsProvider {
             String trimmed = p.trim();
             if (trimmed.isEmpty()) continue;
             String[] words = trimmed.split("\\s+");
-            int firstLimit = clauses.isEmpty() ? 5 : 8;
+            int firstLimit = clauses.isEmpty() ? 6 : 10;
             if (words.length <= firstLimit) {
                 clauses.add(trimmed);
             } else {
@@ -170,7 +197,7 @@ public class SherpaTtsProvider implements TtsProvider {
                         clauses.add(chunk.toString());
                         chunk.setLength(0);
                         count = 0;
-                        limit = 8;
+                        limit = 10;
                     }
                 }
             }
@@ -180,8 +207,12 @@ public class SherpaTtsProvider implements TtsProvider {
     }
 
     @Override
-    public void speak(String text, long turnId) {
-        if (text == null || text.trim().isEmpty()) return;
+    public void speak(String text, final long turnId) {
+        if (text == null || text.trim().isEmpty()) {
+            PlaybackListener l = playbackListener;
+            if (l != null) l.onComplete(turnId);
+            return;
+        }
         stopInternal();
         activeTurnId.set(turnId);
 
@@ -190,18 +221,12 @@ public class SherpaTtsProvider implements TtsProvider {
         final BlockingQueue<short[]> queue = new LinkedBlockingQueue<>();
         activeQueue = queue;
 
-        // Producer: تولید موازی قطعات صوتی به ترتیب جمله
         synthExecutor.execute(() -> {
             try {
                 lastError = "";
-                ensureInitialized();
-                if (cachedTts == null || activeTurnId.get() != turnId) {
-                    queue.offer(END_OF_STREAM);
-                    return;
-                }
-
                 int totalSamples = 0;
                 String activeVoice = SherpaTtsModelManager.getActiveVoiceId(context);
+
                 for (String clause : clauses) {
                     if (activeTurnId.get() != turnId) break;
                     String cacheKey = activeVoice + "|" + clause;
@@ -212,7 +237,12 @@ public class SherpaTtsProvider implements TtsProvider {
                         continue;
                     }
 
-                    GeneratedAudio audio = cachedTts.generate(clause, 0, 1.0f);
+                    GeneratedAudio audio;
+                    synchronized (MODEL_LOCK) {
+                        if (activeTurnId.get() != turnId) break;
+                        OfflineTts engine = ensureInitializedLocked();
+                        audio = engine.generate(clause, 0, 1.0f);
+                    }
                     if (activeTurnId.get() != turnId) break;
                     if (audio == null) continue;
 
@@ -233,25 +263,27 @@ public class SherpaTtsProvider implements TtsProvider {
 
                 lastSampleCount = totalSamples;
                 if (totalSamples == 0 && activeTurnId.get() == turnId) {
-                    lastError = "خروجی صوتی خالی تولید شد (samples=0).";
-                    if (playbackListener != null) playbackListener.onError(turnId, lastError);
+                    lastError = "خروجی صوتی خالی تولید شد.";
+                    PlaybackListener l = playbackListener;
+                    if (l != null) l.onError(turnId, lastError);
                 }
             } catch (Throwable t) {
                 lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
-                if (playbackListener != null && activeTurnId.get() == turnId) {
-                    playbackListener.onError(turnId, "خطا در پخش صدای فارسی: " + lastError);
+                PlaybackListener l = playbackListener;
+                if (l != null && activeTurnId.get() == turnId) {
+                    l.onError(turnId, "خطا در تولید صدا: " + lastError);
                 }
             } finally {
                 queue.offer(END_OF_STREAM);
             }
         });
 
-        // Consumer: پخش فوری قطعه اول (<400ms) روی AudioTrack
         playExecutor.execute(() -> {
             AudioTrack track = null;
             long totalFramesWritten = 0L;
-            int sampleRate = 22050;
-            boolean started = false;
+            int sampleRate = cachedSampleRate > 0 ? cachedSampleRate : 22050;
+            boolean notifiedStart = false;
+            boolean notifiedEnd = false;
 
             try {
                 while (activeTurnId.get() == turnId) {
@@ -259,84 +291,84 @@ public class SherpaTtsProvider implements TtsProvider {
                     if (pcm == END_OF_STREAM || activeTurnId.get() != turnId) break;
 
                     if (track == null) {
-                        sampleRate = lastSampleRate > 0 ? lastSampleRate : 22050;
+                        sampleRate = cachedSampleRate > 0 ? cachedSampleRate : 22050;
                         int minBuf = AudioTrack.getMinBufferSize(
-                            sampleRate,
-                            AudioFormat.CHANNEL_OUT_MONO,
-                            AudioFormat.ENCODING_PCM_16BIT
+                            sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
                         );
                         int bufSize = Math.max(minBuf * 2, 8192);
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            int usage = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                                ? AudioAttributes.USAGE_ASSISTANT
-                                : AudioAttributes.USAGE_MEDIA;
-                            track = new AudioTrack.Builder()
-                                .setAudioAttributes(new AudioAttributes.Builder()
-                                    .setUsage(usage)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                    .build())
-                                .setAudioFormat(new AudioFormat.Builder()
-                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                    .setSampleRate(sampleRate)
-                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                    .build())
-                                .setBufferSizeInBytes(bufSize)
-                                .setTransferMode(AudioTrack.MODE_STREAM)
-                                .build();
-                        } else {
-                            track = new AudioTrack(
-                                AudioManager.STREAM_MUSIC,
-                                sampleRate,
-                                AudioFormat.CHANNEL_OUT_MONO,
-                                AudioFormat.ENCODING_PCM_16BIT,
-                                bufSize,
-                                AudioTrack.MODE_STREAM
-                            );
+                        int usage = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                            ? AudioAttributes.USAGE_ASSISTANT
+                            : AudioAttributes.USAGE_MEDIA;
+                        track = new AudioTrack.Builder()
+                            .setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(usage)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build())
+                            .setAudioFormat(new AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build())
+                            .setBufferSizeInBytes(bufSize)
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build();
+                        synchronized (trackLock) {
+                            if (activeTurnId.get() != turnId) break;
+                            activeTrack = track;
+                            track.play();
                         }
-                        activeTrack = track;
-                        track.play();
-                        started = true;
-                        if (playbackListener != null && activeTurnId.get() == turnId) {
-                            playbackListener.onStart(turnId);
-                        }
+                        notifiedStart = true;
+                        PlaybackListener l = playbackListener;
+                        if (l != null && activeTurnId.get() == turnId) l.onStart(turnId);
                     }
 
                     int offset = 0;
                     int chunkSize = 2048;
                     while (offset < pcm.length && activeTurnId.get() == turnId) {
                         int toWrite = Math.min(chunkSize, pcm.length - offset);
-                        int written = track.write(pcm, offset, toWrite);
+                        int written;
+                        synchronized (trackLock) {
+                            if (activeTrack != track || activeTurnId.get() != turnId) break;
+                            written = track.write(pcm, offset, toWrite);
+                        }
                         if (written <= 0) break;
                         offset += written;
                         totalFramesWritten += written;
                     }
                 }
 
-                if (track != null && started && activeTurnId.get() == turnId) {
+                if (track != null && notifiedStart && activeTurnId.get() == turnId) {
                     long maxWaitMs = (long) ((totalFramesWritten * 1000.0) / sampleRate) + 500L;
                     long waitStart = System.currentTimeMillis();
-                    while (activeTurnId.get() == turnId && track.getPlaybackHeadPosition() < totalFramesWritten) {
-                        if (System.currentTimeMillis() - waitStart > maxWaitMs) break;
-                        try {
-                            Thread.sleep(35);
-                        } catch (InterruptedException ignored) {
-                            break;
+                    while (activeTurnId.get() == turnId) {
+                        int head;
+                        synchronized (trackLock) {
+                            if (activeTrack != track) break;
+                            head = track.getPlaybackHeadPosition();
                         }
-                    }
-                    if (playbackListener != null && activeTurnId.get() == turnId) {
-                        playbackListener.onComplete(turnId);
+                        if (head >= totalFramesWritten) break;
+                        if (System.currentTimeMillis() - waitStart > maxWaitMs) break;
+                        try { Thread.sleep(30L); } catch (InterruptedException ignored) { break; }
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                lastError = t.getClass().getSimpleName() + ": " + t.getMessage();
+                PlaybackListener l = playbackListener;
+                if (l != null && activeTurnId.get() == turnId) {
+                    notifiedEnd = true;
+                    l.onError(turnId, "خطا در پخش صدا: " + lastError);
+                }
             } finally {
-                if (track != null) {
-                    try {
-                        track.stop();
-                        track.release();
-                    } catch (Exception ignored) {}
+                synchronized (trackLock) {
+                    if (track != null) {
+                        try { track.stop(); } catch (Throwable ignored) {}
+                        try { track.release(); } catch (Throwable ignored) {}
+                    }
+                    if (activeTrack == track) activeTrack = null;
                 }
-                if (activeTrack == track) {
-                    activeTrack = null;
+                if (!notifiedEnd && activeTurnId.get() == turnId) {
+                    PlaybackListener l = playbackListener;
+                    if (l != null) l.onComplete(turnId);
                 }
             }
         });
@@ -355,15 +387,15 @@ public class SherpaTtsProvider implements TtsProvider {
             q.offer(END_OF_STREAM);
             activeQueue = null;
         }
-        AudioTrack track = activeTrack;
-        if (track != null) {
-            try {
-                track.pause();
-                track.flush();
-                track.stop();
-                track.release();
-            } catch (Exception ignored) {}
-            activeTrack = null;
+        synchronized (trackLock) {
+            AudioTrack track = activeTrack;
+            if (track != null) {
+                try { track.pause(); } catch (Throwable ignored) {}
+                try { track.flush(); } catch (Throwable ignored) {}
+                try { track.stop(); } catch (Throwable ignored) {}
+                try { track.release(); } catch (Throwable ignored) {}
+                activeTrack = null;
+            }
         }
     }
 
@@ -374,9 +406,7 @@ public class SherpaTtsProvider implements TtsProvider {
             char c = input.charAt(i);
             if (c >= '0' && c <= '9') {
                 int j = i;
-                while (j < input.length() && input.charAt(j) >= '0' && input.charAt(j) <= '9') {
-                    j++;
-                }
+                while (j < input.length() && input.charAt(j) >= '0' && input.charAt(j) <= '9') j++;
                 String numStr = input.substring(i, j);
                 if (numStr.length() <= 6) {
                     try {
@@ -409,7 +439,6 @@ public class SherpaTtsProvider implements TtsProvider {
             "ده", "یازده", "دوازده", "سیزده", "چهارده", "پانزده", "شانزده", "هفده", "هجده", "نوزده"};
         String[] tens = {"", "", "بیست", "سی", "چهل", "پنجاه", "شصت", "هفتاد", "هشتاد", "نود"};
         String[] hundreds = {"", "صد", "دویست", "سیصد", "چهارصد", "پانصد", "ششصد", "هفتصد", "هشتصد", "نهصد"};
-
         StringBuilder sb = new StringBuilder();
         if (n >= 1000) {
             int th = n / 1000;
@@ -427,32 +456,18 @@ public class SherpaTtsProvider implements TtsProvider {
             n %= 10;
             if (n > 0) sb.append(" و ");
         }
-        if (n > 0) {
-            sb.append(units[n]);
-        }
+        if (n > 0) sb.append(units[n]);
         return sb.toString();
     }
 
-    public JSObject getDiagnostics() {
-        File onnx = SherpaTtsModelManager.findOnnxFile(context);
-        File tokens = SherpaTtsModelManager.findTokensFile(context);
-        File espeak = SherpaTtsModelManager.findEspeakDataDir(context);
-        File phontab = espeak != null ? new File(espeak, "phontab") : null;
-
-        JSObject diag = new JSObject();
-        diag.put("aarVersion", "1.12.21");
-        diag.put("installed", SherpaTtsModelManager.isInstalled(context));
-        diag.put("modelPath", onnx != null ? onnx.getAbsolutePath() : "missing");
-        diag.put("modelSizeBytes", onnx != null ? onnx.length() : 0);
-        diag.put("tokensPath", tokens != null ? tokens.getAbsolutePath() : "missing");
-        diag.put("tokensSizeBytes", tokens != null ? tokens.length() : 0);
-        diag.put("dataDir", espeak != null ? espeak.getAbsolutePath() : "missing");
-        diag.put("phontabExists", phontab != null && phontab.exists());
-        diag.put("phontabSizeBytes", phontab != null ? phontab.length() : 0);
-        diag.put("sampleRate", lastSampleRate);
-        diag.put("lastSampleCount", lastSampleCount);
-        diag.put("lastError", lastError);
-        return diag;
+    public TtsDiagnostics getDiagnostics() {
+        return new TtsDiagnostics(
+            SherpaTtsModelManager.isInstalled(context),
+            SherpaTtsModelManager.getActiveVoiceId(context),
+            cachedSampleRate,
+            lastSampleCount,
+            lastError
+        );
     }
 
     @Override
@@ -462,14 +477,9 @@ public class SherpaTtsProvider implements TtsProvider {
         playExecutor.shutdownNow();
     }
 
-    public synchronized void resetModel() {
+    public void resetModel() {
         stop();
-        if (cachedTts != null) {
-            try {
-                cachedTts.release();
-            } catch (Exception ignored) {}
-            cachedTts = null;
-        }
+        resetEngine();
     }
 
     @Override
@@ -484,8 +494,16 @@ public class SherpaTtsProvider implements TtsProvider {
 
     @Override
     public List<String> getAvailablePersianVoices() {
-        return hasPersianVoice()
-            ? Collections.singletonList("fa_IR-piper-medium")
-            : Collections.emptyList();
+        List<String> list = new ArrayList<>();
+        if (SherpaTtsModelManager.isInstalled(context, SherpaTtsModelManager.VOICE_AMIR)) {
+            list.add(SherpaTtsModelManager.VOICE_AMIR);
+        }
+        if (SherpaTtsModelManager.isInstalled(context, SherpaTtsModelManager.VOICE_GYRO)) {
+            list.add(SherpaTtsModelManager.VOICE_GYRO);
+        }
+        if (SherpaTtsModelManager.isInstalled(context, SherpaTtsModelManager.VOICE_GANJI)) {
+            list.add(SherpaTtsModelManager.VOICE_GANJI);
+        }
+        return list;
     }
 }

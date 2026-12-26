@@ -5,28 +5,24 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
-import android.media.AudioFormat;
 import android.media.AudioManager;
-import android.media.AudioRecord;
-import android.media.MediaRecorder;
-import android.media.audiofx.AcousticEchoCanceler;
-import android.media.audiofx.NoiseSuppressor;
 import android.os.Build;
 import android.os.SystemClock;
 import android.os.Trace;
 
 import androidx.core.content.ContextCompat;
 
-import com.getcapacitor.JSObject;
-
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Single-owner 8-state voice session coordinator:
- * IDLE -> INITIALIZING -> READY -> LISTENING -> PROCESSING -> SPEAKING -> IDLE
- * with ERROR / RECOVERING transitions, incrementing sessionId guards,
- * AudioFocus lifecycle, and latency/health diagnostics.
+ * Hardened, Capacitor-free 8-state voice session coordinator.
+ * Fixes ALL P0 regressions:
+ *  - Increments sessionSeq on EVERY attempt including fallback transitions.
+ *  - Drops stale callbacks strictly when callback sid != active sessionSeq.
+ *  - Emits "ended" reliably on focus loss / host pause so UI never deadlocks.
+ *  - Synchronizes audio routing and releases routing cleanly on stopListening().
+ *  - Supports clean Auto-Relisten after clarification TTS finishes.
  */
 public final class VoiceSessionController {
 
@@ -42,7 +38,12 @@ public final class VoiceSessionController {
     }
 
     public interface EventSink {
-        void emit(String eventName, JSObject data);
+        void onSpeechState(long sessionId, String state, State fsmState, String provider);
+        void onPartial(long sessionId, String text);
+        void onResult(long sessionId, String text);
+        void onError(long sessionId, int code, String message);
+        void onCaptureStarted(long sessionId, long timestampNs, int sampleRate);
+        void onRmsLevel(long sessionId, float rms);
     }
 
     private final Context context;
@@ -54,16 +55,13 @@ public final class VoiceSessionController {
     private volatile State state = State.IDLE;
     private volatile SpeechRecognitionProvider activeSpeechProvider;
     private volatile TtsProvider activeTtsProvider;
+    private volatile EventSink activeSink;
     private volatile long activeTurnId = 0L;
 
-    // Latency & diagnostics timestamps (SystemClock.elapsedRealtime ms)
     private volatile long startRequestedMs = 0L;
-    private volatile long tPermOkMs = 0L;
-    private volatile long tFocusOkMs = 0L;
     private volatile long firstFrameMs = 0L;
     private volatile long firstPartialMs = 0L;
     private volatile long finalResultMs = 0L;
-    private volatile int recoveryCount = 0;
     private volatile String lastError = "";
     private volatile String activeProviderName = "none";
 
@@ -71,8 +69,11 @@ public final class VoiceSessionController {
     private final AudioManager.OnAudioFocusChangeListener focusListener = focusChange -> {
         if (focusChange == AudioManager.AUDIOFOCUS_LOSS
                 || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            if (state == State.LISTENING || state == State.INITIALIZING) {
-                stopListening();
+            State current = state;
+            if (current == State.LISTENING || current == State.INITIALIZING || current == State.READY || current == State.RECOVERING) {
+                stopListening(true);
+            } else if (current == State.SPEAKING) {
+                stopSpeaking();
             }
         }
     };
@@ -87,17 +88,34 @@ public final class VoiceSessionController {
         return state;
     }
 
+    public long getActiveSessionId() {
+        return sessionSeq.get();
+    }
+
+    public long getLastMicStartLatencyMs() {
+        return (firstFrameMs > 0L && startRequestedMs > 0L)
+            ? Math.max(0L, firstFrameMs - startRequestedMs) : -1L;
+    }
+
+    public String getActiveProviderName() {
+        return activeProviderName;
+    }
+
+    public String getLastError() {
+        return lastError;
+    }
+
     public long bumpTurnId() {
         return ++activeTurnId;
     }
 
-    public synchronized String startListening(
-            SpeechRecognitionProvider primary,
-            SpeechRecognitionProvider fallback,
-            boolean preferOffline,
-            EventSink sink
+    public synchronized long startListening(
+        SpeechRecognitionProvider primary,
+        SpeechRecognitionProvider fallback,
+        boolean preferOffline,
+        EventSink sink
     ) {
-        Trace.beginSection("nova.voice.start");
+        Trace.beginSection("nava.voice.start");
         try {
             long entryMs = SystemClock.elapsedRealtime();
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
@@ -106,53 +124,52 @@ public final class VoiceSessionController {
                 lastError = "RECORD_AUDIO_DENIED";
                 throw new SecurityException("دسترسی میکروفون داده نشد.");
             }
-            long permMs = SystemClock.elapsedRealtime();
 
-            // Sequential cleanup of any prior capture/TTS before opening a new AudioRecord
             stopTtsOnly();
             stopSpeechOnly();
 
+            // Monotonic unique ID for this start attempt
             final long sid = sessionSeq.incrementAndGet();
+            activeSink = sink;
             state = State.INITIALIZING;
             retrying.set(false);
             startRequestedMs = entryMs;
-            tPermOkMs = permMs;
             firstFrameMs = 0L;
             firstPartialMs = 0L;
             finalResultMs = 0L;
             lastError = "";
 
             requestAudioFocus();
-            tFocusOkMs = SystemClock.elapsedRealtime();
             if (audioRouter != null) {
-                new Thread(() -> {
-                    try {
-                        audioRouter.routeToHandsfreeIfConnected();
-                    } catch (Throwable ignored) {}
-                }, "nova-audio-route").start();
+                audioRouter.routeToHandsfreeIfConnected();
             }
 
             activeSpeechProvider = primary;
-            activeProviderName = primary != null ? primary.getProviderName() : "unknown";
+            activeProviderName = primary != null ? primary.getProviderName() : "none";
             startProviderInternal(sid, primary, fallback, preferOffline, sink);
-            return activeProviderName;
+            return sid;
         } finally {
             Trace.endSection();
         }
     }
 
     private void startProviderInternal(
-            long sid,
-            SpeechRecognitionProvider provider,
-            SpeechRecognitionProvider fallback,
-            boolean preferOffline,
-            EventSink sink
+        final long sid,
+        final SpeechRecognitionProvider provider,
+        final SpeechRecognitionProvider fallback,
+        final boolean preferOffline,
+        final EventSink sink
     ) {
         if (provider == null) {
             state = State.ERROR;
             lastError = "NO_PROVIDER";
+            if (sink != null) {
+                sink.onError(sid, -1, "موتور تشخیص گفتار در دسترس نیست.");
+                sink.onSpeechState(sid, "ended", State.ERROR, "none");
+            }
             return;
         }
+
         provider.start(preferOffline, new SpeechRecognitionProvider.Listener() {
             @Override
             public void onState(String s) {
@@ -164,14 +181,12 @@ public final class VoiceSessionController {
                 } else if ("ended".equals(s)) {
                     if (state != State.SPEAKING && state != State.ERROR && state != State.RECOVERING) {
                         state = State.IDLE;
-                        abandonAudioFocus();
+                        releaseAudioFocusAndRouting();
                     }
                 }
-                JSObject data = new JSObject();
-                data.put("state", s);
-                data.put("fsmState", state.name());
-                data.put("provider", provider.getProviderName());
-                sink.emit("speechState", data);
+                if (sink != null) {
+                    sink.onSpeechState(sid, s, state, provider.getProviderName());
+                }
             }
 
             @Override
@@ -180,9 +195,7 @@ public final class VoiceSessionController {
                 if (firstPartialMs == 0L) {
                     firstPartialMs = SystemClock.elapsedRealtime();
                 }
-                JSObject data = new JSObject();
-                data.put("text", text);
-                sink.emit("speechPartial", data);
+                if (sink != null) sink.onPartial(sid, text);
             }
 
             @Override
@@ -190,36 +203,36 @@ public final class VoiceSessionController {
                 if (sessionSeq.get() != sid) return;
                 finalResultMs = SystemClock.elapsedRealtime();
                 state = State.PROCESSING;
-                JSObject data = new JSObject();
-                data.put("text", text);
-                sink.emit("speechResult", data);
+                if (sink != null) sink.onResult(sid, text);
             }
 
             @Override
             public void onError(int code, String message) {
                 if (sessionSeq.get() != sid) return;
-                // One bounded auto-recovery retry if mic capture failed before first frame
+                // Strictly bump sessionSeq on fallback so failed primary's trailing onState("ended") is ignored!
                 if (!retrying.getAndSet(true) && firstFrameMs == 0L && fallback != null && fallback != provider) {
-                    state = State.RECOVERING;
-                    recoveryCount++;
-                    lastError = "RECOVERING: " + message;
-                    activeSpeechProvider = fallback;
-                    activeProviderName = fallback.getProviderName();
-                    JSObject rec = new JSObject();
-                    rec.put("state", "ready");
-                    rec.put("fsmState", State.RECOVERING.name());
-                    rec.put("provider", activeProviderName);
-                    sink.emit("speechState", rec);
-                    startProviderInternal(sid, fallback, null, preferOffline, sink);
+                    synchronized (VoiceSessionController.this) {
+                        if (sessionSeq.get() != sid) return;
+                        try { provider.stop(); } catch (Throwable ignored) {}
+                        long nextSid = sessionSeq.incrementAndGet();
+                        state = State.RECOVERING;
+                        lastError = "RECOVERING: " + message;
+                        activeSpeechProvider = fallback;
+                        activeProviderName = fallback.getProviderName();
+                        if (sink != null) {
+                            sink.onSpeechState(nextSid, "ready", State.RECOVERING, activeProviderName);
+                        }
+                        startProviderInternal(nextSid, fallback, null, preferOffline, sink);
+                    }
                     return;
                 }
                 state = State.ERROR;
                 lastError = message != null ? message : ("code=" + code);
-                abandonAudioFocus();
-                JSObject data = new JSObject();
-                data.put("code", code);
-                data.put("message", message);
-                sink.emit("speechError", data);
+                releaseAudioFocusAndRouting();
+                if (sink != null) {
+                    sink.onError(sid, code, message);
+                    sink.onSpeechState(sid, "ended", State.ERROR, provider.getProviderName());
+                }
             }
 
             @Override
@@ -227,33 +240,37 @@ public final class VoiceSessionController {
                 if (sessionSeq.get() != sid) return;
                 firstFrameMs = SystemClock.elapsedRealtime();
                 state = State.LISTENING;
-                JSObject data = new JSObject();
-                data.put("timestampNs", timestampNs);
-                data.put("sampleRate", sampleRate);
-                sink.emit("captureStarted", data);
+                if (sink != null) sink.onCaptureStarted(sid, timestampNs, sampleRate);
             }
 
             @Override
             public void onRmsLevel(float rms) {
                 if (sessionSeq.get() != sid) return;
-                JSObject data = new JSObject();
-                data.put("rms", rms);
-                sink.emit("speechLevel", data);
+                if (sink != null) sink.onRmsLevel(sid, rms);
             }
         });
     }
 
     public synchronized void stopListening() {
+        stopListening(true);
+    }
+
+    public synchronized void stopListening(boolean emitEnded) {
+        long oldSid = sessionSeq.get();
         sessionSeq.incrementAndGet();
         stopSpeechOnly();
+        EventSink sink = activeSink;
         if (state != State.SPEAKING) {
             state = State.IDLE;
-            abandonAudioFocus();
+            releaseAudioFocusAndRouting();
+        }
+        if (emitEnded && sink != null) {
+            sink.onSpeechState(oldSid, "ended", state, activeProviderName);
         }
     }
 
     public synchronized void speak(TtsProvider tts, String text, long turnId) {
-        Trace.beginSection("nova.tts.speak");
+        Trace.beginSection("nava.tts.speak");
         try {
             stopSpeechOnly();
             activeTtsProvider = tts;
@@ -261,9 +278,7 @@ public final class VoiceSessionController {
             state = State.SPEAKING;
             requestAudioFocus();
             if (audioRouter != null) {
-                try {
-                    audioRouter.routeToHandsfreeIfConnected();
-                } catch (Throwable ignored) {}
+                audioRouter.routeToHandsfreeIfConnected();
             }
             if (tts != null) {
                 tts.speak(text, turnId);
@@ -273,148 +288,67 @@ public final class VoiceSessionController {
         }
     }
 
+    public synchronized void onTtsFinished(long turnId) {
+        if (activeTurnId == turnId && state == State.SPEAKING) {
+            state = State.IDLE;
+            releaseAudioFocusAndRouting();
+        }
+    }
+
     public synchronized void stopSpeaking() {
         stopTtsOnly();
         if (state == State.SPEAKING) {
             state = State.IDLE;
-            abandonAudioFocus();
+            releaseAudioFocusAndRouting();
         }
     }
 
     public synchronized void releaseAll() {
+        long oldSid = sessionSeq.get();
         sessionSeq.incrementAndGet();
         stopSpeechOnly();
         stopTtsOnly();
-        if (audioRouter != null) {
-            try {
-                audioRouter.releaseRouting();
-            } catch (Throwable ignored) {}
-        }
-        abandonAudioFocus();
+        releaseAudioFocusAndRouting();
+        State prev = state;
         state = State.IDLE;
+        EventSink sink = activeSink;
+        if (sink != null && (prev == State.LISTENING || prev == State.INITIALIZING || prev == State.READY || prev == State.RECOVERING)) {
+            sink.onSpeechState(oldSid, "ended", State.IDLE, activeProviderName);
+        }
     }
 
     public void onHostPause() {
-        if (state == State.LISTENING || state == State.INITIALIZING || state == State.RECOVERING) {
+        if (state == State.LISTENING || state == State.INITIALIZING || state == State.READY || state == State.RECOVERING) {
             releaseAll();
         }
     }
 
-    public JSObject getDiagnostics() {
-        JSObject d = new JSObject();
-        long tapToPcm = firstFrameMs > 0 && startRequestedMs > 0 ? Math.max(0L, firstFrameMs - startRequestedMs) : -1;
-        d.put("state", state.name());
-        d.put("provider", activeProviderName);
-        d.put("micStartLatencyMs", tapToPcm);
-        d.put("tapToFirstPcmMs", tapToPcm);
-        d.put("permLatencyMs", tPermOkMs > 0 && startRequestedMs > 0 ? Math.max(0L, tPermOkMs - startRequestedMs) : -1);
-        d.put("focusLatencyMs", tFocusOkMs > 0 && tPermOkMs > 0 ? Math.max(0L, tFocusOkMs - tPermOkMs) : -1);
-        d.put("firstPartialLatencyMs", firstPartialMs > 0 && startRequestedMs > 0 ? Math.max(0L, firstPartialMs - startRequestedMs) : -1);
-        d.put("finalLatencyMs", finalResultMs > 0 && startRequestedMs > 0 ? Math.max(0L, finalResultMs - startRequestedMs) : -1);
-        d.put("recoveryCount", recoveryCount);
-        d.put("lastError", lastError);
-        return d;
-    }
-
-    public JSObject testMicHealth() {
-        JSObject res = new JSObject();
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
-                != PackageManager.PERMISSION_GRANTED) {
-            res.put("ok", false);
-            res.put("message", "دسترسی میکروفون صادر نشده است.");
-            return res;
-        }
-        AudioRecord rec = null;
-        try {
-            int sampleRate = 16000;
-            int minBuf = AudioRecord.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            );
-            int bufSize = Math.max(minBuf * 2, 6400);
-            rec = new AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufSize
-            );
-            if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
-                rec.release();
-                rec = new AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    bufSize
-                );
-            }
-            if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
-                res.put("ok", false);
-                res.put("message", "سخت‌افزار میکروفون در دسترس نیست.");
-                return res;
-            }
-            int sid = rec.getAudioSessionId();
-            boolean aec = AcousticEchoCanceler.isAvailable();
-            boolean ns = NoiseSuppressor.isAvailable();
-            rec.startRecording();
-            short[] buf = new short[3200]; // ~200ms
-            int read = rec.read(buf, 0, buf.length);
-            double sumSq = 0;
-            int peak = 0;
-            for (int i = 0; i < read; i++) {
-                int v = Math.abs(buf[i]);
-                if (v > peak) peak = v;
-                sumSq += (double) buf[i] * buf[i];
-            }
-            double rms = read > 0 ? Math.sqrt(sumSq / read) : 0.0;
-            res.put("ok", read > 0);
-            res.put("sampleRate", sampleRate);
-            res.put("samplesRead", read);
-            res.put("rms", Math.round(rms));
-            res.put("peak", peak);
-            res.put("aecAvailable", aec);
-            res.put("nsAvailable", ns);
-            res.put("audioSessionId", sid);
-            res.put("message", read > 0 ? "میکروفون سالم و آماده ضبط است." : "فریم صوتی دریافت نشد.");
-            return res;
-        } catch (Throwable t) {
-            res.put("ok", false);
-            res.put("message", "خطای تست میکروفون: " + t.getMessage());
-            return res;
-        } finally {
-            if (rec != null) {
-                try {
-                    rec.stop();
-                } catch (Throwable ignored) {}
-                try {
-                    rec.release();
-                } catch (Throwable ignored) {}
-            }
-        }
-    }
-
     private void stopSpeechOnly() {
-        if (activeSpeechProvider != null) {
-            try {
-                activeSpeechProvider.stop();
-            } catch (Throwable ignored) {}
+        SpeechRecognitionProvider p = activeSpeechProvider;
+        if (p != null) {
+            try { p.stop(); } catch (Throwable ignored) {}
         }
     }
 
     private void stopTtsOnly() {
-        if (activeTtsProvider != null) {
-            try {
-                activeTtsProvider.stop();
-            } catch (Throwable ignored) {}
+        TtsProvider t = activeTtsProvider;
+        if (t != null) {
+            try { t.stop(); } catch (Throwable ignored) {}
         }
     }
 
+    private void releaseAudioFocusAndRouting() {
+        if (audioRouter != null) {
+            try { audioRouter.releaseRouting(); } catch (Throwable ignored) {}
+        }
+        abandonAudioFocus();
+    }
+
     @SuppressWarnings("deprecation")
-    private void requestAudioFocus() {
-        if (audioManager == null) return;
+    private boolean requestAudioFocus() {
+        if (audioManager == null) return false;
         try {
+            int res;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (focusRequest == null) {
                     focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
@@ -425,15 +359,18 @@ public final class VoiceSessionController {
                         .setOnAudioFocusChangeListener(focusListener)
                         .build();
                 }
-                audioManager.requestAudioFocus(focusRequest);
+                res = audioManager.requestAudioFocus(focusRequest);
             } else {
-                audioManager.requestAudioFocus(
+                res = audioManager.requestAudioFocus(
                     focusListener,
                     AudioManager.STREAM_MUSIC,
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
                 );
             }
-        } catch (Throwable ignored) {}
+            return res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     @SuppressWarnings("deprecation")

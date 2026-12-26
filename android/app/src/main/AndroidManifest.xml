@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -16,36 +18,35 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
-    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <queries>
+        <!-- Speech & Core System Intents -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <intent>
-            <action android:name="android.intent.action.SEND" />
-            <data android:mimeType="text/plain" />
+            <action android:name="android.intent.action.SET_ALARM" />
         </intent>
         <intent>
-            <action android:name="android.intent.action.SEND" />
-            <data android:mimeType="image/*" />
+            <action android:name="android.intent.action.SET_TIMER" />
         </intent>
         <intent>
-            <action android:name="android.intent.action.SEND" />
-            <data android:mimeType="application/pdf" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <category android:name="android.intent.category.BROWSABLE" />
-            <data android:scheme="https" />
+            <action android:name="android.intent.action.SHOW_ALARMS" />
         </intent>
         <intent>
             <action android:name="android.intent.action.DIAL" />
@@ -56,23 +57,61 @@
             <data android:scheme="tel" />
         </intent>
         <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="smsto" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+        </intent>
+        <intent>
             <action android:name="android.media.browse.MediaBrowserService" />
         </intent>
-        <package android:name="com.whatsapp" />
-        <package android:name="com.whatsapp.w4b" />
+        <intent>
+            <action android:name="com.google.android.gms.actions.CREATE_NOTE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="google.navigation" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+
+        <!-- Navigators, Messengers, Ride-Hailing, AI & Common Apps -->
+        <package android:name="org.rajman.neshan.traffic.navigator" />
+        <package android:name="ir.balad" />
+        <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.waze" />
         <package android:name="org.telegram.messenger" />
         <package android:name="org.telegram.plus" />
         <package android:name="org.thunderdog.challegram" />
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
         <package android:name="ir.eitaa.messenger" />
         <package android:name="ir.nasim" />
-        <package android:name="mobi.mmdt.ott" />
-        <package android:name="ir.splus.messenger" />
         <package android:name="app.rbmain.a" />
         <package android:name="ir.resaneh1.iptv" />
+        <package android:name="mobi.mmdt.ott" />
+        <package android:name="ir.splus.messenger" />
         <package android:name="ir.medu.shad" />
         <package android:name="com.gapafzar.messenger" />
         <package android:name="net.igap" />
         <package android:name="com.instagram.android" />
+        <package android:name="cab.snapp.passenger" />
+        <package android:name="taxi.tap30.passenger" />
         <package android:name="com.spotify.music" />
         <package android:name="com.google.android.youtube" />
         <package android:name="com.duolingo" />
@@ -83,45 +122,42 @@
     </queries>
 
     <application
-        android:name=".NovaApplication"
+        android:name="com.nava.lifeos.NavaApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
-        android:usesCleartextTraffic="false"
         android:hardwareAccelerated="true"
-        android:largeHeap="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/AppTheme">
+        android:theme="@style/Theme.Nava"
+        android:usesCleartextTraffic="false"
+        tools:targetApi="35">
 
-        <!-- اکتیویتی اصلی اپلیکیشن NOVA -->
         <activity
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
-            android:name=".MainActivity"
-            android:label="@string/title_activity_main"
-            android:theme="@style/AppTheme.NoActionBarLaunch"
+            android:name="com.nava.lifeos.MainActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density"
+            android:exported="true"
             android:launchMode="singleTask"
-            android:windowSoftInputMode="adjustResize"
-            android:exported="true">
-
+            android:theme="@style/Theme.Nava.Splash"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
-        <!-- اکتیویتی شفاف Overlay برای احضار به عنوان Default Digital Assistant -->
         <activity
-            android:name=".AssistActivity"
-            android:label="دستیار NOVA"
-            android:theme="@style/AppTheme.Translucent"
-            android:taskAffinity="com.nava.lifeos.assist"
-            android:launchMode="singleInstance"
+            android:name="com.nava.lifeos.AssistOverlayActivity"
             android:excludeFromRecents="true"
-            android:windowSoftInputMode="adjustResize"
-            android:exported="true">
-
+            android:exported="true"
+            android:label="@string/assist_label"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.nava.lifeos.assist"
+            android:theme="@style/Theme.Nava.Overlay"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -133,7 +169,12 @@
         </activity>
 
         <service
-            android:name=".NovaAccessibilityService"
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
+        <service
+            android:name="com.nova.lifeos.NovaAccessibilityService"
             android:exported="false"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
@@ -145,7 +186,7 @@
         </service>
 
         <service
-            android:name=".NovaNotificationListener"
+            android:name="com.nova.lifeos.NovaNotificationListener"
             android:exported="false"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
@@ -154,7 +195,7 @@
         </service>
 
         <receiver
-            android:name=".mcp.PackageChangeReceiver"
+            android:name="com.nova.lifeos.mcp.PackageChangeReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.PACKAGE_ADDED" />
@@ -165,13 +206,17 @@
         </receiver>
 
         <receiver
-            android:name=".sms.NovaSmsReceiver"
+            android:name="com.nova.lifeos.sms.NovaSmsReceiver"
             android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">
             <intent-filter android:priority="999">
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name="com.nava.lifeos.skills.ReminderAlarmReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -182,6 +227,16 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Per-app locale persistence backport for API 24-32 -->
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
+        </service>
 
     </application>
 </manifest>

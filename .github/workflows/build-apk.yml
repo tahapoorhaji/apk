@@ -1,4 +1,4 @@
-name: Build NOVA Android APK
+name: Build Nava Native Android APK
 
 on:
   push:
@@ -13,12 +13,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Setup Java 17
+      - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -27,32 +22,39 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install dependencies and build web bundle
-        run: |
-          npm install --legacy-peer-deps
-          npm run build
-          npx cap sync android
-
       - name: Download Sherpa-ONNX 1.12.21 Android AAR
         run: |
           mkdir -p android/app/libs
           rm -f android/app/libs/*.aar
           curl -fSL -o android/app/libs/sherpa-onnx-1.12.21.aar "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.21/sherpa-onnx-1.12.21.aar"
 
-      - name: Build Debug APK
-        working-directory: android
-        run: |
-          chmod +x gradlew
-          for attempt in 1 2 3; do
-            ./gradlew --no-daemon --stacktrace --max-workers=2 assembleDebug && break
-            if [ "$attempt" -eq 3 ]; then
-              exit 1
-            fi
-            sleep $((attempt * 15))
-          done
+      - name: Make Gradle wrapper executable
+        run: chmod +x android/gradlew
 
-      - name: Upload NOVA APK
+      - name: Run Unit Tests
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
+
+      - name: Build Debug APK (signed with nova-debug.keystore)
+        working-directory: android
+        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+
+      - name: Upload Nava Native Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-debug-apk
+          name: nava-native-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Run Android Lint (Report)
+        working-directory: android
+        continue-on-error: true
+        run: ./gradlew :app:lintDebug --no-daemon --console=plain
+
+      - name: Upload Android Lint Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nava-lint-report
+          path: android/app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore

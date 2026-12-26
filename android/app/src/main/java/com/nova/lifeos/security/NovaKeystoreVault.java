@@ -96,6 +96,12 @@ public final class NovaKeystoreVault {
         }
     }
 
+    public static synchronized void removeSecret(Context context, String key) {
+        if (context == null || key == null) return;
+        SharedPreferences prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().remove(key).apply();
+    }
+
     public static synchronized String getOrCreateDatabasePassphrase(Context context) {
         String existing = getSecret(context, DB_PASSPHRASE_KEY);
         if (existing != null && !existing.isEmpty()) {
@@ -106,7 +112,9 @@ public final class NovaKeystoreVault {
         String generated = Base64.encodeToString(randomBytes, Base64.NO_WRAP);
         try {
             putSecret(context, DB_PASSPHRASE_KEY, generated);
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to persist vault passphrase", e);
+        }
         return generated;
     }
 }

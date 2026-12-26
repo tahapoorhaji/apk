@@ -9,8 +9,6 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
-
-import com.getcapacitor.JSObject;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -18,14 +16,39 @@ import android.service.notification.StatusBarNotification;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
+/**
+ * Capacitor-free Notification Listener Service:
+ *  - Preserves dismissed notifications in RECENT (does not wipe on read).
+ *  - Caches app labels.
+ *  - Provides MediaSessionManager transport controls for MusicSkill.
+ */
 public class NovaNotificationListener extends NotificationListenerService {
+
+    public static final class MediaMeta {
+        public final boolean active;
+        public final String title;
+        public final String artist;
+        public final boolean isPlaying;
+        public final String packageName;
+
+        MediaMeta(boolean active, String title, String artist, boolean isPlaying, String packageName) {
+            this.active = active;
+            this.title = title;
+            this.artist = artist;
+            this.isPlaying = isPlaying;
+            this.packageName = packageName;
+        }
+    }
 
     private static volatile NovaNotificationListener instance = null;
     private static final LinkedList<JSONObject> RECENT = new LinkedList<>();
-    private static final int MAX_ITEMS = 25;
+    private static final Map<String, String> APP_LABEL_CACHE = new HashMap<>();
+    private static final int MAX_ITEMS = 30;
 
     public static boolean isConnected() {
         return instance != null;
@@ -35,7 +58,7 @@ public class NovaNotificationListener extends NotificationListenerService {
     public void onListenerConnected() {
         super.onListenerConnected();
         instance = this;
-        refreshActive();
+        loadActiveOnConnect();
     }
 
     @Override
@@ -50,19 +73,14 @@ public class NovaNotificationListener extends NotificationListenerService {
         addSbn(sbn);
     }
 
-    private void refreshActive() {
+    private void loadActiveOnConnect() {
         try {
             StatusBarNotification[] active = getActiveNotifications();
             if (active == null) return;
-            synchronized (RECENT) {
-                RECENT.clear();
-            }
             for (StatusBarNotification sbn : active) {
-                if (sbn != null && !sbn.isOngoing()) {
-                    addSbn(sbn);
-                }
+                if (sbn != null && !sbn.isOngoing()) addSbn(sbn);
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     private void addSbn(StatusBarNotification sbn) {
@@ -75,13 +93,21 @@ public class NovaNotificationListener extends NotificationListenerService {
         String text = textSeq != null ? textSeq.toString().trim() : "";
         if (title.isEmpty() && text.isEmpty()) return;
 
-        String appName = sbn.getPackageName();
-        try {
-            PackageManager pm = getPackageManager();
-            ApplicationInfo ai = pm.getApplicationInfo(sbn.getPackageName(), 0);
-            CharSequence label = pm.getApplicationLabel(ai);
-            if (label != null) appName = label.toString();
-        } catch (Exception ignored) {}
+        String pkg = sbn.getPackageName();
+        String appName;
+        synchronized (APP_LABEL_CACHE) {
+            appName = APP_LABEL_CACHE.get(pkg);
+            if (appName == null) {
+                appName = pkg;
+                try {
+                    PackageManager pm = getPackageManager();
+                    ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                    CharSequence label = pm.getApplicationLabel(ai);
+                    if (label != null) appName = label.toString();
+                } catch (Throwable ignored) {}
+                APP_LABEL_CACHE.put(pkg, appName);
+            }
+        }
 
         try {
             JSONObject obj = new JSONObject();
@@ -91,23 +117,15 @@ public class NovaNotificationListener extends NotificationListenerService {
             obj.put("time", sbn.getPostTime());
             synchronized (RECENT) {
                 RECENT.addFirst(obj);
-                while (RECENT.size() > MAX_ITEMS) {
-                    RECENT.removeLast();
-                }
+                while (RECENT.size() > MAX_ITEMS) RECENT.removeLast();
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     public static String getRecentJson() {
-        NovaNotificationListener svc = instance;
-        if (svc != null) {
-            svc.refreshActive();
-        }
         JSONArray arr = new JSONArray();
         synchronized (RECENT) {
-            for (JSONObject o : RECENT) {
-                arr.put(o);
-            }
+            for (JSONObject o : RECENT) arr.put(o);
         }
         return arr.toString();
     }
@@ -118,20 +136,16 @@ public class NovaNotificationListener extends NotificationListenerService {
         }
         NovaNotificationListener svc = instance;
         if (svc != null) {
-            try {
-                svc.cancelAllNotifications();
-            } catch (Exception ignored) {}
+            try { svc.cancelAllNotifications(); } catch (Throwable ignored) {}
         }
     }
 
     public static boolean controlActiveMedia(Context context, String action) {
         if (!isConnected()) return false;
         try {
-            MediaSessionManager msm =
-                (MediaSessionManager) context.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            MediaSessionManager msm = (MediaSessionManager) context.getSystemService(Context.MEDIA_SESSION_SERVICE);
             if (msm == null) return false;
-            List<MediaController> controllers =
-                msm.getActiveSessions(new ComponentName(context, NovaNotificationListener.class));
+            List<MediaController> controllers = msm.getActiveSessions(new ComponentName(context, NovaNotificationListener.class));
             if (controllers == null || controllers.isEmpty()) return false;
 
             MediaController target = controllers.get(0);
@@ -145,52 +159,29 @@ public class NovaNotificationListener extends NotificationListenerService {
 
             MediaController.TransportControls tc = target.getTransportControls();
             switch (action) {
-                case "next":
-                    tc.skipToNext();
-                    return true;
-                case "previous":
-                    tc.skipToPrevious();
-                    return true;
-                case "pause":
-                    tc.pause();
-                    return true;
-                case "play":
-                    tc.play();
-                    return true;
+                case "next": tc.skipToNext(); return true;
+                case "previous": tc.skipToPrevious(); return true;
+                case "pause": tc.pause(); return true;
+                case "play": tc.play(); return true;
                 default: {
                     PlaybackState st = target.getPlaybackState();
-                    if (st != null && st.getState() == PlaybackState.STATE_PLAYING) {
-                        tc.pause();
-                    } else {
-                        tc.play();
-                    }
+                    if (st != null && st.getState() == PlaybackState.STATE_PLAYING) tc.pause();
+                    else tc.play();
                     return true;
                 }
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return false;
         }
     }
 
-    public static JSObject getActiveMediaMetadata(Context context) {
-        JSObject info = new JSObject();
-        if (!isConnected()) {
-            info.put("active", false);
-            return info;
-        }
+    public static MediaMeta getActiveMediaMetadata(Context context) {
+        if (!isConnected()) return new MediaMeta(false, "", "", false, "");
         try {
-            MediaSessionManager msm =
-                (MediaSessionManager) context.getSystemService(Context.MEDIA_SESSION_SERVICE);
-            if (msm == null) {
-                info.put("active", false);
-                return info;
-            }
-            List<MediaController> controllers =
-                msm.getActiveSessions(new ComponentName(context, NovaNotificationListener.class));
-            if (controllers == null || controllers.isEmpty()) {
-                info.put("active", false);
-                return info;
-            }
+            MediaSessionManager msm = (MediaSessionManager) context.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            if (msm == null) return new MediaMeta(false, "", "", false, "");
+            List<MediaController> controllers = msm.getActiveSessions(new ComponentName(context, NovaNotificationListener.class));
+            if (controllers == null || controllers.isEmpty()) return new MediaMeta(false, "", "", false, "");
             MediaController target = controllers.get(0);
             for (MediaController mc : controllers) {
                 PlaybackState st = mc.getPlaybackState();
@@ -204,17 +195,15 @@ public class NovaNotificationListener extends NotificationListenerService {
             String title = meta != null ? meta.getString(MediaMetadata.METADATA_KEY_TITLE) : null;
             String artist = meta != null ? meta.getString(MediaMetadata.METADATA_KEY_ARTIST) : null;
             boolean playing = st != null && st.getState() == PlaybackState.STATE_PLAYING;
-
-            info.put("active", title != null || playing);
-            info.put("title", title != null ? title : "در حال پخش");
-            info.put("artist", artist != null ? artist : "");
-            info.put("isPlaying", playing);
-            info.put("packageName", target.getPackageName());
-            info.put("source", "external");
-            return info;
-        } catch (Exception e) {
-            info.put("active", false);
-            return info;
+            return new MediaMeta(
+                title != null || playing,
+                title != null ? title : "",
+                artist != null ? artist : "",
+                playing,
+                target.getPackageName()
+            );
+        } catch (Throwable e) {
+            return new MediaMeta(false, "", "", false, "");
         }
     }
 }

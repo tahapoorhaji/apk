@@ -73,7 +73,7 @@ public final class NovaUiMacroEngine {
         }
 
         if (!NovaAccessibilityService.isServiceConnected()) {
-            return new MacroLaunchResult(false, true, "سرویس دسترسی‌پذیری NOVA فعال نیست.");
+            return new MacroLaunchResult(false, true, "سرویس دسترسی‌پذیری نوا فعال نیست.");
         }
 
         String[] candidatePackages;
@@ -237,7 +237,7 @@ public final class NovaUiMacroEngine {
     private static boolean clickByContentDescription(AccessibilityNodeInfo node, String label) {
         if (node == null || !node.isVisibleToUser()) return false;
         CharSequence desc = node.getContentDescription();
-        if (desc != null && desc.toString().toLowerCase().contains(label.toLowerCase())) {
+        if (desc != null && desc.toString().toLowerCase(java.util.Locale.ROOT).contains(label.toLowerCase(java.util.Locale.ROOT))) {
             if (clickSelfOrParent(node)) return true;
         }
         for (int i = 0; i < node.getChildCount(); i++) {

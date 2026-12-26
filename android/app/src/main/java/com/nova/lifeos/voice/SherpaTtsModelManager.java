@@ -2,7 +2,7 @@ package com.nova.lifeos.voice;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.os.Build;
+import android.os.SystemClock;
 
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
@@ -12,9 +12,8 @@ import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class SherpaTtsModelManager {
 
@@ -31,6 +30,7 @@ public final class SherpaTtsModelManager {
 
     private static final String PREFS_NAME = "nova_model_prefs";
     private static final String KEY_ACTIVE_TTS = "active_tts_voice_id";
+    private static final long PROGRESS_THROTTLE_MS = 150L;
 
     public interface DownloadCallback {
         void onProgress(int percent, long downloadedBytes, long totalBytes, String status);
@@ -45,9 +45,10 @@ public final class SherpaTtsModelManager {
 
     public static String normalizeVoiceId(String voice) {
         if (voice == null) return VOICE_AMIR;
-        String v = voice.toLowerCase();
+        String v = voice.toLowerCase(Locale.ROOT);
         if (v.contains("gyro")) return VOICE_GYRO;
         if (v.contains("ganji")) return VOICE_GANJI;
+        if (v.startsWith("piper-") || v.startsWith("custom-")) return v;
         return VOICE_AMIR;
     }
 
@@ -70,7 +71,6 @@ public final class SherpaTtsModelManager {
         File persistentDir = new File(getTtsRoot(context), id);
         if (hasValidTtsFiles(persistentDir)) return persistentDir;
 
-        // Backward compatibility with legacy v8.0 path
         if (VOICE_AMIR.equals(id)) {
             File legacyExt = context.getExternalFilesDir("models");
             if (legacyExt != null) {
@@ -84,7 +84,12 @@ public final class SherpaTtsModelManager {
     }
 
     public static File getTtsModelDir(Context context) {
-        return getVoiceModelDir(context, getActiveVoiceId(context));
+        String active = getActiveVoiceId(context);
+        if (isInstalled(context, active)) return getVoiceModelDir(context, active);
+        if (isInstalled(context, VOICE_AMIR)) return getVoiceModelDir(context, VOICE_AMIR);
+        if (isInstalled(context, VOICE_GYRO)) return getVoiceModelDir(context, VOICE_GYRO);
+        if (isInstalled(context, VOICE_GANJI)) return getVoiceModelDir(context, VOICE_GANJI);
+        return new File(getTtsRoot(context), active);
     }
 
     private static boolean hasValidTtsFiles(File dir) {
@@ -93,9 +98,9 @@ public final class SherpaTtsModelManager {
         File tokens = findExactFileRecursive(dir, "tokens.txt");
         File espeak = findEspeakDirRecursive(dir);
         File phontab = espeak != null ? new File(espeak, "phontab") : null;
-        return onnx != null && onnx.length() > 100_000
-            && tokens != null && tokens.length() > 0
-            && phontab != null && phontab.exists() && phontab.length() > 0;
+        return onnx != null && onnx.length() > 100_000L
+            && tokens != null && tokens.length() > 0L
+            && phontab != null && phontab.exists() && phontab.length() > 0L;
     }
 
     public static File findOnnxFile(Context context) {
@@ -125,128 +130,133 @@ public final class SherpaTtsModelManager {
         return hasValidTtsFiles(getVoiceModelDir(context, voiceId));
     }
 
-    public static double getInstalledSizeMb(Context context) {
-        return getInstalledSizeMb(context, getActiveVoiceId(context));
-    }
-
-    public static double getInstalledSizeMb(Context context, String voiceId) {
+    public static long getInstalledBytes(Context context, String voiceId) {
         File dir = getVoiceModelDir(context, voiceId);
-        if (!dir.exists()) return 0;
-        long bytes = folderSize(dir);
-        return Math.round((bytes / (1024.0 * 1024.0)) * 10.0) / 10.0;
+        return dir.exists() ? VoskModelManager.folderSize(dir) : 0L;
     }
 
-    public static boolean deleteModel(Context context) {
-        boolean a = deleteRecursive(getTtsRoot(context));
-        File legacyExt = context.getExternalFilesDir("models");
-        boolean b = legacyExt != null && deleteRecursive(new File(legacyExt, "tts-fa"));
-        boolean c = deleteRecursive(new File(new File(context.getFilesDir(), "models"), "tts-fa"));
-        SherpaTtsProvider.resetEngine();
-        return a || b || c;
+    public static long getAllTtsBytes(Context context) {
+        return VoskModelManager.folderSize(getTtsRoot(context));
     }
 
     public static boolean deleteModel(Context context, String voiceId) {
         String id = normalizeVoiceId(voiceId);
-        File dir = getVoiceModelDir(context, id);
-        boolean deleted = deleteRecursive(dir);
+        boolean deleted = VoskModelManager.deleteRecursive(getVoiceModelDir(context, id));
         if (id.equals(getActiveVoiceId(context))) {
             SherpaTtsProvider.resetEngine();
         }
         return deleted;
     }
 
-    public static void downloadAndInstall(Context context, String voice, DownloadCallback callback) {
-        final String id = normalizeVoiceId(voice);
-        final String[] mirrorUrls = VOICE_GYRO.equals(id)
-            ? new String[]{ GYRO_URL }
-            : VOICE_GANJI.equals(id)
-                ? new String[]{ GANJI_URL }
-                : new String[]{ AMIR_URL };
+    /**
+     * Synchronous tar.bz2 install intended for WorkManager execution.
+     */
+    public static boolean downloadAndInstallSync(
+        Context context,
+        String voiceId,
+        String[] customMirrors,
+        AtomicBoolean cancelled,
+        DownloadCallback callback
+    ) {
+        final String id = normalizeVoiceId(voiceId);
+        final String[] mirrorUrls = (customMirrors != null && customMirrors.length > 0)
+            ? customMirrors
+            : (VOICE_GYRO.equals(id)
+                ? new String[]{ GYRO_URL }
+                : VOICE_GANJI.equals(id)
+                    ? new String[]{ GANJI_URL }
+                    : new String[]{ AMIR_URL });
 
-        new Thread(() -> {
-            File ttsRoot = getTtsRoot(context);
-            if (!ttsRoot.exists()) ttsRoot.mkdirs();
+        File ttsRoot = getTtsRoot(context);
+        if (!ttsRoot.exists()) ttsRoot.mkdirs();
 
-            File archiveFile = new File(ttsRoot, id + "-tmp.tar.bz2");
-            File tempExtract = new File(ttsRoot, id + "-tmp");
-            File targetDir = new File(ttsRoot, id);
+        File archiveFile = new File(ttsRoot, id + "-tmp.tar.bz2");
+        File tempExtract = new File(ttsRoot, id + "-tmp");
+        File targetDir = new File(ttsRoot, id);
 
-            try {
-                callback.onProgress(0, 0, 0, "connecting");
-                final int[] lastPercent = { -1 };
-                long downloaded = VoskModelManager.downloadFileWithMirrors(
-                    mirrorUrls,
-                    archiveFile,
-                    20_000_000L,
-                    (done, total) -> {
-                        int pct = total > 0 ? (int) ((done * 82) / total) : 40;
-                        if (pct != lastPercent[0]) {
-                            lastPercent[0] = pct;
-                            callback.onProgress(pct, done, total, "downloading");
-                        }
+        try {
+            if (callback != null) callback.onProgress(0, 0, 0, "connecting");
+            final int[] lastPct = { -1 };
+            final long[] lastEmit = { 0L };
+
+            long downloaded = VoskModelManager.downloadFileWithMirrors(
+                mirrorUrls,
+                archiveFile,
+                20_000_000L,
+                cancelled,
+                (done, total) -> {
+                    int pct = total > 0 ? (int) ((done * 82) / total) : 40;
+                    long now = SystemClock.elapsedRealtime();
+                    if (pct != lastPct[0] && (now - lastEmit[0] >= PROGRESS_THROTTLE_MS || pct >= 82)) {
+                        lastPct[0] = pct;
+                        lastEmit[0] = now;
+                        if (callback != null) callback.onProgress(pct, done, total, "downloading");
                     }
-                );
+                }
+            );
 
-                callback.onProgress(86, downloaded, downloaded, "extracting");
-                deleteRecursive(tempExtract);
-                tempExtract.mkdirs();
+            if (cancelled != null && cancelled.get()) throw new InterruptedException("دانلود لغو شد.");
+            if (callback != null) callback.onProgress(86, downloaded, downloaded, "extracting");
 
-                try (FileInputStream fis = new FileInputStream(archiveFile);
-                     BufferedInputStream bis = new BufferedInputStream(fis);
-                     BZip2CompressorInputStream bzIn = new BZip2CompressorInputStream(bis);
-                     TarArchiveInputStream tarIn = new TarArchiveInputStream(bzIn)) {
+            VoskModelManager.deleteRecursive(tempExtract);
+            tempExtract.mkdirs();
 
-                    String canonicalRoot = tempExtract.getCanonicalPath() + File.separator;
-                    TarArchiveEntry entry;
-                    byte[] buffer = new byte[16384];
+            try (FileInputStream fis = new FileInputStream(archiveFile);
+                 BufferedInputStream bis = new BufferedInputStream(fis);
+                 BZip2CompressorInputStream bzIn = new BZip2CompressorInputStream(bis);
+                 TarArchiveInputStream tarIn = new TarArchiveInputStream(bzIn)) {
 
-                    while ((entry = tarIn.getNextEntry()) != null) {
-                        File outFile = new File(tempExtract, entry.getName());
-                        if (!outFile.getCanonicalPath().startsWith(canonicalRoot)) {
-                            throw new SecurityException("Tar path traversal blocked");
-                        }
-                        if (entry.isDirectory()) {
-                            outFile.mkdirs();
-                        } else {
-                            File parent = outFile.getParentFile();
-                            if (parent != null && !parent.exists()) parent.mkdirs();
-                            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                                int len;
-                                while ((len = tarIn.read(buffer)) > 0) {
-                                    fos.write(buffer, 0, len);
-                                }
+                String canonicalRoot = tempExtract.getCanonicalPath() + File.separator;
+                TarArchiveEntry entry;
+                byte[] buffer = new byte[16384];
+
+                while ((entry = tarIn.getNextEntry()) != null) {
+                    if (cancelled != null && cancelled.get()) throw new InterruptedException("دانلود لغو شد.");
+                    File outFile = new File(tempExtract, entry.getName());
+                    if (!outFile.getCanonicalPath().startsWith(canonicalRoot)) {
+                        throw new SecurityException("Tar path traversal blocked");
+                    }
+                    if (entry.isDirectory()) {
+                        outFile.mkdirs();
+                    } else {
+                        File parent = outFile.getParentFile();
+                        if (parent != null && !parent.exists()) parent.mkdirs();
+                        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                            int len;
+                            while ((len = tarIn.read(buffer)) > 0) {
+                                fos.write(buffer, 0, len);
                             }
                         }
                     }
                 }
+            }
 
-                File sourceRoot = tempExtract;
-                File[] children = tempExtract.listFiles();
-                if (children != null && children.length == 1 && children[0].isDirectory()) {
-                    sourceRoot = children[0];
-                }
+            File sourceRoot = tempExtract;
+            File[] children = tempExtract.listFiles();
+            if (children != null && children.length == 1 && children[0].isDirectory()) {
+                sourceRoot = children[0];
+            }
 
-                deleteRecursive(targetDir);
-                if (!sourceRoot.renameTo(targetDir)) {
-                    callback.onComplete(false, "خطا در ذخیره‌سازی مدل صدای فارسی");
-                    return;
-                }
+            if (!hasValidTtsFiles(sourceRoot)) {
+                throw new IllegalStateException("فایل‌های ضروری صدا کامل استخراج نشدند.");
+            }
 
-                if (!hasValidTtsFiles(targetDir)) {
-                    callback.onComplete(false, "فایل‌های ضروری مدل (.onnx / tokens.txt / espeak-ng-data) کامل استخراج نشدند.");
-                    return;
-                }
-
-                setActiveVoiceId(context, id);
+            VoskModelManager.atomicSwapDir(sourceRoot, targetDir);
+            setActiveVoiceId(context, id);
+            if (callback != null) {
                 callback.onProgress(100, downloaded, downloaded, "ready");
                 callback.onComplete(true, "صدای فارسی آفلاین با موفقیت نصب و فعال شد.");
-            } catch (Exception e) {
-                callback.onComplete(false, "خطا در دانلود صدای فارسی: " + e.getMessage());
-            } finally {
-                deleteRecursive(tempExtract);
-                archiveFile.delete();
             }
-        }).start();
+            return true;
+        } catch (Exception e) {
+            if (callback != null) {
+                callback.onComplete(false, e.getMessage() != null ? e.getMessage() : "خطا در دانلود صدا");
+            }
+            return false;
+        } finally {
+            VoskModelManager.deleteRecursive(tempExtract);
+            if (archiveFile.exists()) archiveFile.delete();
+        }
     }
 
     private static File findFileByExtensionRecursive(File dir, String ext) {
@@ -295,26 +305,5 @@ public final class SherpaTtsModelManager {
             }
         }
         return null;
-    }
-
-    private static long folderSize(File dir) {
-        long sum = 0;
-        File[] files = dir.listFiles();
-        if (files == null) return 0;
-        for (File f : files) {
-            sum += f.isDirectory() ? folderSize(f) : f.length();
-        }
-        return sum;
-    }
-
-    private static boolean deleteRecursive(File file) {
-        if (file == null || !file.exists()) return true;
-        if (file.isDirectory()) {
-            File[] children = file.listFiles();
-            if (children != null) {
-                for (File c : children) deleteRecursive(c);
-            }
-        }
-        return file.delete();
     }
 }

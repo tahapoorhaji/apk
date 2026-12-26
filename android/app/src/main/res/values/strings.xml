@@ -1,8 +1,74 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">نوا</string>
-    <string name="title_activity_main">نوا</string>
-    <string name="package_name">com.nava.lifeos</string>
-    <string name="custom_url_scheme">com.nava.lifeos</string>
-    <string name="nova_accessibility_desc">کمک اختیاری برای ارسال خودکار پیام‌های تاییدشده توسط دستیار صوتی نوا</string>
+    <string name="app_name">Nava</string>
+    <string name="assist_label">Nava Assistant</string>
+    <string name="nava_accessibility_desc">Optional helper for UI actions when no official Android Intent exists for Nava Assistant.</string>
+    <string name="notif_channel_downloads">Offline Model Downloads</string>
+    <string name="notif_channel_reminders">Nava Reminders</string>
+    <string name="notif_download_title">Downloading offline voice model</string>
+    <string name="notif_download_complete">Model installed successfully</string>
+    <string name="notif_download_failed">Model download failed</string>
+
+    <!-- Navigation & Common -->
+    <string name="nav_hub">Assistant</string>
+    <string name="nav_models">Models &amp; Voice</string>
+    <string name="nav_settings">Settings</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_replay">Replay</string>
+    <string name="action_send">Send</string>
+    <string name="action_download">Download</string>
+    <string name="action_activate">Use</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_active">Active</string>
+    <string name="action_preview">Preview</string>
+    <string name="action_enable">Enable</string>
+    <string name="action_granted">Granted</string>
+    <string name="action_optional">Optional</string>
+    <string name="action_try">Try</string>
+    <string name="action_close">Close</string>
+
+    <!-- Hub -->
+    <string name="hub_status_offline_ready">Offline ready</string>
+    <string name="hub_status_online_fallback">System speech</string>
+    <string name="hub_empty_title">Ask Nava anything</string>
+    <string name="hub_empty_subtitle">100% offline Persian voice assistant using official Android Intents.</string>
+    <string name="hub_input_hint">Type a command…</string>
+    <string name="hub_listening">Listening…</string>
+    <string name="hub_thinking">Processing…</string>
+    <string name="hub_speaking">Speaking…</string>
+    <string name="hub_tap_to_speak">Tap orb to speak</string>
+
+    <!-- Models -->
+    <string name="models_title">Models &amp; Voice</string>
+    <string name="models_stt_section">Speech Recognition (STT)</string>
+    <string name="models_tts_section">Persian Voice (TTS)</string>
+    <string name="models_storage_hint">Stored locally on device — zero cloud uploads.</string>
+
+    <!-- Settings & Permissions -->
+    <string name="settings_title">Settings &amp; Capabilities</string>
+    <string name="settings_permissions">Permission Center</string>
+    <string name="settings_capabilities">Capabilities Guide</string>
+    <string name="settings_preferences">Preferences</string>
+    <string name="pref_navigator">Preferred Navigator</string>
+    <string name="pref_call_mode">Call Mode</string>
+    <string name="pref_call_dialer">Safe Dialer</string>
+    <string name="pref_call_direct">Direct Call</string>
+    <string name="pref_auto_relisten">Auto-Relisten on questions</string>
+    <string name="pref_theme">Appearance</string>
+    <string name="pref_theme_system">System</string>
+    <string name="pref_theme_dark">Dark</string>
+    <string name="pref_theme_light">Light</string>
+    <string name="pref_language">Language</string>
+    <string name="pref_lang_auto">Auto</string>
+    <string name="pref_lang_fa">فارسی</string>
+    <string name="pref_lang_en">English</string>
+    <string name="perm_mic">Microphone</string>
+    <string name="perm_contacts">Contacts</string>
+    <string name="perm_calls">Phone Calls</string>
+    <string name="perm_sms">SMS Messages</string>
+    <string name="perm_notifications">Notifications</string>
+    <string name="perm_default_assistant">Default Assistant</string>
+    <string name="perm_accessibility">Accessibility (Optional)</string>
 </resources>

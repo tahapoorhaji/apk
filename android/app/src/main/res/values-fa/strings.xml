@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">نوا</string>
+    <string name="assist_label">دستیار نوا</string>
+    <string name="nava_accessibility_desc">کمک اختیاری برای انجام کارها روی صفحه وقتی راه رسمی اندروید وجود ندارد.</string>
+    <string name="notif_channel_downloads">دانلود مدل‌های آفلاین</string>
+    <string name="notif_channel_reminders">یادآورهای نوا</string>
+    <string name="notif_download_title">در حال دانلود مدل صوتی آفلاین</string>
+    <string name="notif_download_complete">مدل با موفقیت نصب شد</string>
+    <string name="notif_download_failed">خطا در دانلود مدل</string>
+
+    <!-- Navigation & Common -->
+    <string name="nav_hub">دستیار</string>
+    <string name="nav_models">مدل‌ها و صدا</string>
+    <string name="nav_settings">تنظیمات</string>
+    <string name="action_cancel">لغو</string>
+    <string name="action_confirm">تایید</string>
+    <string name="action_copy">کپی</string>
+    <string name="action_replay">پخش مجدد</string>
+    <string name="action_send">ارسال</string>
+    <string name="action_download">دانلود</string>
+    <string name="action_activate">فعال‌سازی</string>
+    <string name="action_delete">حذف</string>
+    <string name="action_active">فعال</string>
+    <string name="action_preview">تست صدا</string>
+    <string name="action_enable">فعال کردن</string>
+    <string name="action_granted">مجاز</string>
+    <string name="action_optional">اختیاری</string>
+    <string name="action_try">امتحان کن</string>
+    <string name="action_close">بستن</string>
+
+    <!-- Hub -->
+    <string name="hub_status_offline_ready">آفلاین آماده</string>
+    <string name="hub_status_online_fallback">گفتار سیستم</string>
+    <string name="hub_empty_title">هر کاری داری از نوا بپرس</string>
+    <string name="hub_empty_subtitle">دستیار صوتی ۱۰۰٪ آفلاین فارسی با اجرای مستقیم روی اندروید.</string>
+    <string name="hub_input_hint">دستورت رو بنویس…</string>
+    <string name="hub_listening">در حال شنیدن…</string>
+    <string name="hub_thinking">در حال پردازش…</string>
+    <string name="hub_speaking">در حال پاسخ…</string>
+    <string name="hub_tap_to_speak">برای صحبت روی گوی بزن</string>
+
+    <!-- Models -->
+    <string name="models_title">مدل‌ها و صدا</string>
+    <string name="models_stt_section">تشخیص گفتار (STT)</string>
+    <string name="models_tts_section">صدای فارسی (TTS)</string>
+    <string name="models_storage_hint">ذخیره‌سازی کاملاً محلی روی گوشی — بدون ارسال صدا به اینترنت.</string>
+
+    <!-- Settings & Permissions -->
+    <string name="settings_title">تنظیمات و قابلیت‌ها</string>
+    <string name="settings_permissions">مرکز دسترسی‌ها</string>
+    <string name="settings_capabilities">راهنمای قابلیت‌ها</string>
+    <string name="settings_preferences">ترجیحات</string>
+    <string name="pref_navigator">مسیریاب پیش‌فرض</string>
+    <string name="pref_call_mode">روش تماس</string>
+    <string name="pref_call_dialer">باز کردن شماره‌گیر</string>
+    <string name="pref_call_direct">تماس مستقیم</string>
+    <string name="pref_auto_relisten">شنیدن خودکار بعد از سوال</string>
+    <string name="pref_theme">ظاهر</string>
+    <string name="pref_theme_system">هماهنگ با سیستم</string>
+    <string name="pref_theme_dark">تیره</string>
+    <string name="pref_theme_light">روشن</string>
+    <string name="pref_language">زبان</string>
+    <string name="pref_lang_auto">خودکار</string>
+    <string name="pref_lang_fa">فارسی</string>
+    <string name="pref_lang_en">English</string>
+    <string name="perm_mic">میکروفون</string>
+    <string name="perm_contacts">مخاطبین</string>
+    <string name="perm_calls">تماس تلفنی</string>
+    <string name="perm_sms">پیامک‌ها</string>
+    <string name="perm_notifications">اعلان‌ها</string>
+    <string name="perm_default_assistant">دستیار پیش‌فرض</string>
+    <string name="perm_accessibility">دسترسی‌پذیری (اختیاری)</string>
+</resources>

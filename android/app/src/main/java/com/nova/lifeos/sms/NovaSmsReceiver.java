@@ -6,12 +6,22 @@ import android.content.Intent;
 import android.provider.Telephony;
 import android.telephony.SmsMessage;
 
-import com.getcapacitor.JSObject;
-
 public class NovaSmsReceiver extends BroadcastReceiver {
 
+    public static final class IncomingSms {
+        public final String address;
+        public final String body;
+        public final long timestampMs;
+
+        public IncomingSms(String address, String body, long timestampMs) {
+            this.address = address;
+            this.body = body;
+            this.timestampMs = timestampMs;
+        }
+    }
+
     public interface SmsEventBridge {
-        void onIncomingSms(JSObject payload);
+        void onIncomingSms(IncomingSms sms);
     }
 
     private static volatile SmsEventBridge activeBridge;
@@ -27,25 +37,24 @@ public class NovaSmsReceiver extends BroadcastReceiver {
         }
         try {
             SmsMessage[] messages = Telephony.Sms.Intents.getMessagesFromIntent(intent);
-            if (messages == null || messages.length == 0) return;
+            if (messages == null || messages.length == 0 || messages[0] == null) return;
 
             StringBuilder body = new StringBuilder();
             String sender = messages[0].getDisplayOriginatingAddress();
             long timestamp = messages[0].getTimestampMillis();
             for (SmsMessage msg : messages) {
-                if (msg.getMessageBody() != null) {
+                if (msg != null && msg.getMessageBody() != null) {
                     body.append(msg.getMessageBody());
                 }
             }
 
-            JSObject payload = new JSObject();
-            payload.put("address", sender != null ? sender : "");
-            payload.put("body", body.toString());
-            payload.put("date", timestamp);
-
             SmsEventBridge bridge = activeBridge;
             if (bridge != null) {
-                bridge.onIncomingSms(payload);
+                bridge.onIncomingSms(new IncomingSms(
+                    sender != null ? sender : "",
+                    body.toString(),
+                    timestamp
+                ));
             }
         } catch (Throwable ignored) {}
     }

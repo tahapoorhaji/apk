@@ -65,7 +65,7 @@ public final class NovaMessengerDispatcher {
                     if (pkg != null) intent.setPackage(pkg);
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     context.startActivity(intent);
-                    if (pkg != null) NovaAccessibilityService.armForPackage(pkg);
+                    if (pkg != null && NovaAccessibilityService.isServiceConnected()) NovaAccessibilityService.armForPackage(pkg);
                     return new DispatchResult(true, pkg != null ? pkg : "com.whatsapp", "واتساپ");
                 } catch (Exception ignored) {}
             }
@@ -85,7 +85,7 @@ public final class NovaMessengerDispatcher {
                     } catch (Exception ignored) {}
                 }
                 if (sendTextToPackage(context, pkg, safeBody)) {
-                    NovaAccessibilityService.armForPackage(pkg);
+                    if (NovaAccessibilityService.isServiceConnected()) NovaAccessibilityService.armForPackage(pkg);
                     return new DispatchResult(true, pkg, "تلگرام");
                 }
             }
@@ -96,7 +96,7 @@ public final class NovaMessengerDispatcher {
         if (candidates != null) {
             String installedPkg = findInstalledPackage(pm, candidates);
             if (installedPkg != null && sendTextToPackage(context, installedPkg, safeBody)) {
-                NovaAccessibilityService.armForPackage(installedPkg);
+                if (NovaAccessibilityService.isServiceConnected()) NovaAccessibilityService.armForPackage(installedPkg);
                 return new DispatchResult(true, installedPkg, key);
             }
         }
@@ -114,7 +114,7 @@ public final class NovaMessengerDispatcher {
                 if (pkg.toLowerCase(Locale.ROOT).contains(key)
                     || label.toLowerCase(Locale.ROOT).contains(key)) {
                     if (sendTextToPackage(context, pkg, safeBody)) {
-                        NovaAccessibilityService.armForPackage(pkg);
+                        if (NovaAccessibilityService.isServiceConnected()) NovaAccessibilityService.armForPackage(pkg);
                         return new DispatchResult(true, pkg, label);
                     }
                 }

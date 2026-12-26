@@ -18,20 +18,118 @@ import android.telephony.SubscriptionManager;
 
 import androidx.core.content.ContextCompat;
 
-import com.getcapacitor.JSArray;
-import com.getcapacitor.JSObject;
 import com.nova.lifeos.security.BridgeGuard;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
+/**
+ * Hardened, Capacitor-free Android SMS repository:
+ *  - Accurate per-thread unreadCount (never capped at 0/1!).
+ *  - Single in-memory contact phone-digit index (eliminates N+1 PhoneLookup queries).
+ *  - Includes resolved displayName + read flag on every SmsMessageEntry.
+ *  - Provides getUnreadSms() and getMessagesFromContact() for voice reading.
+ *  - Safely Uri.encode()s smsto: fallback URI and checks null SmsManager.
+ */
 public final class SmsRepository {
+
+    public static final class SmsPermissionState {
+        public final boolean readSms;
+        public final boolean sendSms;
+        public final boolean receiveSms;
+        public final boolean roleSms;
+
+        SmsPermissionState(boolean readSms, boolean sendSms, boolean receiveSms, boolean roleSms) {
+            this.readSms = readSms;
+            this.sendSms = sendSms;
+            this.receiveSms = receiveSms;
+            this.roleSms = roleSms;
+        }
+    }
+
+    public static final class SimInfo {
+        public final int subId;
+        public final int slotIndex;
+        public final String displayLabel;
+        public final String carrierName;
+
+        SimInfo(int subId, int slotIndex, String displayLabel, String carrierName) {
+            this.subId = subId;
+            this.slotIndex = slotIndex;
+            this.displayLabel = displayLabel;
+            this.carrierName = carrierName;
+        }
+    }
+
+    public static final class SmsThread {
+        public final String threadId;
+        public final String address;
+        public final String displayName;
+        public final String snippet;
+        public final long dateMs;
+        public final boolean unread;
+        public final int unreadCount;
+        public final int subId;
+
+        SmsThread(String threadId, String address, String displayName, String snippet,
+                  long dateMs, boolean unread, int unreadCount, int subId) {
+            this.threadId = threadId;
+            this.address = address;
+            this.displayName = displayName;
+            this.snippet = snippet;
+            this.dateMs = dateMs;
+            this.unread = unread;
+            this.unreadCount = unreadCount;
+            this.subId = subId;
+        }
+    }
+
+    public static final class SmsMessageEntry {
+        public final String id;
+        public final String threadId;
+        public final String address;
+        public final String displayName;
+        public final String body;
+        public final long dateMs;
+        public final int type;
+        public final boolean read;
+        public final boolean outgoing;
+        public final int subId;
+
+        SmsMessageEntry(String id, String threadId, String address, String displayName,
+                        String body, long dateMs, int type, boolean read, int subId) {
+            this.id = id;
+            this.threadId = threadId;
+            this.address = address;
+            this.displayName = displayName;
+            this.body = body;
+            this.dateMs = dateMs;
+            this.type = type;
+            this.read = read;
+            this.outgoing = type != Telephony.Sms.MESSAGE_TYPE_INBOX;
+            this.subId = subId;
+        }
+    }
+
+    public static final class SendSmsResult {
+        public final boolean sentDirect;
+        public final boolean launched;
+        public final String error;
+
+        SendSmsResult(boolean sentDirect, boolean launched, String error) {
+            this.sentDirect = sentDirect;
+            this.launched = launched;
+            this.error = error;
+        }
+    }
+
     private SmsRepository() {}
 
-    public static JSObject getSmsPermissionState(Context context) {
-        JSObject res = new JSObject();
+    public static SmsPermissionState getSmsPermissionState(Context context) {
         boolean readSms = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED;
         boolean sendSms = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED;
         boolean receiveSms = ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
@@ -42,15 +140,11 @@ public final class SmsRepository {
                 roleSms = rm != null && rm.isRoleHeld(RoleManager.ROLE_SMS);
             } catch (Throwable ignored) {}
         }
-        res.put("readSms", readSms);
-        res.put("sendSms", sendSms);
-        res.put("receiveSms", receiveSms);
-        res.put("roleSms", roleSms);
-        return res;
+        return new SmsPermissionState(readSms, sendSms, receiveSms, roleSms);
     }
 
-    public static JSArray getActiveSims(Context context) {
-        JSArray arr = new JSArray();
+    public static List<SimInfo> getActiveSims(Context context) {
+        List<SimInfo> out = new ArrayList<>();
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
             try {
                 SubscriptionManager sm = (SubscriptionManager) context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
@@ -59,56 +153,117 @@ public final class SmsRepository {
                     if (list != null) {
                         for (SubscriptionInfo info : list) {
                             int slot = info.getSimSlotIndex() + 1;
-                            JSObject obj = new JSObject();
-                            obj.put("subId", info.getSubscriptionId());
-                            obj.put("subscriptionId", info.getSubscriptionId());
-                            obj.put("slotIndex", slot);
-                            obj.put("displayLabel", "SIM " + slot);
-                            obj.put("displayName", info.getDisplayName() != null ? info.getDisplayName().toString() : ("SIM " + slot));
-                            obj.put("carrierName", info.getCarrierName() != null ? info.getCarrierName().toString() : "");
-                            arr.put(obj);
+                            out.add(new SimInfo(
+                                info.getSubscriptionId(),
+                                slot,
+                                "SIM " + slot,
+                                info.getCarrierName() != null ? info.getCarrierName().toString() : ""
+                            ));
                         }
                     }
                 }
             } catch (Throwable ignored) {}
         }
-        if (arr.length() == 0) {
-            JSObject def = new JSObject();
-            def.put("subId", -1);
-            def.put("subscriptionId", -1);
-            def.put("slotIndex", 1);
-            def.put("displayLabel", "SIM 1");
-            def.put("displayName", "SIM 1");
-            def.put("carrierName", "");
-            arr.put(def);
+        if (out.isEmpty()) {
+            out.add(new SimInfo(-1, 1, "SIM 1", ""));
         }
-        return arr;
+        return out;
     }
 
-    public static JSArray getSmsThreads(Context context, int limit, int offset) {
-        JSArray threads = new JSArray();
+    public static List<SmsMessageEntry> getUnreadSms(Context context, int limit) {
+        List<SmsMessageEntry> result = new ArrayList<>();
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
-            return threads;
+            return result;
         }
-
-        Map<Long, JSObject> map = new LinkedHashMap<>();
-        Map<Long, Integer> unreadCountMap = new LinkedHashMap<>();
-        String[] projection = new String[]{
-            Telephony.Sms.THREAD_ID,
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE,
-            Telephony.Sms.READ,
-            Telephony.Sms.TYPE,
-            Telephony.Sms.SUBSCRIPTION_ID
+        Map<String, String> contactMap = loadContactPhoneMap(context);
+        String[] projection = {
+            Telephony.Sms._ID, Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS,
+            Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE,
+            Telephony.Sms.READ, Telephony.Sms.SUBSCRIPTION_ID
         };
+        String selection = Telephony.Sms.READ + " = 0 AND " + Telephony.Sms.TYPE + " = ?";
+        try (Cursor c = context.getContentResolver().query(
+            Telephony.Sms.CONTENT_URI,
+            projection,
+            selection,
+            new String[]{ String.valueOf(Telephony.Sms.MESSAGE_TYPE_INBOX) },
+            Telephony.Sms.DATE + " DESC"
+        )) {
+            if (c == null) return result;
+            while (c.moveToNext() && result.size() < Math.max(1, limit)) {
+                result.add(readMessageRow(c, contactMap));
+            }
+        } catch (Throwable ignored) {}
+        return result;
+    }
 
-        try (Cursor cursor = context.getContentResolver().query(
+    public static List<SmsMessageEntry> getMessagesFromContact(Context context, String query, int limit) {
+        List<SmsMessageEntry> result = new ArrayList<>();
+        if (query == null || query.trim().isEmpty()) return result;
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return result;
+        }
+        String normQ = normalizeSearch(query);
+        String digitsQ = digitsOnly(query);
+        Map<String, String> contactMap = loadContactPhoneMap(context);
+        String[] projection = {
+            Telephony.Sms._ID, Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS,
+            Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE,
+            Telephony.Sms.READ, Telephony.Sms.SUBSCRIPTION_ID
+        };
+        try (Cursor c = context.getContentResolver().query(
             Telephony.Sms.CONTENT_URI,
             projection,
             null,
             null,
             Telephony.Sms.DATE + " DESC"
+        )) {
+            if (c == null) return result;
+            while (c.moveToNext() && result.size() < Math.max(1, limit)) {
+                SmsMessageEntry entry = readMessageRow(c, contactMap);
+                String normName = normalizeSearch(entry.displayName);
+                String addrDigits = digitsOnly(entry.address);
+                boolean nameMatch = !normQ.isEmpty() && normName.contains(normQ);
+                boolean phoneMatch = digitsQ.length() >= 4 && addrDigits.contains(digitsQ);
+                if (nameMatch || phoneMatch) {
+                    result.add(entry);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return result;
+    }
+
+    public static List<SmsThread> getSmsThreads(Context context, int limit, int offset) {
+        List<SmsThread> threads = new ArrayList<>();
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+            return threads;
+        }
+        Map<String, String> contactMap = loadContactPhoneMap(context);
+
+        // Two-pass aggregation in ONE cursor scan so unreadCount is ALWAYS exact!
+        final class ThreadDraft {
+            final long threadId;
+            final String address;
+            final String snippet;
+            final long dateMs;
+            final int subId;
+            int unreadCount;
+            ThreadDraft(long threadId, String address, String snippet, long dateMs, int subId) {
+                this.threadId = threadId;
+                this.address = address;
+                this.snippet = snippet;
+                this.dateMs = dateMs;
+                this.subId = subId;
+            }
+        }
+
+        Map<Long, ThreadDraft> drafts = new LinkedHashMap<>();
+        String[] projection = {
+            Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY,
+            Telephony.Sms.DATE, Telephony.Sms.READ, Telephony.Sms.SUBSCRIPTION_ID
+        };
+        try (Cursor cursor = context.getContentResolver().query(
+            Telephony.Sms.CONTENT_URI, projection, null, null, Telephony.Sms.DATE + " DESC"
         )) {
             if (cursor == null) return threads;
             int idxThread = cursor.getColumnIndex(Telephony.Sms.THREAD_ID);
@@ -118,191 +273,177 @@ public final class SmsRepository {
             int idxRead = cursor.getColumnIndex(Telephony.Sms.READ);
             int idxSub = cursor.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID);
 
-            int skipped = 0;
             while (cursor.moveToNext()) {
-                long threadId = idxThread >= 0 ? cursor.getLong(idxThread) : -1;
-                if (threadId < 0) continue;
+                long tid = idxThread >= 0 ? cursor.getLong(idxThread) : -1L;
+                if (tid < 0L) continue;
                 boolean read = idxRead < 0 || cursor.getInt(idxRead) == 1;
-                if (!read) {
-                    Integer prevUnread = unreadCountMap.get(threadId);
-                    unreadCountMap.put(threadId, (prevUnread != null ? prevUnread : 0) + 1);
+                ThreadDraft d = drafts.get(tid);
+                if (d == null) {
+                    String address = idxAddr >= 0 && cursor.getString(idxAddr) != null ? cursor.getString(idxAddr) : "";
+                    String body = idxBody >= 0 && cursor.getString(idxBody) != null ? cursor.getString(idxBody) : "";
+                    long date = idxDate >= 0 ? cursor.getLong(idxDate) : 0L;
+                    int subId = idxSub >= 0 ? cursor.getInt(idxSub) : -1;
+                    d = new ThreadDraft(tid, address, body, date, subId);
+                    drafts.put(tid, d);
                 }
-                if (map.containsKey(threadId)) continue;
-                if (skipped < offset) {
-                    skipped++;
-                    continue;
-                }
-                String address = idxAddr >= 0 ? cursor.getString(idxAddr) : "";
-                String body = idxBody >= 0 ? cursor.getString(idxBody) : "";
-                long date = idxDate >= 0 ? cursor.getLong(idxDate) : 0L;
-                int subId = idxSub >= 0 ? cursor.getInt(idxSub) : -1;
-
-                String contactName = resolveContactName(context, address);
-
-                JSObject item = new JSObject();
-                item.put("threadId", String.valueOf(threadId));
-                item.put("address", address != null ? address : "");
-                item.put("displayName", contactName != null ? contactName : (address != null ? address : "ناشناس"));
-                item.put("snippet", body != null ? body : "");
-                item.put("date", date);
-                item.put("unread", !read);
-                Integer unreadCount = unreadCountMap.get(threadId);
-                item.put("unreadCount", unreadCount != null ? unreadCount : (!read ? 1 : 0));
-                item.put("subId", subId);
-                item.put("subscriptionId", subId);
-                item.put("channel", "sms");
-
-                map.put(threadId, item);
-                threads.put(item);
-                if (threads.length() >= limit) break;
+                if (!read) d.unreadCount++;
             }
         } catch (Throwable ignored) {}
 
+        int idx = 0;
+        for (ThreadDraft d : drafts.values()) {
+            if (idx++ < offset) continue;
+            if (threads.size() >= limit) break;
+            String displayName = lookupName(contactMap, d.address);
+            threads.add(new SmsThread(
+                String.valueOf(d.threadId),
+                d.address,
+                displayName,
+                d.snippet,
+                d.dateMs,
+                d.unreadCount > 0,
+                d.unreadCount,
+                d.subId
+            ));
+        }
         return threads;
     }
 
-    public static JSArray getThreadMessages(Context context, String threadId, long beforeDateMs, int limit) {
-        JSArray messages = new JSArray();
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
-            return messages;
-        }
-
-        String selection = Telephony.Sms.THREAD_ID + " = ?";
-        List<String> args = new ArrayList<>();
-        args.add(threadId);
-        if (beforeDateMs > 0) {
-            selection += " AND " + Telephony.Sms.DATE + " < ?";
-            args.add(String.valueOf(beforeDateMs));
-        }
-
-        String[] projection = new String[]{
-            Telephony.Sms._ID,
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE,
-            Telephony.Sms.TYPE,
-            Telephony.Sms.STATUS,
-            Telephony.Sms.READ,
-            Telephony.Sms.SUBSCRIPTION_ID
-        };
-
-        try (Cursor cursor = context.getContentResolver().query(
-            Telephony.Sms.CONTENT_URI,
-            projection,
-            selection,
-            args.toArray(new String[0]),
-            Telephony.Sms.DATE + " DESC"
-        )) {
-            if (cursor == null) return messages;
-            int idxId = cursor.getColumnIndex(Telephony.Sms._ID);
-            int idxAddr = cursor.getColumnIndex(Telephony.Sms.ADDRESS);
-            int idxBody = cursor.getColumnIndex(Telephony.Sms.BODY);
-            int idxDate = cursor.getColumnIndex(Telephony.Sms.DATE);
-            int idxType = cursor.getColumnIndex(Telephony.Sms.TYPE);
-            int idxStatus = cursor.getColumnIndex(Telephony.Sms.STATUS);
-            int idxSub = cursor.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID);
-
-            while (cursor.moveToNext() && messages.length() < limit) {
-                int type = idxType >= 0 ? cursor.getInt(idxType) : Telephony.Sms.MESSAGE_TYPE_INBOX;
-                int status = idxStatus >= 0 ? cursor.getInt(idxStatus) : -1;
-                int subId = idxSub >= 0 ? cursor.getInt(idxSub) : -1;
-
-                JSObject msg = new JSObject();
-                msg.put("id", idxId >= 0 ? cursor.getString(idxId) : String.valueOf(messages.length()));
-                msg.put("address", idxAddr >= 0 ? cursor.getString(idxAddr) : "");
-                msg.put("body", idxBody >= 0 ? cursor.getString(idxBody) : "");
-                msg.put("date", idxDate >= 0 ? cursor.getLong(idxDate) : 0L);
-                msg.put("type", type);
-                msg.put("status", status);
-                msg.put("outgoing", type != Telephony.Sms.MESSAGE_TYPE_INBOX);
-                msg.put("subId", subId);
-                msg.put("subscriptionId", subId);
-                msg.put("channel", "sms");
-                messages.put(msg);
-            }
-        } catch (Throwable ignored) {}
-
-        return messages;
-    }
-
-    public static JSObject sendSmsWithSim(Context context, int subscriptionId, String destination, String body) {
-        JSObject ret = new JSObject();
+    public static SendSmsResult sendSmsWithSim(Context context, int subscriptionId, String destination, String body) {
         String validNumber = BridgeGuard.requireValidPhone(destination);
+        String safeBody = body != null ? body : "";
         boolean canSendDirect = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED;
-        long nowMs = System.currentTimeMillis();
 
-        JSObject msg = new JSObject();
-        msg.put("id", "local-" + nowMs);
-        msg.put("address", validNumber);
-        msg.put("body", body);
-        msg.put("date", nowMs);
-        msg.put("type", Telephony.Sms.MESSAGE_TYPE_SENT);
-        msg.put("status", 0);
-        msg.put("outgoing", true);
-        msg.put("subId", subscriptionId);
-        msg.put("subscriptionId", subscriptionId);
-        msg.put("channel", "sms");
-
-        if (canSendDirect) {
+        if (canSendDirect && !safeBody.isEmpty()) {
             try {
-                SmsManager smsManager;
+                SmsManager smsManager = null;
                 if (subscriptionId > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    smsManager = context.getSystemService(SmsManager.class).createForSubscriptionId(subscriptionId);
-                } else if (subscriptionId > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                    SmsManager sys = context.getSystemService(SmsManager.class);
+                    if (sys != null) smsManager = sys.createForSubscriptionId(subscriptionId);
+                } else if (subscriptionId > 0) {
                     smsManager = SmsManager.getSmsManagerForSubscriptionId(subscriptionId);
-                } else {
-                    smsManager = SmsManager.getDefault();
                 }
-
-                ArrayList<String> parts = smsManager.divideMessage(body);
-                if (parts.size() > 1) {
-                    smsManager.sendMultipartTextMessage(validNumber, null, parts, null, null);
-                } else {
-                    PendingIntent sentPi = PendingIntent.getBroadcast(
-                        context,
-                        0,
-                        new Intent("com.nova.lifeos.SMS_SENT"),
-                        PendingIntent.FLAG_IMMUTABLE
-                    );
-                    smsManager.sendTextMessage(validNumber, null, body, sentPi, null);
+                if (smsManager == null) {
+                    smsManager = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        ? context.getSystemService(SmsManager.class)
+                        : SmsManager.getDefault();
                 }
-                ret.put("sentDirect", true);
-                ret.put("launched", true);
-                ret.put("message", msg);
-                return ret;
+                if (smsManager != null) {
+                    ArrayList<String> parts = smsManager.divideMessage(safeBody);
+                    if (parts.size() > 1) {
+                        ArrayList<PendingIntent> sentIntents = new ArrayList<>(parts.size());
+                        for (int i = 0; i < parts.size(); i++) {
+                            int reqCode = (int) ((System.currentTimeMillis() + i) & 0x7FFFFFFF);
+                            sentIntents.add(PendingIntent.getBroadcast(
+                                context, reqCode, new Intent("com.nava.lifeos.SMS_SENT"), PendingIntent.FLAG_IMMUTABLE
+                            ));
+                        }
+                        smsManager.sendMultipartTextMessage(validNumber, null, parts, sentIntents, null);
+                    } else {
+                        int reqCode = (int) (System.currentTimeMillis() & 0x7FFFFFFF);
+                        PendingIntent sentPi = PendingIntent.getBroadcast(
+                            context, reqCode, new Intent("com.nava.lifeos.SMS_SENT"), PendingIntent.FLAG_IMMUTABLE
+                        );
+                        smsManager.sendTextMessage(validNumber, null, safeBody, sentPi, null);
+                    }
+                    return new SendSmsResult(true, true, null);
+                }
             } catch (Throwable ignored) {}
         }
 
         try {
-            Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + validNumber));
-            intent.putExtra("sms_body", body);
+            Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(validNumber)));
+            intent.putExtra("sms_body", safeBody);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(intent);
-            msg.put("type", Telephony.Sms.MESSAGE_TYPE_OUTBOX);
-            ret.put("sentDirect", false);
-            ret.put("launched", true);
-            ret.put("message", msg);
+            return new SendSmsResult(false, true, null);
         } catch (Throwable t) {
-            msg.put("type", Telephony.Sms.MESSAGE_TYPE_FAILED);
-            ret.put("sentDirect", false);
-            ret.put("launched", false);
-            ret.put("message", msg);
+            return new SendSmsResult(false, false, t.getMessage());
         }
-        return ret;
     }
 
-    private static String resolveContactName(Context context, String phoneNumber) {
-        if (phoneNumber == null || phoneNumber.trim().isEmpty()) return null;
+    private static SmsMessageEntry readMessageRow(Cursor c, Map<String, String> contactMap) {
+        int idxId = c.getColumnIndex(Telephony.Sms._ID);
+        int idxThread = c.getColumnIndex(Telephony.Sms.THREAD_ID);
+        int idxAddr = c.getColumnIndex(Telephony.Sms.ADDRESS);
+        int idxBody = c.getColumnIndex(Telephony.Sms.BODY);
+        int idxDate = c.getColumnIndex(Telephony.Sms.DATE);
+        int idxType = c.getColumnIndex(Telephony.Sms.TYPE);
+        int idxRead = c.getColumnIndex(Telephony.Sms.READ);
+        int idxSub = c.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID);
+
+        String address = idxAddr >= 0 && c.getString(idxAddr) != null ? c.getString(idxAddr) : "";
+        String body = idxBody >= 0 && c.getString(idxBody) != null ? c.getString(idxBody) : "";
+        int type = idxType >= 0 ? c.getInt(idxType) : Telephony.Sms.MESSAGE_TYPE_INBOX;
+        boolean read = idxRead < 0 || c.getInt(idxRead) == 1;
+        return new SmsMessageEntry(
+            idxId >= 0 ? c.getString(idxId) : "",
+            idxThread >= 0 ? c.getString(idxThread) : "",
+            address,
+            lookupName(contactMap, address),
+            body,
+            idxDate >= 0 ? c.getLong(idxDate) : 0L,
+            type,
+            read,
+            idxSub >= 0 ? c.getInt(idxSub) : -1
+        );
+    }
+
+    private static Map<String, String> loadContactPhoneMap(Context context) {
+        Map<String, String> map = new HashMap<>();
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            return null;
+            return map;
         }
         ContentResolver cr = context.getContentResolver();
-        Uri uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(phoneNumber));
-        try (Cursor c = cr.query(uri, new String[]{ContactsContract.PhoneLookup.DISPLAY_NAME}, null, null, null)) {
-            if (c != null && c.moveToFirst()) {
-                return c.getString(0);
+        try (Cursor c = cr.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            new String[]{
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            },
+            null, null, null
+        )) {
+            if (c == null) return map;
+            int idxName = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME);
+            int idxNum = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER);
+            while (c.moveToNext()) {
+                String name = idxName >= 0 ? c.getString(idxName) : null;
+                String num = idxNum >= 0 ? c.getString(idxNum) : null;
+                if (name == null || num == null) continue;
+                String key = phoneKey(num);
+                if (!key.isEmpty()) map.put(key, name.trim());
             }
         } catch (Throwable ignored) {}
-        return null;
+        return map;
+    }
+
+    private static String lookupName(Map<String, String> map, String address) {
+        if (address == null || address.isEmpty()) return "ناشناس";
+        String key = phoneKey(address);
+        String hit = !key.isEmpty() ? map.get(key) : null;
+        return hit != null && !hit.isEmpty() ? hit : address;
+    }
+
+    private static String phoneKey(String raw) {
+        String d = digitsOnly(raw);
+        return d.length() > 10 ? d.substring(d.length() - 10) : d;
+    }
+
+    private static String digitsOnly(String raw) {
+        if (raw == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c >= '0' && c <= '9') sb.append(c);
+            else if (c >= '۰' && c <= '۹') sb.append((char) ('0' + (c - '۰')));
+            else if (c >= '٠' && c <= '٩') sb.append((char) ('0' + (c - '٠')));
+        }
+        return sb.toString();
+    }
+
+    private static String normalizeSearch(String raw) {
+        if (raw == null) return "";
+        return raw.replace('ي', 'ی').replace('ك', 'ک').replace('ة', 'ه')
+            .replace('\u200c', ' ').trim().toLowerCase(Locale.ROOT);
     }
 }

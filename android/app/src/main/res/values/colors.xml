@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nava_obsidian">#07090D</color>
+    <color name="nava_obsidian_surface">#0F141D</color>
+    <color name="nava_emerald">#10B981</color>
+    <color name="nava_emerald_dark">#059669</color>
+    <color name="nava_mint">#34D399</color>
+    <color name="nava_alabaster">#F4F7FA</color>
+    <color name="nava_white">#FFFFFF</color>
+    <color name="ic_launcher_background">#07090D</color>
+</resources>
