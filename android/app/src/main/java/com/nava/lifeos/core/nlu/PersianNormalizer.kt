@@ -45,7 +45,11 @@ object PersianNormalizer {
         wb("پخشش") to "پخش اش",
         wb("بیدارم") to "بیدار ام",
         wb("پیامهامو") to "پیام هایم را",
+        wb("پیام هامو") to "پیام هایم را",
+        wb("پیامک هامو") to "پیامک هایم را",
+        wb("اس ام اس هامو") to "اس ام اس هایم را",
         wb("پیامامو") to "پیام هایم را",
+        wb("پیام امو") to "پیام هایم را",
         wb("پیامهای") to "پیام های",
         wb("پیامای") to "پیام های",
         wb("برام") to "برای من",
@@ -103,14 +107,15 @@ object PersianNormalizer {
         "پنج" to 5, "چهار" to 4, "سه" to 3, "دو" to 2, "یک" to 1, "یه" to 1, "صفر" to 0,
     )
 
-    fun normalizeBasic(raw: String): String {
+    fun normalizeBasic(raw: String, preserveAlefMadda: Boolean = false): String {
         if (raw.isEmpty()) return ""
         val sb = StringBuilder(raw.length)
         for (c in raw) {
             when (c) {
                 'ي', 'ى', 'ئ' -> sb.append('ی')
                 'ك' -> sb.append('ک')
-                'أ', 'إ', 'آ' -> sb.append('ا')
+                'أ', 'إ' -> sb.append('ا')
+                'آ' -> sb.append(if (preserveAlefMadda) 'آ' else 'ا')
                 'ة', 'ۀ' -> sb.append('ه')
                 'ؤ' -> sb.append('و')
                 '\u200C' -> sb.append(' ')
@@ -128,8 +133,8 @@ object PersianNormalizer {
             .lowercase(Locale.ROOT)
     }
 
-    fun repairAndSplitClitics(raw: String): String {
-        var s = normalizeBasic(raw)
+    fun repairAndSplitClitics(raw: String, preserveAlefMadda: Boolean = false): String {
+        var s = normalizeBasic(raw, preserveAlefMadda)
         if (s.isEmpty()) return ""
         for ((rx, repl) in ASR_REPAIRS) {
             s = rx.replace(s, repl)
@@ -157,8 +162,8 @@ object PersianNormalizer {
         return s.replace(MULTI_SPACE, " ").trim()
     }
 
-    fun prepareForNlu(raw: String): String =
-        replacePersianWordNumbers(repairAndSplitClitics(raw))
+    fun prepareForNlu(raw: String, preserveAlefMadda: Boolean = false): String =
+        replacePersianWordNumbers(repairAndSplitClitics(raw, preserveAlefMadda))
 
     fun containsWholeWord(text: String, word: String): Boolean =
         wb(normalizeBasic(word)).containsMatchIn(normalizeBasic(text))

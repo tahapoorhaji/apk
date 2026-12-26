@@ -153,7 +153,7 @@ private fun ModelCard(
     val installed = snap?.installed == true
     val active = snap?.active == true
     val downloading = progress?.active == true
-    val sizeText = if (installed && snap != null && snap.sizeBytes > 0L) {
+    val sizeText = if (installed && snap.sizeBytes > 0L) {
         JalaliCalendar.formatBytes(snap.sizeBytes, isPersian)
     } else {
         if (isPersian) "~${JalaliCalendar.toPersianDigits(spec.approxSizeMb.toString())} مگابایت" else "~${spec.approxSizeMb} MB"

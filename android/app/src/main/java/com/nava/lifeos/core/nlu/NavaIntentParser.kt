@@ -130,10 +130,22 @@ object NavaIntentParser {
             return ParsedUtterance(raw, text, UtteranceIntent.Calculate(it), 98)
         }
 
+        // 2b. Explicit Reminders & Notes — checked BEFORE Call/SMS/Timer so "یادم بنداز به علی زنگ بزنم" stays a reminder!
+        Regex("یاد(?:\\s*ام|\\s*م)?\\s*(?:بنداز|بینداز|بیار)(?:\\s*که)?\\s+(.+)").find(text)?.let { m ->
+            val body = m.groupValues[1].trim()
+            val delayMin = Regex("(\\d+)\\s*دقیقه").find(text)?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("(\\d+)\\s*ساعت").find(text)?.groupValues?.get(1)?.toIntOrNull()?.times(60)
+                ?: 60
+            return ParsedUtterance(raw, text, UtteranceIntent.CreateReminder(body, delayMin), 98)
+        }
+        Regex("(?:یادداشت کن|یادداشت بساز|یه یادداشت|take a note|create note)[:\\s]*(.+)").find(text)?.let { m ->
+            return ParsedUtterance(raw, text, UtteranceIntent.CreateNote(m.groupValues[1].trim()), 97)
+        }
+
         // 3. SMS Reading (unread + specific contact) — BEFORE generic notifications!
         Regex("(?:پیام های|پیامک های|اس ام اس های|پیام|پیامک|اس ام اس)\\s+(?:از\\s+)?(.+?)\\s+(?:را\\s+)?(?:بخوان|بخون|بخوانید|نشان بده)").find(text)?.let { m ->
             val sender = m.groupValues[1].replace(Regex("^(?:جدید|اخرین|آخرین|خوانده نشده|من)\\s*"), "").trim()
-            if (sender.isNotEmpty() && !Regex("^(?:جدید|خوانده نشده|همه|پیام|پیامک)$").matches(sender)) {
+            if (sender.isNotEmpty() && !Regex("^(?:جدید|خوانده نشده|همه|پیام|پیامک|هامو|هام|هایم|امو|اخیر)$").matches(sender)) {
                 return ParsedUtterance(raw, text, UtteranceIntent.ReadSmsFrom(sender), 97)
             }
         }
@@ -258,8 +270,9 @@ object NavaIntentParser {
         if (explicitNav != null && Regex("ببر|برو|مسیر|مسیریابی|navigate|route").containsMatchIn(text) ||
             Regex("منو ببر|مرا ببر|مسیریابی|مسیر به|navigate to|directions to").containsMatchIn(text)
         ) {
-            val dest = text
-                .replace(Regex("(?<![\\p{L}\\p{N}])(?:با|در|تو|نشان|بلد|ویز|گوگل مپس|نقشه|neshan|balad|waze|google maps|منو ببر|مرا ببر|مسیریابی کن|مسیریابی|مسیر به|برو به|ببر به|ببر|navigate to|directions to|route to)(?![\\p{L}\\p{N}])"), " ")
+            val displayText = PersianNormalizer.prepareForNlu(raw, preserveAlefMadda = true)
+            val dest = displayText
+                .replace(Regex("(?<![\\p{L}\\p{N}])(?:با|در|تو|نشان|بلد|ویز|گوگل مپس|نقشه|neshan|balad|waze|google maps|منو ببر|مرا ببر|مسیریابی کن|مسیریابی|مسیر به|برو به|برو|ببر به|ببر|navigate to|directions to|route to)(?![\\p{L}\\p{N}])"), " ")
                 .replace(Regex("\\s+"), " ").trim()
             if (dest.isNotEmpty()) {
                 return ParsedUtterance(raw, text, UtteranceIntent.Navigate(dest, explicitNav, isPoiSearch = false), 96)
@@ -288,17 +301,7 @@ object NavaIntentParser {
             }
         }
 
-        // 11. Reminders & Notes
-        Regex("یاد(?:\\s*ام|\\s*م)?\\s*(?:بنداز|بینداز|بیار)(?:\\s*که)?\\s+(.+)").find(text)?.let { m ->
-            val body = m.groupValues[1].trim()
-            val delayMin = Regex("(\\d+)\\s*دقیقه").find(text)?.groupValues?.get(1)?.toIntOrNull()
-                ?: Regex("(\\d+)\\s*ساعت").find(text)?.groupValues?.get(1)?.toIntOrNull()?.times(60)
-                ?: 60
-            return ParsedUtterance(raw, text, UtteranceIntent.CreateReminder(body, delayMin), 96)
-        }
-        Regex("(?:یادداشت کن|یادداشت بساز|یه یادداشت|take a note|create note)[:\\s]*(.+)").find(text)?.let { m ->
-            return ParsedUtterance(raw, text, UtteranceIntent.CreateNote(m.groupValues[1].trim()), 95)
-        }
+        // 11. Reminders & Notes handled above Step 3 so reminder text containing call/SMS verbs never gets shadowed.
 
         // 12. Device Utilities (Flashlight, Volume, Ringer, Battery, Time/Date, Panels)
         if (Regex("چراغ قوه|فلاش|flashlight|torch").containsMatchIn(text)) {
