@@ -104,9 +104,16 @@ android {
     }
 }
 
+val kotlinMetadataVersion = "2.3.21"
+
+configurations.configureEach {
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:$kotlinMetadataVersion")
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        freeCompilerArgs.add("-Xannotation-default-target=param-property")
     }
 }
 
@@ -141,6 +148,8 @@ dependencies {
     // Hilt DI
     implementation("com.google.dagger:hilt-android:2.57.2")
     ksp("com.google.dagger:hilt-compiler:2.57.2")
+    ksp("org.jetbrains.kotlin:kotlin-metadata-jvm:$kotlinMetadataVersion")
+    annotationProcessor("org.jetbrains.kotlin:kotlin-metadata-jvm:$kotlinMetadataVersion")
     implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
 
     // Room + DataStore + WorkManager

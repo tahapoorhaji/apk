@@ -21,11 +21,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -153,8 +153,8 @@ private fun ModelCard(
     val installed = snap?.installed == true
     val active = snap?.active == true
     val downloading = progress?.active == true
-    val sizeText = if (installed && (snap?.sizeBytes ?: 0L) > 0L) {
-        JalaliCalendar.formatBytes(snap!!.sizeBytes, isPersian)
+    val sizeText = if (installed && snap != null && snap.sizeBytes > 0L) {
+        JalaliCalendar.formatBytes(snap.sizeBytes, isPersian)
     } else {
         if (isPersian) "~${JalaliCalendar.toPersianDigits(spec.approxSizeMb.toString())} مگابایت" else "~${spec.approxSizeMb} MB"
     }
@@ -218,8 +218,11 @@ private fun ModelCard(
                         }
                     }
                 }
-            } else if (!progress?.error.isNullOrBlank()) {
-                Text(progress!!.error!!, style = MaterialTheme.typography.labelMedium, color = colors.danger)
+            } else {
+                val errText = progress?.error
+                if (!errText.isNullOrBlank()) {
+                    Text(errText, style = MaterialTheme.typography.labelMedium, color = colors.danger)
+                }
             }
 
             if (!downloading) {
@@ -265,7 +268,7 @@ private fun ModelCard(
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Rounded.VolumeUp, null, tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                                     Text(stringResource(R.string.action_preview), style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
                                 }
                             }

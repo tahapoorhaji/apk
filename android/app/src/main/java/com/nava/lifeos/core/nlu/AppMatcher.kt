@@ -85,7 +85,7 @@ object AppMatcher {
         var best: AppCandidate? = null
         for (info in apps) {
             val ai = info.activityInfo ?: continue
-            val rawLabel = info.loadLabel(pm)?.toString().orEmpty()
+            val rawLabel = info.loadLabel(pm).toString()
             val normLabel = PersianNormalizer.normalizeBasic(rawLabel)
             val pkg = ai.packageName.lowercase(Locale.ROOT)
             for (term in searchTerms) {
