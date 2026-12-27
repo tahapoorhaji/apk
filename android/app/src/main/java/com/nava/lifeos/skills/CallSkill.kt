@@ -12,6 +12,7 @@ import com.nava.lifeos.core.nlu.UtteranceIntent
 import com.nava.lifeos.core.skills.ActionCardData
 import com.nava.lifeos.core.skills.ClarificationKind
 import com.nava.lifeos.core.skills.DialogContext
+import com.nava.lifeos.core.skills.DialogStateManager
 import com.nava.lifeos.core.skills.NavaSkill
 import com.nava.lifeos.core.skills.PendingClarification
 import com.nava.lifeos.core.skills.SkillCategory
@@ -21,12 +22,15 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 
 /**
- * Smart bilingual calling skill with CONTACT_ID deduplication, Iranian carrier detection,
- * last-4-digit spoken disambiguation, and Auto-Relisten!
- * Defaults to safe ACTION_DIAL; supports ACTION_CALL when user enables Direct mode.
+ * Smart bilingual calling skill with:
+ *  - CONTACT_ID deduplication
+ *  - Single-shot carrier filtering ("به ایرانسل متین زنگ بزن")
+ *  - Multi-line same-carrier last-4-digit pair-chunked TTS disambiguation
+ *  - 2-minute DialogStateManager memory ("بهش پیام بده رسیدم")
  */
 class CallSkill @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val dialogStateManager: DialogStateManager,
 ) : NavaSkill {
     override val id = "call"
     override val category = SkillCategory.COMMUNICATION
@@ -48,6 +52,7 @@ class CallSkill @Inject constructor(
             if (chosen != null) {
                 return placeCall(chosen.label, chosen.payload, context.callMode, isFa)
             }
+            dialogStateManager.extendPending()
             return SkillResult.NeedClarification(
                 prompt = if (isFa) "متوجه نشدم کدوم خط رو میگی؛ مثلاً بگو ایرانسل، اولی، یا چهار رقم آخر." else "Say a carrier, first/second, last 4 digits, or tap a contact.",
                 clarification = context.pending,
@@ -67,43 +72,63 @@ class CallSkill @Inject constructor(
             )
         }
 
-        val people = ContactMatcher.findPeople(this.context, intent.query, limit = 6)
-        if (people.isEmpty()) {
+        val rawPeople = ContactMatcher.findPeople(this.context, intent.query, limit = 10)
+        if (rawPeople.isEmpty()) {
             return SkillResult.SpokenReply(
                 replyText = if (isFa) "مخاطبی به اسم ${intent.query} پیدا نکردم." else "No contact found matching ${intent.query}.",
             )
         }
 
-        val best = people.first()
-        val closePeople = people.filter { best.score - it.score <= 0.14 }
+        val bestScore = rawPeople.first().score
+        val closeAll = rawPeople.filter { bestScore - it.score <= 0.14 }
 
-        // Disambiguate if 2+ distinct ContactPersons OR 1 person with 2+ unique numbers!
-        if (closePeople.size >= 2 || best.numbers.size >= 2) {
-            val dis = ContactMatcher.buildDisambiguation(
-                closePeople = closePeople,
-                actionPhraseFa = "زنگ بزنم",
-                actionPhraseEn = "call",
-                isFa = isFa,
-            )
-            return SkillResult.NeedClarification(
-                prompt = dis.displayPrompt,
-                spokenText = dis.spokenPrompt,
-                clarification = PendingClarification(
-                    kind = ClarificationKind.CONTACT_DISAMBIGUATION,
-                    prompt = dis.displayPrompt,
-                    originalSkillId = id,
-                    options = dis.options,
-                ),
-                card = ActionCardData("disambiguate", dis.cardTitle, dis.cardSubtitle),
-            )
+        // Single-shot carrier filter ("به ایرانسل متین زنگ بزن")
+        val targetPeople = if (!intent.carrierFilter.isNullOrBlank()) {
+            val filtered = ContactMatcher.filterByCarrier(closeAll, intent.carrierFilter)
+            if (filtered.isEmpty()) {
+                return SkillResult.SpokenReply(
+                    replyText = if (isFa) {
+                        "برای ${intent.query} خط ${intent.carrierFilter} پیدا نکردم."
+                    } else {
+                        "No ${intent.carrierFilter} line found for ${intent.query}."
+                    },
+                )
+            }
+            filtered
+        } else {
+            closeAll
         }
 
-        val num = best.numbers.first()
-        return placeCall(best.displayName, num.normalizedNumber, context.callMode, isFa)
+        // Case 1: 1 contact & 1 matching line -> dial immediately!
+        if (targetPeople.size == 1 && targetPeople.first().numbers.size == 1) {
+            val person = targetPeople.first()
+            val num = person.numbers.first()
+            return placeCall(person.displayName, num.normalizedNumber, context.callMode, isFa)
+        }
+
+        // Case 2: 2+ matching contacts OR 1 contact with 2+ matching lines (e.g. 2 Irancell lines!) -> disambiguate!
+        val dis = ContactMatcher.buildDisambiguation(
+            closePeople = targetPeople,
+            actionPhraseFa = "زنگ بزنم",
+            actionPhraseEn = "call",
+            isFa = isFa,
+        )
+        return SkillResult.NeedClarification(
+            prompt = dis.displayPrompt,
+            spokenText = dis.spokenPrompt,
+            clarification = PendingClarification(
+                kind = ClarificationKind.CONTACT_DISAMBIGUATION,
+                prompt = dis.displayPrompt,
+                originalSkillId = id,
+                options = dis.options,
+            ),
+            card = ActionCardData("disambiguate", dis.cardTitle, dis.cardSubtitle),
+        )
     }
 
     private fun placeCall(name: String, number: String, mode: CallMode, isFa: Boolean): SkillResult {
         val clean = number.replace(Regex("[^+0-9*#]"), "")
+        dialogStateManager.recordAction("call", targetName = name.substringBefore(" (").trim(), targetValue = clean)
         val canDirect = mode == CallMode.DIRECT &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         val action = if (canDirect) Intent.ACTION_CALL else Intent.ACTION_DIAL

@@ -135,6 +135,20 @@ object ContactMatcher {
     }
 
     /**
+     * Filters matching contacts by requested carrier (e.g. "به ایرانسل متین زنگ بزن").
+     * Keeps ONLY contacts that own at least one line matching carrierFilter, and narrows their numbers!
+     */
+    fun filterByCarrier(people: List<ContactPerson>, carrierFilter: String?): List<ContactPerson> {
+        if (carrierFilter.isNullOrBlank()) return people
+        return people.mapNotNull { person ->
+            val matchingNums = person.numbers.filter {
+                IranCarrierDetector.matchesCarrierKeyword(carrierFilter, it.carrierLabel)
+            }
+            if (matchingNums.isEmpty()) null else person.copy(numbers = matchingNums)
+        }
+    }
+
+    /**
      * Generates natural carrier-aware or last-4-digit disambiguation prompts.
      */
     fun buildDisambiguation(

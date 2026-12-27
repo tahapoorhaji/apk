@@ -1,8 +1,6 @@
 package com.nava.lifeos.core.designsystem
 
-import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
-import android.graphics.Shader
 import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -28,17 +26,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
  * AGSL Liquid Glass Rim & Specular Dispersion Shader (API 33+ Tier 1).
- * Lightweight per-card pass rendering organic top-left Fresnel sheen + subtle emerald rim light
- * locked at 90-120fps without full-screen texture readbacks.
+ * Keeps child text/icons 100% razor-sharp on ALL tiers (never blurs the content Box!).
  */
 private const val LIQUID_GLASS_AGSL = """
     uniform float2 uSize;
@@ -58,7 +57,6 @@ private const val LIQUID_GLASS_AGSL = """
         if (d > 0.5) return half4(0.0);
 
         float2 uv = coord / max(uSize, float2(1.0));
-        // Subtle vertical depth + top Fresnel sheen
         float topSheen = pow(max(0.0, 1.0 - uv.y * 1.6), 2.1);
         float edgeBand = smoothstep(-8.0, 0.0, d);
         float rimTop = smoothstep(-2.4, 0.0, d) * max(0.25, 1.0 - uv.y * 1.15);
@@ -67,7 +65,6 @@ private const val LIQUID_GLASS_AGSL = """
         float3 baseCol = uTint.rgb;
         float baseAlpha = uTint.a;
 
-        // Luminous glass body highlight
         float3 specular = mix(float3(1.0), float3(0.20, 0.85, 0.62), 0.28);
         float3 col = baseCol + specular * (topSheen * (uDark > 0.5 ? 0.11 : 0.30));
         col += float3(1.0) * (rimTop * (uDark > 0.5 ? 0.26 : 0.62));
@@ -91,13 +88,14 @@ fun NavaGlassSurface(
 ) {
     val colors = NavaThemeTokens.colors
     val tier = NavaThemeTokens.glassTier
+    val haptic = LocalHapticFeedback.current
     val shape: Shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
 
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null) 0.97f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.72f),
+        targetValue = if (pressed && onClick != null) 0.965f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.70f),
         label = "glassPress",
     )
 
@@ -130,7 +128,7 @@ fun NavaGlassSurface(
                 baseMod
                     .drawWithCache {
                         val radiusPx = cornerRadius.toPx()
-                        val brush = androidx.compose.ui.graphics.ShaderBrush(shader)
+                        val brush = ShaderBrush(shader)
                         onDrawBehind {
                             shader.setFloatUniform("uSize", size.width, size.height)
                             shader.setFloatUniform("uRadius", radiusPx)
@@ -157,22 +155,17 @@ fun NavaGlassSurface(
                 applyGradientGlass(baseMod, shape, cornerRadius, topColor, bottomColor, strokeTop, strokeBottom, colors.isDark)
             }
         }
-        GlassTier.TIER_2_BLUR -> {
-            val withBlur = if (isChrome && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                baseMod.graphicsLayer {
-                    renderEffect = RenderEffect.createBlurEffect(0.5f, 0.5f, Shader.TileMode.CLAMP)
-                        .asComposeRenderEffect()
-                }
-            } else baseMod
-            applyGradientGlass(withBlur, shape, cornerRadius, topColor, bottomColor, strokeTop, strokeBottom, colors.isDark)
-        }
-        GlassTier.TIER_3_GRADIENT -> {
+        // Tier 2 & 3 NEVER apply RenderEffect.createBlurEffect to the content Box — keeps text & icons 100% razor sharp!
+        GlassTier.TIER_2_BLUR, GlassTier.TIER_3_GRADIENT -> {
             applyGradientGlass(baseMod, shape, cornerRadius, topColor, bottomColor, strokeTop, strokeBottom, colors.isDark)
         }
     }
 
     val clickableMod = if (onClick != null) {
-        styledMod.clickable(interactionSource = interaction, indication = null, onClick = onClick)
+        styledMod.clickable(interactionSource = interaction, indication = null) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        }
     } else styledMod
 
     Box(
@@ -196,7 +189,7 @@ private fun applyGradientGlass(
         val r = cornerRadius.toPx()
         val sheenBrush = Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = if (isDark) 0.14f else 0.55f),
+                Color.White.copy(alpha = if (isDark) 0.16f else 0.58f),
                 Color.Transparent,
             ),
             startY = 0f,
@@ -209,9 +202,8 @@ private fun applyGradientGlass(
                 size = Size((size.width - 2f).coerceAtLeast(0f), (size.height * 0.45f).coerceAtLeast(0f)),
                 cornerRadius = CornerRadius(r, r),
             )
-            // Crisp top specular hairline simulating curved glass lip
             drawRoundRect(
-                color = Color.White.copy(alpha = if (isDark) 0.18f else 0.85f),
+                color = Color.White.copy(alpha = if (isDark) 0.20f else 0.85f),
                 topLeft = Offset(0.5f, 0.5f),
                 size = Size((size.width - 1f).coerceAtLeast(0f), (size.height - 1f).coerceAtLeast(0f)),
                 cornerRadius = CornerRadius(r, r),

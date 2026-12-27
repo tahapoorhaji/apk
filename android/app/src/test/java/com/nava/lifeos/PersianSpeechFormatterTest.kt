@@ -1,29 +1,23 @@
 package com.nava.lifeos
 
+import com.nava.lifeos.core.sms.IranServiceAndBankParser
+import com.nava.lifeos.core.voice.PersianPronunciationEngine
 import com.nava.lifeos.core.voice.PersianSpeechFormatter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PersianSpeechFormatterTest {
 
     @Test
     fun `formats numeric and named Jalali dates naturally`() {
-        assertEquals(
-            "چهارم تیر هزار و چهارصد و پنج",
-            PersianSpeechFormatter.formatForSpeech("1405/04/04"),
-        )
-        assertEquals(
-            "چهارم تیر هزار و چهارصد و پنج",
-            PersianSpeechFormatter.formatForSpeech("۱۴۰۵/۰۴/۰۴"),
-        )
-        assertEquals(
-            "چهارم تیر هزار و چهارصد و پنج",
-            PersianSpeechFormatter.formatForSpeech("1405 تیر 4"),
-        )
-        assertEquals(
-            "سی\u200cام دی هزار و چهارصد و پنج",
-            PersianSpeechFormatter.formatForSpeech("1405/10/30"),
-        )
+        assertEquals("چهارم تیر هزار و چهارصد و پنج", PersianSpeechFormatter.formatForSpeech("1405/04/04"))
+        assertEquals("چهارم تیر هزار و چهارصد و پنج", PersianSpeechFormatter.formatForSpeech("۱۴۰۵/۰۴/۰۴"))
+        assertEquals("چهارم تیر هزار و چهارصد و پنج", PersianSpeechFormatter.formatForSpeech("1405 تیر 4"))
+        assertEquals("سی\u200cام دی هزار و چهارصد و پنج", PersianSpeechFormatter.formatForSpeech("1405/10/30"))
     }
 
     @Test
@@ -38,23 +32,61 @@ class PersianSpeechFormatterTest {
     }
 
     @Test
-    fun `formats large numbers currency percentages and decimals`() {
+    fun `formats currency, units, negatives, half-decimals and strips emojis`() {
         assertEquals("چهار میلیون و هشتصد هزار", PersianSpeechFormatter.formatForSpeech("4,800,000"))
         assertEquals("پانزده درصد", PersianSpeechFormatter.formatForSpeech("15%"))
         assertEquals("پانزده درصد", PersianSpeechFormatter.formatForSpeech("۱۵٪"))
-        assertEquals("بیست و سه ممیز پنج", PersianSpeechFormatter.formatForSpeech("23.5"))
+        assertEquals("بیست و سه و نیم", PersianSpeechFormatter.formatForSpeech("23.5"))
+        assertEquals("بیست و سه ممیز هفت", PersianSpeechFormatter.formatForSpeech("23.7"))
+        assertEquals("بیست و پنج درجه سانتی\u200cگراد", PersianSpeechFormatter.formatForSpeech("25°C"))
+        assertEquals("صد و بیست دلار", PersianSpeechFormatter.formatForSpeech("$120"))
+        assertEquals("منفی پنج", PersianSpeechFormatter.formatForSpeech("-5"))
+        assertFalse(PersianSpeechFormatter.formatForSpeech("انجام شد ✅🔥").contains("✅"))
     }
 
     @Test
-    fun `formats last four phone digits as paired numbers preserving leading zeros`() {
-        assertEquals("بیست و هشت، بیست و دو", PersianSpeechFormatter.formatLastFourDigits("2822"))
-        assertEquals("سیزده، بیست و هشت", PersianSpeechFormatter.formatLastFourDigits("1328"))
+    fun `chunks shortcodes, landlines, foreign numbers and 4-digit endings without reading millions`() {
+        val shortcode = PersianSpeechFormatter.formatForSpeech("30001415")
+        assertFalse(shortcode.contains("میلیون"))
+        assertEquals("سه هزار، چهارده، پانزده", shortcode)
+
+        val ctxSuffix = PersianSpeechFormatter.formatForSpeech("آخرش 5326")
+        assertTrue(ctxSuffix.contains("پنجاه و سه، بیست و شش"))
+
+        assertEquals("پنجاه و سه، بیست و شش", PersianSpeechFormatter.formatLastFourDigits("5326"))
         assertEquals("صفر چهار، صفر دو", PersianSpeechFormatter.formatLastFourDigits("0402"))
-        assertEquals("صفر نه، دوازده، سیصد و چهل و پنج، شصت و هفت، هشتاد و نه", PersianSpeechFormatter.formatPhoneNumber("+989123456789"))
+
+        val landline = PersianSpeechFormatter.formatForSpeech("02188776655")
+        assertFalse(landline.contains("میلیارد"))
+        assertTrue(landline.contains("صفر بیست و یک"))
+
+        assertEquals("چهل و پنج، هشتاد و دو، ده", PersianSpeechFormatter.formatOtpCode("458210"))
     }
 
     @Test
-    fun `formats OTP digits individually with pauses`() {
-        assertEquals("چهار، هشت، دو، نه، یک، صفر", PersianSpeechFormatter.formatOtpCode("۴۸۲۹۱۰"))
+    fun `pronunciation engine applies diacritics and Ezafe rules without ASCII word boundaries`() {
+        val out = PersianPronunciationEngine.applyForPiper("ساعت پیام سلام شیر آب")
+        assertTrue(out.contains("ساعَتِ"))
+        assertTrue(out.contains("پَیام"))
+        assertTrue(out.contains("سَلام"))
+        assertTrue(out.contains("شیرِ آب"))
+    }
+
+    @Test
+    fun `IranServiceAndBankParser extracts OTP services, BluBank before Saman, and rejects OTP from bank parser`() {
+        assertEquals("اسنپ", IranServiceAndBankParser.detectServiceName("30001415", "کد ورود به اسنپ: ۴۵۸۲۱۰"))
+        assertEquals("بانک ملت", IranServiceAndBankParser.detectServiceName("98300014", "برداشت از حساب بانک ملت"))
+        assertEquals("دیجی‌کالا", IranServiceAndBankParser.detectServiceName("2000123", "کد تایید دیجیکالا: 12345"))
+        assertTrue(IranServiceAndBankParser.isNumericShortcode("9830001415"))
+
+        val blu = IranServiceAndBankParser.parseBankSms("BLUBANK", "برداشت مبلغ 2,000,000 ریال از کارت 6219861812345678 مانده 5,000,000 ریال")
+        assertNotNull(blu)
+        assertEquals(IranServiceAndBankParser.BankCode.BLUBANK, blu!!.bankCode)
+        assertEquals(200_000L, blu.amountToman)
+        assertEquals(500_000L, blu.balanceToman)
+        assertTrue(blu.toNaturalSummaryFa().contains("بلوبانک"))
+
+        // Mandatory safety: dynamic password / OTP MUST return null from bank parser!
+        assertNull(IranServiceAndBankParser.parseBankSms("MELLAT", "رمز پویا: ۱۲۳۴۵۶ مبلغ ۵۰۰,۰۰۰ ریال"))
     }
 }

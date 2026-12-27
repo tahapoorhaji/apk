@@ -5,12 +5,19 @@ import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +29,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,7 +38,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -43,13 +54,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -61,6 +76,7 @@ import com.nava.lifeos.core.designsystem.NavaGlassSurface
 import com.nava.lifeos.core.designsystem.NavaThemeTokens
 import com.nava.lifeos.core.designsystem.ThemeMode
 import com.nava.lifeos.data.CallMode
+import com.nava.lifeos.data.EmergencyContact
 import com.nava.lifeos.data.NavaSettings
 import com.nava.lifeos.data.NavigatorApp
 import com.nova.lifeos.NovaAccessibilityService
@@ -70,20 +86,27 @@ import com.nova.lifeos.R
 private data class CapabilityExample(val titleFa: String, val titleEn: String, val cmdFa: String, val cmdEn: String)
 
 private val CAPABILITIES = listOf(
+    CapabilityExample("مسیریابی دقیق نشان / بلد / ویز", "Neshan / Balad / Waze", "بریم برج میلاد", "Navigate to Milad Tower"),
+    CapabilityExample("پیدا کردن مسیر محاوره‌ای", "Natural Routing", "چطوری برم آزادی", "How to get to Azadi Square"),
+    CapabilityExample("تماس تک‌مرحله‌ای با اپراتور", "Single-Shot Carrier Call", "به ایرانسل متین زنگ بزن", "Call Matin's Irancell"),
+    CapabilityExample("خواندن تعاملی پیامک‌ها", "Interactive Unread SMS", "پیام‌هامو بخون", "Read my unread SMS"),
+    CapabilityExample("کد تایید با نام سرویس", "Smart OTP Extraction", "کد تایید آخر رو بخون و کپی کن", "Read latest OTP code"),
+    CapabilityExample("خلاصه پیامک بانکی", "Bank SMS Summary", "آخرین پیامک بانکیم چیه؟", "Latest bank SMS"),
+    CapabilityExample("دانشنامه ویکی‌پدیا فارسی", "Persian Wikipedia", "دروازه چیه؟", "What is a gate?"),
+    CapabilityExample("آب‌وهوای زنده", "Live Weather", "هوا چطوره؟", "What's the weather?"),
+    CapabilityExample("قیمت ارز دیجیتال / طلا / بورس", "Crypto & Market", "قیمت بیت‌کوین چنده؟", "Bitcoin price"),
+    CapabilityExample("ثبت خرج و گزارش ماهانه", "Voice Finance", "۲۵۰ هزار تومن خرج ناهار کردم", "Spent 250000 on lunch"),
+    CapabilityExample("تقسیم دنگ گروهی", "Bill Split", "دنگ ۴ نفر روی ۱ میلیون و ۲۰۰ هزار تومن چقدره؟", "Split 1200000 by 4"),
+    CapabilityExample("روتین شب بخیر / رانندگی / مطالعه", "Voice Routines", "حالت رانندگی", "Driving mode"),
+    CapabilityExample("حافظه شخصی نوا", "Personal Memory", "یادت باشه که رمز مودم 1234", "Remember wifi pin 1234"),
     CapabilityExample("آلارم و تایمر", "Alarm & Timer", "بیست دقیقه دیگه بیدارم کن", "Set timer for 20 minutes"),
+    CapabilityExample("تقویم انعطاف‌پذیر و کارها", "Flexible Calendar & Tasks", "ساعت ۴ امروز جلسه بذار", "Meeting today at 4 PM"),
     CapabilityExample("تایمر تمرکز", "Focus Pomodoro", "۲۵ دقیقه تمرکز بذار", "Start 25 min focus timer"),
-    CapabilityExample("تقویم و کارها", "Schedule & Tasks", "برنامه امروزم چیه؟", "Today schedule"),
-    CapabilityExample("افزودن کار روزانه", "Add Task", "خرید نون رو به کارهام اضافه کن", "Add task buy bread"),
-    CapabilityExample("تماس هوشمند", "Smart Call", "میخوام به علی زنگ بزنم", "Call Ali"),
-    CapabilityExample("پیامک و کد تایید", "SMS & OTP", "کد تایید آخر رو بخون و کپی کن", "Read latest OTP code"),
-    CapabilityExample("پیامک بانکی", "Bank SMS", "آخرین پیامک بانکیم چیه؟", "Latest bank SMS"),
-    CapabilityExample("خواندن پیامک", "Read SMS", "پیام‌هامو بخون", "Read my unread SMS"),
-    CapabilityExample("مسیریابی نشان / بلد / ویز", "Navigation", "منو ببر برج میلاد", "Navigate to Milad Tower"),
+    CapabilityExample("محاسبات علمی و تبدیل واحد", "Scientific Math & Units", "سینوس ۳۰ درجه چنده؟", "sin 30"),
+    CapabilityExample("نور صفحه و صدا و اعلانات", "Brightness & Notifications", "اعلان‌هامو بخون", "Read notifications"),
     CapabilityExample("پخش موسیقی", "Music Search", "آهنگ چاوشی بذار", "Play music"),
     CapabilityExample("باز کردن مستقیم اپ", "Verb-less App", "اسپاتیفای", "Spotify"),
-    CapabilityExample("درصد و تخفیف", "Math & Discount", "۱۵ درصد تخفیف روی ۴ میلیون چقدر میشه؟", "15% discount on 4000000"),
-    CapabilityExample("حالت اضطراری", "Emergency SOS", "حالت اضطراری", "Emergency SOS"),
-    CapabilityExample("چراغ قوه", "Flashlight", "چراغ قوه رو روشن کن", "Turn on flashlight"),
+    CapabilityExample("حالت اضطراری چندمخاطبی", "Multi-Contact SOS", "حالت اضطراری", "Emergency SOS"),
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -98,19 +121,26 @@ fun SettingsCapabilitiesScreen(
     onSetNavigator: (NavigatorApp) -> Unit,
     onSetCallMode: (CallMode) -> Unit,
     onSetAutoRelisten: (Boolean) -> Unit,
-    onSaveEmergencyContact: (String, String) -> Unit,
+    onSaveEmergencyContacts: (List<EmergencyContact>, String) -> Unit,
     onSetSosIncludeGps: (Boolean) -> Unit,
+    onExportBackup: (Uri) -> Unit,
+    onImportBackup: (Uri) -> Unit,
 ) {
     val context = LocalContext.current
     val colors = NavaThemeTokens.colors
+    val haptic = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var permRefreshTick by remember { mutableIntStateOf(0) }
 
-    var sosName by remember { mutableStateOf(settings.emergencyContactName) }
-    var sosPhone by remember { mutableStateOf(settings.emergencyContactNumber) }
-    LaunchedEffect(settings.emergencyContactName, settings.emergencyContactNumber) {
-        sosName = settings.emergencyContactName
-        sosPhone = settings.emergencyContactNumber
+    val sosList = remember { mutableStateListOf<EmergencyContact>() }
+    var newSosName by remember { mutableStateOf("") }
+    var newSosPhone by remember { mutableStateOf("") }
+    var sosCustomMsg by remember { mutableStateOf(settings.sosCustomMessage) }
+
+    LaunchedEffect(settings.emergencyContacts, settings.sosCustomMessage) {
+        sosList.clear()
+        sosList.addAll(settings.emergencyContacts)
+        sosCustomMsg = settings.sosCustomMessage
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -124,6 +154,14 @@ fun SettingsCapabilitiesScreen(
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { permRefreshTick++ }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri -> if (uri != null) onExportBackup(uri) }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) onImportBackup(uri) }
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -141,7 +179,10 @@ fun SettingsCapabilitiesScreen(
     val hasAccessibility = permRefreshTick >= 0 && NovaAccessibilityService.isServiceConnected()
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .padding(horizontal = 16.dp),
         contentPadding = PaddingValues(top = statusTop + 12.dp, bottom = navBottom + 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -165,7 +206,7 @@ fun SettingsCapabilitiesScreen(
             }
         }
 
-        // Section 1: Preferences (zero Liquid Glass toggles, zero Dynamic Island music)
+        // Section 1: Preferences
         item {
             Text(stringResource(R.string.settings_preferences), style = MaterialTheme.typography.titleSmall, color = colors.accentMint)
         }
@@ -234,7 +275,7 @@ fun SettingsCapabilitiesScreen(
             }
         }
 
-        // Section 1b: Emergency Contact for Voice SOS Skill
+        // Section 1b: Multi-Contact Emergency SOS + Custom Message
         item {
             Text(stringResource(R.string.settings_sos_section), style = MaterialTheme.typography.titleSmall, color = colors.accentMint)
         }
@@ -253,22 +294,80 @@ fun SettingsCapabilitiesScreen(
                     unfocusedLabelColor = colors.textSecondary,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    sosList.forEachIndexed { idx, c ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.divider.copy(alpha = 0.5f))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(c.name, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
+                                Text(c.phone, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        sosList.removeAt(idx)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Close, null, tint = colors.danger, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
-                        value = sosName,
-                        onValueChange = { sosName = it },
+                        value = newSosName,
+                        onValueChange = { newSosName = it },
                         label = { Text(stringResource(R.string.sos_contact_name)) },
                         singleLine = true,
                         colors = fieldColors,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
-                        value = sosPhone,
-                        onValueChange = { sosPhone = it },
+                        value = newSosPhone,
+                        onValueChange = { newSosPhone = it },
                         label = { Text(stringResource(R.string.sos_contact_phone)) },
                         singleLine = true,
                         colors = fieldColors,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(colors.divider)
+                            .clickable {
+                                val p = newSosPhone.trim()
+                                if (p.isNotBlank()) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    sosList.add(EmergencyContact(newSosName.trim().ifBlank { p }, p))
+                                    newSosName = ""
+                                    newSosPhone = ""
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Rounded.Add, null, tint = colors.accentMint, modifier = Modifier.size(16.dp))
+                            Text(stringResource(R.string.sos_add_contact), style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = sosCustomMsg,
+                        onValueChange = { sosCustomMsg = it },
+                        label = { Text(stringResource(R.string.sos_custom_msg)) },
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -290,8 +389,17 @@ fun SettingsCapabilitiesScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(colors.accent)
-                            .clickable { onSaveEmergencyContact(sosName, sosPhone) }
-                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val combined = sosList.toMutableList()
+                                if (newSosPhone.isNotBlank()) {
+                                    combined.add(EmergencyContact(newSosName.trim().ifBlank { newSosPhone.trim() }, newSosPhone.trim()))
+                                    newSosName = ""
+                                    newSosPhone = ""
+                                }
+                                onSaveEmergencyContacts(combined, sosCustomMsg)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
                         Text(
                             stringResource(R.string.action_save),
@@ -303,7 +411,66 @@ fun SettingsCapabilitiesScreen(
             }
         }
 
-        // Section 2: Permission Center (auto-refreshes ON_RESUME)
+        // Section 1c: Local JSON Backup & Restore
+        item {
+            Text(stringResource(R.string.settings_backup_section), style = MaterialTheme.typography.titleSmall, color = colors.accentMint)
+        }
+        item {
+            NavaGlassSurface(
+                cornerRadius = 24.dp,
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    NavaGlassSurface(
+                        cornerRadius = 50.dp,
+                        tint = colors.glassAccentTint,
+                        accentRim = true,
+                        onClick = { exportLauncher.launch("nava_backup.json") },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Download, null, tint = colors.accentMint, modifier = Modifier.size(16.dp))
+                            Text(
+                                "  ${stringResource(R.string.backup_export)}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    NavaGlassSurface(
+                        cornerRadius = 50.dp,
+                        onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.backup_import),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 2: Permission Center
         item {
             Text(stringResource(R.string.settings_permissions), style = MaterialTheme.typography.titleSmall, color = colors.accentMint)
         }
@@ -342,7 +509,7 @@ fun SettingsCapabilitiesScreen(
             }
         }
 
-        // Section 3: Capabilities Guide (1-tap test directly in NavaHubScreen)
+        // Section 3: Capabilities Guide
         item {
             Text(stringResource(R.string.settings_capabilities), style = MaterialTheme.typography.titleSmall, color = colors.accentMint)
         }
@@ -376,17 +543,40 @@ fun SettingsCapabilitiesScreen(
 @Composable
 private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val colors = NavaThemeTokens.colors
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = 0.72f),
+        label = "chipScale",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (selected) colors.accent else colors.divider,
+        label = "chipBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) colors.onAccent else colors.textPrimary,
+        label = "chipFg",
+    )
     Box(
         modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(50))
-            .background(if (selected) colors.accent else colors.divider)
-            .clickable(onClick = onClick)
+            .background(bg)
+            .clickable(interactionSource = interaction, indication = null) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) colors.onAccent else colors.textPrimary,
+            color = fg,
         )
     }
 }
@@ -394,6 +584,7 @@ private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun PermissionRow(label: String, granted: Boolean, isOptional: Boolean = false, onRequest: () -> Unit) {
     val colors = NavaThemeTokens.colors
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -410,8 +601,11 @@ private fun PermissionRow(label: String, granted: Boolean, isOptional: Boolean =
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(if (isOptional) colors.divider else colors.accent.copy(alpha = 0.2f))
-                    .clickable(onClick = onRequest)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onRequest()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
             ) {
                 Text(
                     stringResource(R.string.action_enable),

@@ -5,6 +5,8 @@ import androidx.room.Room
 import com.nava.lifeos.core.skills.NavaSkill
 import com.nava.lifeos.data.CalendarEventDao
 import com.nava.lifeos.data.ChatMessageDao
+import com.nava.lifeos.data.FinanceDao
+import com.nava.lifeos.data.MemoryDao
 import com.nava.lifeos.data.NavaDatabase
 import com.nava.lifeos.data.ReminderDao
 import com.nava.lifeos.data.TaskDao
@@ -14,12 +16,15 @@ import com.nava.lifeos.skills.BankOtpSkill
 import com.nava.lifeos.skills.CalendarTaskSkill
 import com.nava.lifeos.skills.CallSkill
 import com.nava.lifeos.skills.DeviceUtilitySkill
+import com.nava.lifeos.skills.FinanceVoiceSkill
 import com.nava.lifeos.skills.FocusTimerSkill
+import com.nava.lifeos.skills.KnowledgeOnlineSkill
 import com.nava.lifeos.skills.MacroAccessibilitySkill
 import com.nava.lifeos.skills.MessengerSkill
 import com.nava.lifeos.skills.MusicSkill
 import com.nava.lifeos.skills.NavigationSkill
 import com.nava.lifeos.skills.ReminderNoteSkill
+import com.nava.lifeos.skills.RoutineMemorySkill
 import com.nava.lifeos.skills.SmsSkill
 import com.nava.lifeos.skills.SosSkill
 import dagger.Binds
@@ -38,7 +43,7 @@ object DataModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): NavaDatabase =
         Room.databaseBuilder(context, NavaDatabase::class.java, "nava_lifeos.db")
-            .fallbackToDestructiveMigration(true)
+            .addMigrations(NavaDatabase.MIGRATION_1_2, NavaDatabase.MIGRATION_2_3)
             .build()
 
     @Provides
@@ -52,6 +57,12 @@ object DataModule {
 
     @Provides
     fun provideChatMessageDao(db: NavaDatabase): ChatMessageDao = db.chatMessageDao()
+
+    @Provides
+    fun provideMemoryDao(db: NavaDatabase): MemoryDao = db.memoryDao()
+
+    @Provides
+    fun provideFinanceDao(db: NavaDatabase): FinanceDao = db.financeDao()
 }
 
 @Module
@@ -70,5 +81,8 @@ abstract class SkillsModule {
     @Binds @IntoSet abstract fun bindReminder(s: ReminderNoteSkill): NavaSkill
     @Binds @IntoSet abstract fun bindUtility(s: DeviceUtilitySkill): NavaSkill
     @Binds @IntoSet abstract fun bindMessenger(s: MessengerSkill): NavaSkill
+    @Binds @IntoSet abstract fun bindKnowledge(s: KnowledgeOnlineSkill): NavaSkill
+    @Binds @IntoSet abstract fun bindRoutineMemory(s: RoutineMemorySkill): NavaSkill
+    @Binds @IntoSet abstract fun bindFinanceVoice(s: FinanceVoiceSkill): NavaSkill
     @Binds @IntoSet abstract fun bindAccessibility(s: MacroAccessibilitySkill): NavaSkill
 }

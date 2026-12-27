@@ -42,7 +42,14 @@
     <string name="sos_contact_name">نام مخاطب اضطراری</string>
     <string name="sos_contact_phone">شماره تماس اضطراری</string>
     <string name="sos_include_gps">ارسال لینک موقعیت مکانی در صورت مجوز</string>
+    <string name="sos_custom_msg">متن دلخواه پیام اضطراری</string>
+    <string name="sos_add_contact">افزودن مخاطب</string>
     <string name="perm_location">موقعیت مکانی (اختیاری برای SOS)</string>
+    <string name="settings_backup_section">پشتیبان‌گیری محلی (JSON)</string>
+    <string name="backup_export">ذخیره بکاپ</string>
+    <string name="backup_import">بازیابی بکاپ</string>
+    <string name="models_delete_title">مدل آفلاین حذف شود؟</string>
+    <string name="models_delete_msg">هر زمان بخواهید می‌توانید دوباره از همین بخش دانلودش کنید.</string>
 
     <!-- Hub -->
     <string name="hub_status_offline_ready">آفلاین آماده</string>

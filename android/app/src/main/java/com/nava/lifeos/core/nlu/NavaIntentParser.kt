@@ -30,8 +30,12 @@ sealed interface UtteranceIntent {
     data class ReadLatestOtp(val copyToClipboard: Boolean = true) : UtteranceIntent
     data object ReadLatestBankSms : UtteranceIntent
 
-    // Calling
-    data class CallContact(val query: String, val directNumber: String? = null) : UtteranceIntent
+    // Calling (with single-shot carrier filter!)
+    data class CallContact(
+        val query: String,
+        val directNumber: String? = null,
+        val carrierFilter: String? = null,
+    ) : UtteranceIntent
 
     // SMS
     data object ReadUnreadSms : UtteranceIntent
@@ -55,23 +59,51 @@ sealed interface UtteranceIntent {
     data class CreateReminder(val title: String, val delayMinutes: Int) : UtteranceIntent
     data class CreateNote(val text: String) : UtteranceIntent
 
+    // Knowledge, Weather, Crypto & Site Search (online-when-connected, polite offline fallback)
+    data class KnowledgeQuery(val topic: String) : UtteranceIntent
+    data object ReadMore : UtteranceIntent
+    data class WeatherQuery(val city: String? = null) : UtteranceIntent
+    data class CryptoPrice(val symbol: String) : UtteranceIntent
+    data class SiteSearch(val siteKey: String, val query: String) : UtteranceIntent
+    data class OpenWebsite(val url: String, val label: String) : UtteranceIntent
+
+    // Routines & Personal Memory
+    data class SaveMemory(val topic: String, val content: String) : UtteranceIntent
+    data class RecallMemory(val query: String) : UtteranceIntent
+    data class RunRoutine(val routineId: String) : UtteranceIntent
+
+    // Voice Finance (Room-backed headless skill)
+    data class FinanceLog(val amountToman: Long, val isIncome: Boolean, val categoryFa: String, val note: String) : UtteranceIntent
+    data object FinanceSummary : UtteranceIntent
+    data class FinanceSplit(val totalToman: Long, val peopleCount: Int) : UtteranceIntent
+
     // Device utilities
     data class Flashlight(val enabled: Boolean?) : UtteranceIntent
     data class Volume(val action: String, val percent: Int? = null) : UtteranceIntent
+    data class Brightness(val action: String, val percent: Int? = null) : UtteranceIntent
     data class RingerMode(val mode: String) : UtteranceIntent
     data object BatteryStatus : UtteranceIntent
     data object TimeAndDate : UtteranceIntent
     data class Calculate(val result: PersianMathEvaluator.MathResult) : UtteranceIntent
+    data class ScientificCalc(val result: ScientificMathEvaluator.EvalResult) : UtteranceIntent
+    data class UnitConvert(val result: ScientificMathEvaluator.EvalResult) : UtteranceIntent
     data class OpenSystemPanel(val panel: String) : UtteranceIntent
+    data class ReadNotifications(val limit: Int = 5) : UtteranceIntent
+    data object ClearNotifications : UtteranceIntent
+    data class ClipboardAction(val action: String, val text: String = "") : UtteranceIntent
+    data class SaveContact(val name: String, val phone: String) : UtteranceIntent
+    data object ExportBackup : UtteranceIntent
     data class WebSearch(val query: String, val youtube: Boolean = false) : UtteranceIntent
     data class ChitChat(val replyFa: String, val replyEn: String) : UtteranceIntent
     data object ShowCapabilities : UtteranceIntent
 
-    // Optional Layer 3 Accessibility fallback
+    // Optional Layer 3 Accessibility / UI Macro
     data class AccessibilityAction(val kind: String, val arg: String = "") : UtteranceIntent
+    data class UiMacro(val macroName: String, val query: String = "") : UtteranceIntent
 
-    // Multi-turn clarification follow-ups
+    // Multi-turn clarification follow-ups & semantic disambiguation
     data class FollowUpChoice(val index: Int? = null, val text: String) : UtteranceIntent
+    data class ClarifyIntent(val match: SemanticIntentMatch) : UtteranceIntent
 
     data class Unknown(val raw: String) : UtteranceIntent
 }
@@ -84,11 +116,9 @@ data class ParsedUtterance(
 )
 
 /**
- * Pure-Kotlin Unicode-safe Persian & English intent parser.
- * Zero ASCII \\b bugs, handles casual AND formal Persian, fuzzy ASR slips,
- * verb-less app names, relative timers/alarms, focus timer, calendar & tasks,
- * SOS, OTP/bank SMS, Neshan/Balad/Waze/Maps, music search, SMS reading/filtering,
- * and contact/carrier disambiguation replies.
+ * Pure-Kotlin Unicode-safe conceptual Persian & English intent parser.
+ * Zero ASCII \\b on Persian tokens. Combines normalizer, ontology, slot extractor,
+ * and priority rule parsing; SkillRegistry layers DialogStateManager + SemanticPrototypeRouter on top.
  */
 object NavaIntentParser {
 
@@ -110,20 +140,36 @@ object NavaIntentParser {
         val text = PersianNormalizer.prepareForNlu(raw)
         if (text.isEmpty()) return ParsedUtterance(raw, "", UtteranceIntent.Unknown(raw), 0)
 
-        // 0. Quick ordinal choice replies ("اولی", "دومی", "شماره 2", "1", "2")
+        // 0. Quick ordinal / universal follow-up replies ("اولی رو بگیر", "خط دومی", "همه رو بخون", "بیشتر بگو")
         parseOrdinalChoice(text)?.let {
             return ParsedUtterance(raw, text, UtteranceIntent.FollowUpChoice(it, text), 88)
         }
+        if (Regex("^(?:همه\\s*(?:را\\s*)?(?:بخون|بخوان)|همش\\s*(?:را\\s*)?(?:بخون|بخوان)|read all)$").matches(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.FollowUpChoice(null, "ALL"), 90)
+        }
+        if (Regex("^(?:بیشتر بگو|ادامه بده|ادامه‌اش|کاملش|کاملشو بخون|کاملش را بخون|read more)$").matches(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.ReadMore, 90)
+        }
 
-        // 1. Chit-chat & capabilities
-        if (Regex("^(?:سلام|درود|hi|hello|hey|صبح بخیر|عصر بخیر|شب بخیر)(?:\\s|$)").containsMatchIn(text) && text.length < 28) {
+        // 1. Voice Routines (checked BEFORE chit-chat so "شب بخیر" triggers the real routine!)
+        when {
+            Regex("^(?:شب بخیر|good night|sleep mode|حالت خواب)$").containsMatchIn(text) ->
+                return ParsedUtterance(raw, text, UtteranceIntent.RunRoutine("good_night"), 97)
+            Regex("حالت رانندگی|driving mode|روتین رانندگی").containsMatchIn(text) ->
+                return ParsedUtterance(raw, text, UtteranceIntent.RunRoutine("driving"), 97)
+            Regex("حالت مطالعه|روتین مطالعه|study mode").containsMatchIn(text) ->
+                return ParsedUtterance(raw, text, UtteranceIntent.RunRoutine("study"), 97)
+        }
+
+        // 1b. Chit-chat & capabilities
+        if (Regex("^(?:سلام|درود|hi|hello|hey|صبح بخیر|عصر بخیر)(?:\\s|$)").containsMatchIn(text) && text.length < 28) {
             return ParsedUtterance(
                 raw, text,
                 UtteranceIntent.ChitChat("سلام! من نوا هستم. چطور می‌تونم کمکت کنم؟", "Hi! I'm Nava. How can I help?"),
                 96,
             )
         }
-        if (Regex("چطور(?:\\s*است)?|حالت چطور|خوبی|چه خبر|how are you").containsMatchIn(text) && text.length < 30) {
+        if (Regex("حالت چطور|خوبی|چه خبر|how are you").containsMatchIn(text) && text.length < 30) {
             return ParsedUtterance(
                 raw, text,
                 UtteranceIntent.ChitChat("عالی و آماده! بگو چیکار برات انجام بدم؟", "Ready to help! What do you need?"),
@@ -148,35 +194,119 @@ object NavaIntentParser {
             return ParsedUtterance(raw, text, UtteranceIntent.ShowCapabilities, 94)
         }
 
-        // 1b. SOS Emergency (highest safety priority — skill ALWAYS confirms before sending/calling)
-        if (Regex("حالت اضطراری|کمک اضطراری|تماس اضطراری|پیام اضطراری|اس او اس|emergency sos|\\bsos\\b").containsMatchIn(text)) {
+        // 1c. SOS Emergency (highest safety priority — skill ALWAYS confirms before sending/calling)
+        if (Regex("حالت اضطراری|کمک اضطراری|تماس اضطراری|پیام اضطراری|اس او اس|emergency sos|(?<![\\p{L}\\p{N}])sos(?![\\p{L}\\p{N}])").containsMatchIn(text)) {
             return ParsedUtterance(raw, text, UtteranceIntent.TriggerSos, 99)
         }
 
-        // 2. Math & Discounts (e.g., "15 درصد تخفیف روی 4 میلیون")
+        // 2. Finance Split (دنگ), Summary & Expense/Income Logging (BEFORE generic math!)
+        if (Regex("دنگ|تقسیم هزینه|split bill").containsMatchIn(text)) {
+            val people = Regex("(\\d+)\\s*نفر").find(text)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(2, 100)
+            val amtRaw = text.replace(Regex("\\d+\\s*نفر"), " ")
+            val amount = PersianSlotExtractor.parseCompoundPersianAmount(amtRaw)
+            if (people != null && amount != null && amount.value > 0) {
+                val toman = normalizeConversationalToman(amount)
+                return ParsedUtterance(raw, text, UtteranceIntent.FinanceSplit(toman, people), 98)
+            }
+        }
+        if (Regex("جمع خرج|چقدر خرج|خرج این ماه|هزینه این ماه|گزارش مالی|spending summary").containsMatchIn(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.FinanceSummary, 97)
+        }
+        if (Regex("خرج کردم|هزینه ثبت|پول دادم|پرداخت کردم|درامد|درآمد|حقوق گرفتم|واریز شد").containsMatchIn(text)) {
+            val isIncome = Regex("درامد|درآمد|حقوق|واریز شد").containsMatchIn(text)
+            val amount = PersianSlotExtractor.parseCompoundPersianAmount(raw)
+            if (amount != null && amount.value > 0) {
+                val toman = normalizeConversationalToman(amount)
+                val cat = detectFinanceCategory(text, isIncome)
+                val note = PersianNormalizer.prepareForNlu(raw, preserveAlefMadda = true)
+                    .replace(Regex("(?:\\d+(?:\\.\\d+)?|میلیون|میلیارد|هزار|تومان|تومن|ریال|خرج کردم|خرج|هزینه ثبت کن|هزینه|پول دادم|پرداخت کردم|درآمد داشتم|درآمد|واریز شد|بابت|برای|روی|و|را)"), " ")
+                    .replace(Regex("\\s+"), " ").trim().ifBlank { cat }
+                return ParsedUtterance(raw, text, UtteranceIntent.FinanceLog(toman, isIncome, cat, note), 97)
+            }
+        }
+
+        // 2b. Unit conversion, Scientific math & Discount/Arithmetic
+        ScientificMathEvaluator.tryUnitConvert(raw)?.let {
+            return ParsedUtterance(raw, text, UtteranceIntent.UnitConvert(it), 98)
+        }
+        ScientificMathEvaluator.tryScientificMath(raw)?.let {
+            return ParsedUtterance(raw, text, UtteranceIntent.ScientificCalc(it), 98)
+        }
         PersianMathEvaluator.tryEvaluate(text)?.let {
             return ParsedUtterance(raw, text, UtteranceIntent.Calculate(it), 98)
         }
 
-        // 2b. Explicit Reminders & Notes — checked BEFORE Call/SMS/Timer
+        // 2c. Personal Memory Save & Recall
+        Regex("(?:یادت باشه|ذخیره کن|حفظ کن|خاطرت باشه)\\s*(?:که)?\\s+(.+)").find(text)?.let { m ->
+            val content = PersianNormalizer.prepareForNlu(raw, preserveAlefMadda = true)
+                .replace(Regex("^(?:یادت باشه|ذخیره کن|حفظ کن|خاطرت باشه)\\s*(?:که)?\\s*"), "")
+                .trim()
+            val topic = content.split(' ').take(3).joinToString(" ").ifBlank { "حافظه" }
+            if (content.length >= 2) {
+                return ParsedUtterance(raw, text, UtteranceIntent.SaveMemory(topic, content), 97)
+            }
+        }
+        Regex("چی\\s+درباره\\s+(.+?)\\s+(?:به من|بهم|بهت)?\\s*(?:گفتم|ذخیره کردم)|درباره\\s+(.+?)\\s+یادت\\s+هست").find(text)?.let { m ->
+            val q = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim()
+            if (q.isNotEmpty()) {
+                return ParsedUtterance(raw, text, UtteranceIntent.RecallMemory(q), 97)
+            }
+        }
+
+        // 2d. Explicit Reminders & Notes
         Regex("یاد(?:\\s*ام|\\s*م)?\\s*(?:بنداز|بینداز|بیار)(?:\\s*که)?\\s+(.+)").find(text)?.let { m ->
             val body = m.groupValues[1].trim()
-            val delayMin = Regex("(\\d+)\\s*دقیقه").find(text)?.groupValues?.get(1)?.toIntOrNull()
-                ?: Regex("(\\d+)\\s*ساعت").find(text)?.groupValues?.get(1)?.toIntOrNull()?.times(60)
-                ?: 60
-            return ParsedUtterance(raw, text, UtteranceIntent.CreateReminder(body, delayMin), 98)
+            val slot = PersianSlotExtractor.extractFlexibleDateTime(raw)
+            val delayMin = when {
+                slot?.isRelativeDelay == true -> slot.relativeDelayMinutes
+                Regex("(\\d+)\\s*دقیقه").containsMatchIn(text) -> Regex("(\\d+)\\s*دقیقه").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 60
+                Regex("(\\d+)\\s*ساعت").containsMatchIn(text) -> (Regex("(\\d+)\\s*ساعت").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 1) * 60
+                else -> 60
+            }
+            return ParsedUtterance(raw, text, UtteranceIntent.CreateReminder(body, delayMin.coerceAtLeast(1)), 98)
         }
         Regex("(?:یادداشت کن|یادداشت بساز|یه یادداشت|take a note|create note)[:\\s]*(.+)").find(text)?.let { m ->
             return ParsedUtterance(raw, text, UtteranceIntent.CreateNote(m.groupValues[1].trim()), 97)
         }
 
-        // 2c. Bank & OTP SMS (BEFORE generic SMS reading!)
+        // 2e. Backup export trigger
+        if (Regex("بکاپ|پشتیبان گیری|پشتیبان بگیر|export backup").containsMatchIn(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.ExportBackup, 96)
+        }
+
+        // 2f. Save Contact
+        Regex("(?:مخاطب جدید|ذخیره شماره|شماره\\s+(.+?)\\s+(?:را\\s+)?ذخیره کن|save contact)").find(text)?.let {
+            val phone = Regex("(\\+?\\d[\\d\\s-]{6,14})").find(text)?.groupValues?.get(1)?.filter { c -> c.isDigit() || c == '+' }.orEmpty()
+            val name = PersianNormalizer.prepareForNlu(raw, preserveAlefMadda = true)
+                .replace(Regex("مخاطب جدید|ذخیره شماره|شماره|ذخیره کن|به اسم|با نام|را|\\+?\\d[\\d\\s-]{6,14}"), " ")
+                .replace(Regex("\\s+"), " ").trim()
+            return ParsedUtterance(raw, text, UtteranceIntent.SaveContact(name, phone), 96)
+        }
+
+        // 2g. Bank & OTP SMS (BEFORE generic SMS reading!)
         if (Regex("کد تایید|کد تاییدی|کد ورود|رمز پویا|رمز یک بار مصرف|otp code|verification code|last otp").containsMatchIn(text)) {
             val copy = !Regex("بدون کپی|کپی نکن").containsMatchIn(text)
             return ParsedUtterance(raw, text, UtteranceIntent.ReadLatestOtp(copy), 98)
         }
         if (Regex("(?:اخرین|آخرین|جدیدترین)\\s+(?:پیامک|پیام|اس ام اس)\\s+بانکی|پیامک بانکی|پیام بانکی|بانکی من|last bank sms|latest bank message").containsMatchIn(text)) {
             return ParsedUtterance(raw, text, UtteranceIntent.ReadLatestBankSms, 98)
+        }
+
+        // 2h. Notifications & Clipboard
+        if (Regex("اعلان|نوتیف|نوتیفیکیشن|notifications").containsMatchIn(text)) {
+            return if (Regex("پاک|حذف|clear").containsMatchIn(text)) {
+                ParsedUtterance(raw, text, UtteranceIntent.ClearNotifications, 96)
+            } else {
+                ParsedUtterance(raw, text, UtteranceIntent.ReadNotifications(5), 96)
+            }
+        }
+        if (Regex("کلیپ بورد|کلیپبورد|متن کپی شده|clipboard").containsMatchIn(text)) {
+            val copyMatch = Regex("(?:کپی کن|توی کلیپ بورد بذار)\\s+(.+)").find(text)
+            return if (copyMatch != null) {
+                ParsedUtterance(raw, text, UtteranceIntent.ClipboardAction("copy", copyMatch.groupValues[1].trim()), 96)
+            } else {
+                ParsedUtterance(raw, text, UtteranceIntent.ClipboardAction("read"), 96)
+            }
         }
 
         // 3. SMS Reading (unread + specific contact)
@@ -197,7 +327,7 @@ object NavaIntentParser {
             return ParsedUtterance(raw, text, UtteranceIntent.StartFocusTimer(mins), 98)
         }
 
-        // 3c. Calendar & Daily Tasks
+        // 3c. Calendar & Daily Tasks (order-independent date/time!)
         Regex("تیک\\s+(.+?)\\s+(?:را\\s+)?بزن|(.+?)\\s+(?:را\\s+)?(?:تیک بزن|انجام شد|تموم شد|تمام شد)|complete task\\s+(.+)").find(text)?.let { m ->
             val q = (m.groupValues[1].ifEmpty { m.groupValues[2] }.ifEmpty { m.groupValues[3] }).trim()
             if (q.isNotEmpty()) {
@@ -220,31 +350,26 @@ object NavaIntentParser {
             }
             return ParsedUtterance(raw, text, UtteranceIntent.ShowSchedule(dayOffset), 96)
         }
-        if (Regex("(?:فردا|پس فردا|امروز)\\s+ساعت\\s*\\d").containsMatchIn(text) &&
-            !Regex("بیدار|الارم|آلارم|alarm").containsMatchIn(text)
+        if (!Regex("بیدار|الارم|آلارم|alarm|تایمر|timer").containsMatchIn(text) &&
+            Regex("جلسه|قرار|رویداد|تقویم").containsMatchIn(text) ||
+            (!Regex("بیدار|الارم|آلارم|alarm|تایمر|timer|ساعت چنده|الان ساعت").containsMatchIn(text) &&
+                Regex("(?:فردا|پس فردا|امروز)").containsMatchIn(text) &&
+                Regex("ساعت\\s*\\d|\\d{1,2}:\\d{2}").containsMatchIn(text))
         ) {
-            val dayOffset = when {
-                text.contains("پس فردا") -> 2
-                text.contains("فردا") -> 1
-                else -> 0
+            PersianSlotExtractor.extractFlexibleDateTime(raw)?.let { slot ->
+                val title = slot.cleanedTitleSource.ifBlank { "رویداد" }
+                val openSys = text.contains("تقویم")
+                return ParsedUtterance(raw, text, UtteranceIntent.AddCalendarEvent(title, slot.dayOffset, slot.hour, slot.minute, openSys), 97)
             }
-            val hm = Regex("ساعت\\s*(\\d{1,2})(?::(\\d{2}))?").find(text)
-            var hour = (hm?.groupValues?.get(1)?.toIntOrNull() ?: 9).coerceIn(0, 23)
-            var minute = (hm?.groupValues?.get(2)?.toIntOrNull() ?: 0).coerceIn(0, 59)
-            if (text.contains("و نیم")) minute = 30
-            else if (text.contains("و ربع")) minute = 15
-            if (Regex("عصر|شب|بعدازظهر|بعد از ظهر|pm").containsMatchIn(text) && hour < 12) hour += 12
-            if (!Regex("صبح|am").containsMatchIn(text) && hour in 1..6) hour += 12 // "ساعت ۴ جلسه" defaults to 16:00 naturally
-            val displayText = PersianNormalizer.prepareForNlu(raw, preserveAlefMadda = true)
-            val title = displayText
-                .replace(Regex("(?:فردا|پس فردا|امروز|ساعت\\s*\\d{1,2}(?::\\d{2})?|و نیم|و ربع|عصر|شب|صبح|بعدازظهر|بعد از ظهر|بذار|بگذار|ثبت کن|توی تقویم|در تقویم|تقویم|را)"), " ")
-                .replace(Regex("\\s+"), " ").trim()
-                .ifBlank { "رویداد" }
-            val openSys = text.contains("تقویم")
-            return ParsedUtterance(raw, text, UtteranceIntent.AddCalendarEvent(title, dayOffset, hour, minute, openSys), 97)
         }
 
-        // 4. Relative alarm/timer ("بیست دقیقه دیگه بیدارم کن", "تایمر 5 دقیقه")
+        // 4. Relative alarm/timer ("بیست دقیقه دیگه بیدارم کن", "تایمر 5 دقیقه", "نیم ساعت دیگه تایمر")
+        if (Regex("نیم\\s*ساعت\\s*(?:دیگه|دیگر|بعد)").containsMatchIn(text) && Regex("بیدار|زنگ|تایمر").containsMatchIn(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.SetTimer(1800), 97)
+        }
+        if (Regex("(?:1|یه|یک)?\\s*ربع\\s*(?:دیگه|دیگر|بعد)").containsMatchIn(text) && Regex("بیدار|زنگ|تایمر").containsMatchIn(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.SetTimer(900), 97)
+        }
         Regex("(\\d+)\\s*(ثانیه|دقیقه|ساعت)\\s*(?:دیگر|دیگه|بعد)?\\s*(?:بیدار(?:\\s*ام)?\\s*کن|زنگ بزن|یادم بیار|تایمر)").find(text)?.let { m ->
             val amount = m.groupValues[1].toIntOrNull() ?: 5
             val unit = m.groupValues[2]
@@ -266,7 +391,7 @@ object NavaIntentParser {
             return ParsedUtterance(raw, text, UtteranceIntent.SetTimer(secs.coerceAtLeast(1)), 97)
         }
 
-        // 5. Clock Alarm ("ساعت 7 و نیم بیدارم کن", "آلارم 6:30")
+        // 5. Clock Alarm ("ساعت 7 و نیم بیدارم کن", "آلارم ربع به ۹ بذار")
         if (Regex("الارم|آلارم|زنگ ساعت|زنگ بیدارباش|بیدار(?:\\s*ام)?\\s*کن|alarm").containsMatchIn(text)) {
             if (Regex("نشان بده|لیست|show alarms").containsMatchIn(text)) {
                 return ParsedUtterance(raw, text, UtteranceIntent.ShowAlarms, 96)
@@ -325,24 +450,30 @@ object NavaIntentParser {
             }
         }
 
-        // 8. Calling
-        if (Regex("زنگ بزن(?:م|ید)?|بزنگ(?:م|ید)?|تماس بگیر(?:م|ید)?|تماس با|یه زنگ|شماره .+ بگیر|^call\\s+").containsMatchIn(text)) {
-            val m = Regex("(?:(?:به\\s+)?(.+?)\\s+(?:زنگ بزنم|زنگ بزن|بزنگم|تماس بگیرم|تماس بگیر)|(?:زنگ بزن(?:\\s+به)?|بزنگ(?:\\s+به)?|تماس بگیر(?:\\s+با)?|تماس با|یه زنگ(?:\\s+به)?|شماره|call)\\s+(.+?)(?:\\s+زنگ بزن|\\s+تماس بگیر|\\s+را بگیر|\\s+بگیر|\\s+بزن)?$)").find(text)
-            val target = (m?.groupValues?.get(1).orEmpty().ifEmpty { m?.groupValues?.get(2).orEmpty() })
+        // 8. Calling (supports single-shot carrier filter: "به ایرانسل متین زنگ بزن"!)
+        if (Regex("زنگ بزن(?:م|ید)?|بزنگ(?:م|ید)?|تماس بگیر(?:م|ید)?|تماس با|یه زنگ|تلفن کن|شماره .+ بگیر|^call\\s+|به\\s+(?:همراه\\s*اول|ایرانسل|رایتل|شاتل|اپتل|آپتل|سامانتل)\\s+.+\\s+بزن").containsMatchIn(text)) {
+            val m = Regex("(?:(?:به\\s+)?(.+?)\\s+(?:زنگ بزنم|زنگ بزن|بزنگم|تماس بگیرم|تماس بگیر|تلفن کن|بزن)|(?:زنگ بزن(?:\\s+به)?|بزنگ(?:\\s+به)?|تماس بگیر(?:\\s+با)?|تماس با|یه زنگ(?:\\s+به)?|تلفن کن(?:\\s+به)?|شماره|call)\\s+(.+?)(?:\\s+زنگ بزن|\\s+تماس بگیر|\\s+را بگیر|\\s+بگیر|\\s+بزن)?$)").find(text)
+            val rawTarget = (m?.groupValues?.get(1).orEmpty().ifEmpty { m?.groupValues?.get(2).orEmpty() })
                 .replace(Regex("^(?:می خواهم|میخوام|لطفا|میشه)\\s+"), "")
                 .replace(Regex("^به\\s+"), "")
                 .trim()
+            val slot = PersianSlotExtractor.extractCarrierFilter(rawTarget)
+            val target = slot.query.ifBlank { rawTarget }
             val digits = target.replace(" ", "").replace("-", "")
             if (target.isNotEmpty()) {
                 return ParsedUtterance(
                     raw, text,
-                    UtteranceIntent.CallContact(target, digits.takeIf { PHONE_RX.matches(it) }),
+                    UtteranceIntent.CallContact(
+                        query = target,
+                        directNumber = digits.takeIf { PHONE_RX.matches(it) },
+                        carrierFilter = slot.carrierFilter,
+                    ),
                     96,
                 )
             }
         }
 
-        // 9. Navigation & Nearest POI (Neshan, Balad, Google Maps, Waze)
+        // 9. Navigation & Nearest POI (uses conceptual ontology: "بریم برج میلاد", "چطوری برم آزادی", "ترافیک تا ونک")
         val explicitNav = when {
             Regex("نشان|neshan").containsMatchIn(text) -> NavigatorApp.NESHAN
             Regex("بلد|balad").containsMatchIn(text) -> NavigatorApp.BALAD
@@ -358,14 +489,14 @@ object NavaIntentParser {
                 return ParsedUtterance(raw, text, UtteranceIntent.Navigate(poi, explicitNav, isPoiSearch = true), 97)
             }
         }
-        if (explicitNav != null && Regex("ببر|برو|مسیر|مسیریابی|navigate|route").containsMatchIn(text) ||
-            Regex("منو ببر|مرا ببر|مسیریابی|مسیر به|navigate to|directions to").containsMatchIn(text)
+        if ((explicitNav != null && Regex("ببر|برو|بریم|مسیر|مسیریابی|ترافیک|navigate|route").containsMatchIn(text)) ||
+            PersianConceptOntology.matches(text, PersianConceptOntology.Concept.NAVIGATE)
         ) {
             val displayText = PersianNormalizer.prepareForNlu(raw, preserveAlefMadda = true)
             val dest = displayText
-                .replace(Regex("(?<![\\p{L}\\p{N}])(?:با|در|تو|نشان|بلد|ویز|گوگل مپس|نقشه|neshan|balad|waze|google maps|منو ببر|مرا ببر|مسیریابی کن|مسیریابی|مسیر به|برو به|برو|ببر به|ببر|navigate to|directions to|route to)(?![\\p{L}\\p{N}])"), " ")
+                .replace(Regex("(?<![\\p{L}\\p{N}])(?:با|در|تو|نشان|بلد|ویز|گوگل مپس|نقشه|neshan|balad|waze|google maps|چطوری برم|چجوری برم|چطور برم|منو ببر|مرا ببر|ببرم به|ببرم|برسونم به|برسون به|برسون|راه بیفتیم به|بریم به|بریم|مسیر تا|مسیر به|مسیریابی کن به|مسیریابی به|مسیریابی کن|مسیریابی|ترافیک به|ترافیک تا|راه بده به|برو به|برو|ببر به|ببر|navigate to|directions to|route to|take me to)(?![\\p{L}\\p{N}])"), " ")
                 .replace(Regex("\\s+"), " ").trim()
-            if (dest.isNotEmpty()) {
+            if (dest.isNotEmpty() && !dest.contains("کدوم") && !Regex("^(?:پایتخت|هوا|قیمت|شارژ)").containsMatchIn(dest)) {
                 return ParsedUtterance(raw, text, UtteranceIntent.Navigate(dest, explicitNav, isPoiSearch = false), 96)
             }
         }
@@ -392,14 +523,47 @@ object NavaIntentParser {
             }
         }
 
-        // 12. Device Utilities
-        if (Regex("چراغ قوه|فلاش|flashlight|torch").containsMatchIn(text)) {
+        // 11. Weather & Crypto/Gold/Dollar/Bourse
+        if (PersianConceptOntology.matches(text, PersianConceptOntology.Concept.WEATHER)) {
+            val city = Regex("(?:هوای|آب و هوای|اب و هوای|weather in)\\s+([\\p{L}\\s]{2,25})").find(text)
+                ?.groupValues?.get(1)
+                ?.replace(Regex("(?<![\\p{L}\\p{N}])(?:امروز|الان|فردا|چطوره|چطور است|چنده)(?![\\p{L}\\p{N}])"), "")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            return ParsedUtterance(raw, text, UtteranceIntent.WeatherQuery(city), 96)
+        }
+        if (PersianConceptOntology.matches(text, PersianConceptOntology.Concept.CRYPTO)) {
+            val sym = when {
+                text.contains("بیت کوین") || text.contains("بیتکوین") || text.contains("btc") || text.contains("bitcoin") -> "bitcoin"
+                text.contains("اتریوم") || text.contains("eth") || text.contains("ethereum") -> "ethereum"
+                text.contains("تتر") || text.contains("usdt") -> "tether"
+                text.contains("بورس") || text.contains("شاخص") -> "bourse"
+                text.contains("طلا") || text.contains("سکه") || text.contains("دلار") -> "tgju"
+                else -> "bitcoin"
+            }
+            return ParsedUtterance(raw, text, UtteranceIntent.CryptoPrice(sym), 96)
+        }
+
+        // 12. Device Utilities (Flashlight, Brightness, Normal/Silent/Vibrate, Volume, Battery, Time, Connectivity)
+        if (Regex("چراغ قوه|فلاش|فلش|flashlight|torch").containsMatchIn(text)) {
             val enabled = when {
                 Regex("روشن|turn on").containsMatchIn(text) -> true
                 Regex("خاموش|turn off").containsMatchIn(text) -> false
                 else -> null
             }
             return ParsedUtterance(raw, text, UtteranceIntent.Flashlight(enabled), 96)
+        }
+        if (PersianConceptOntology.matches(text, PersianConceptOntology.Concept.BRIGHTNESS)) {
+            val pct = Regex("(\\d{1,3})").find(text)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(5, 100)
+            val action = when {
+                pct != null -> "set"
+                Regex("کم|پایین|کمتر|تاریک|down|lower|dim").containsMatchIn(text) -> "down"
+                else -> "up"
+            }
+            return ParsedUtterance(raw, text, UtteranceIntent.Brightness(action, pct), 96)
+        }
+        if (PersianConceptOntology.matches(text, PersianConceptOntology.Concept.RINGER_NORMAL)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.RingerMode("normal"), 96)
         }
         if (Regex("سایلنت|حالت سکوت|silent").containsMatchIn(text)) {
             return ParsedUtterance(raw, text, UtteranceIntent.RingerMode("silent"), 96)
@@ -430,11 +594,33 @@ object NavaIntentParser {
         if (Regex("بلوتوث|bluetooth").containsMatchIn(text)) {
             return ParsedUtterance(raw, text, UtteranceIntent.OpenSystemPanel("bluetooth"), 95)
         }
+        if (PersianConceptOntology.matches(text, PersianConceptOntology.Concept.CONNECTIVITY_DATA)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.OpenSystemPanel("data"), 95)
+        }
+        if (PersianConceptOntology.matches(text, PersianConceptOntology.Concept.CONNECTIVITY_HOTSPOT)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.OpenSystemPanel("hotspot"), 95)
+        }
+        if (PersianConceptOntology.matches(text, PersianConceptOntology.Concept.CONNECTIVITY_AIRPLANE)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.OpenSystemPanel("airplane"), 95)
+        }
         if (Regex("تنظیمات گوشی|تنظیمات سیستم|open settings").containsMatchIn(text)) {
             return ParsedUtterance(raw, text, UtteranceIntent.OpenSystemPanel("settings"), 95)
         }
 
-        // 13. Accessibility Optional Actions
+        // 13. Accessibility & UI Macros (ChatGPT prompt delivery, Duolingo, Files, Gallery)
+        Regex("(?:از\\s+)?chatgpt\\s+بپرس\\s+(.+)|تو\\s+chatgpt\\s+بنویس\\s+(.+)").find(text)?.let { m ->
+            val q = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim()
+            return ParsedUtterance(raw, text, UtteranceIntent.UiMacro("chatgpt", q), 95)
+        }
+        if (Regex("اسکرول پایین|برو پایین|scroll down").containsMatchIn(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.AccessibilityAction("scroll_down"), 95)
+        }
+        if (Regex("اسکرول بالا|برو بالا|scroll up").containsMatchIn(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.AccessibilityAction("scroll_up"), 95)
+        }
+        if (Regex("صفحه را قفل|قفل کن گوشی|lock screen").containsMatchIn(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.AccessibilityAction("lock"), 95)
+        }
         if (Regex("اسکرین شات|از صفحه عکس بگیر|screenshot").containsMatchIn(text)) {
             return ParsedUtterance(raw, text, UtteranceIntent.AccessibilityAction("screenshot"), 95)
         }
@@ -445,7 +631,25 @@ object NavaIntentParser {
             return ParsedUtterance(raw, text, UtteranceIntent.AccessibilityAction("back"), 95)
         }
 
-        // 14. Web Search / YouTube
+        // 14. Site Search (دیوار، دیجیکالا، ترب، آپارات، اسنپ، تپسی، یوتیوب، ویکیپدیا، گیتهاب)
+        val siteMatch = listOf(
+            "divar" to Regex("(?<![\\p{L}\\p{N}])دیوار(?![\\p{L}\\p{N}])"),
+            "digikala" to Regex("(?<![\\p{L}\\p{N}])دیجیکالا(?![\\p{L}\\p{N}])"),
+            "torob" to Regex("(?<![\\p{L}\\p{N}])ترب(?![\\p{L}\\p{N}])"),
+            "aparat" to Regex("(?<![\\p{L}\\p{N}])(?:اپارات|آپارات)(?![\\p{L}\\p{N}])"),
+            "github" to Regex("(?<![\\p{L}\\p{N}])گیتهاب(?![\\p{L}\\p{N}])"),
+            "wikipedia" to Regex("(?<![\\p{L}\\p{N}])ویکیپدیا(?![\\p{L}\\p{N}])"),
+        ).firstOrNull { it.second.containsMatchIn(text) }
+        if (siteMatch != null && Regex("سرچ|جستجو|بگرد|پیدا کن|ببین|قیمت").containsMatchIn(text)) {
+            val q = text
+                .replace(Regex("(?<![\\p{L}\\p{N}])(?:تو|در|داخل|توی|دیوار|دیجیکالا|ترب|اپارات|آپارات|گیتهاب|ویکیپدیا|سرچ کن|جستجو کن|بگرد دنبال|بگرد|پیدا کن|ببین|قیمت|را)(?![\\p{L}\\p{N}])"), " ")
+                .replace(Regex("\\s+"), " ").trim()
+            if (q.isNotEmpty()) {
+                return ParsedUtterance(raw, text, UtteranceIntent.SiteSearch(siteMatch.first, q), 95)
+            }
+        }
+
+        // 14b. Web Search / YouTube
         if (Regex("سرچ کن|بگرد دنبال|جستجو کن|search for").containsMatchIn(text)) {
             val yt = Regex("یوتیوب|youtube").containsMatchIn(text)
             val q = text
@@ -453,6 +657,26 @@ object NavaIntentParser {
                 .replace(Regex("\\s+"), " ").trim()
             if (q.isNotEmpty()) {
                 return ParsedUtterance(raw, text, UtteranceIntent.WebSearch(q, yt), 94)
+            }
+        }
+
+        // 14c. Knowledge / Persian Wikipedia ("دروازه چیه؟", "آلبرت انیشتین کیه؟", "حافظ کی بود")
+        Regex("^(.+?)\\s+(?:چیست|کیست|کی بود|که بود|توضیح بده|what is|who is)$").find(text)?.let { m ->
+            val topic = PersianNormalizer.prepareForNlu(raw, preserveAlefMadda = true)
+                .replace(Regex("\\s+(?:چیست|چیه|کیست|کیه|کی بود|که بود|توضیح بده|what is|who is)$"), "")
+                .replace(Regex("^(?:درباره|راجع به)\\s+"), "")
+                .trim()
+            if (topic.length >= 2 && !Regex("^(?:ساعت|تاریخ|شارژ|هوا|برنامه|وضعیت)").containsMatchIn(topic)) {
+                return ParsedUtterance(raw, text, UtteranceIntent.KnowledgeQuery(topic), 93)
+            }
+        }
+        Regex("^(?:توضیح بده درباره|اطلاعات بده درباره|درباره|راجع به|زندگینامه|تاریخچه|معنی)\\s+(.+)$").find(text)?.let { m ->
+            val topic = PersianNormalizer.prepareForNlu(raw, preserveAlefMadda = true)
+                .replace(Regex("^(?:توضیح بده درباره|اطلاعات بده درباره|درباره|راجع به|زندگینامه|تاریخچه|معنی)\\s+"), "")
+                .replace(Regex("\\s+(?:چیست|چیه|بگو|توضیح بده)$"), "")
+                .trim()
+            if (topic.length >= 2) {
+                return ParsedUtterance(raw, text, UtteranceIntent.KnowledgeQuery(topic), 92)
             }
         }
 
@@ -474,11 +698,28 @@ object NavaIntentParser {
         return ParsedUtterance(raw, text, UtteranceIntent.Unknown(raw), 10)
     }
 
-    private fun parseOrdinalChoice(text: String): Int? = when {
-        Regex("^(?:اولی|اول|یکمی|1|شماره 1|first)$").matches(text) -> 0
-        Regex("^(?:دومی|دوم|2|شماره 2|second)$").matches(text) -> 1
-        Regex("^(?:سومی|سوم|3|شماره 3|third)$").matches(text) -> 2
-        Regex("^(?:چهارمی|چهارم|4|شماره 4|fourth)$").matches(text) -> 3
+    private fun normalizeConversationalToman(amount: ParsedPersianAmount): Long {
+        if (amount.unit == MoneyUnit.RIAL) return (amount.value / 10.0).toLong().coerceAtLeast(1L)
+        return amount.value.toLong().coerceAtLeast(1L)
+    }
+
+    private fun detectFinanceCategory(text: String, isIncome: Boolean): String = when {
+        isIncome -> "درآمد"
+        Regex("ناهار|شام|صبحانه|غذا|رستوران|پیتزا|اسنپ فود").containsMatchIn(text) -> "خوراک"
+        Regex("کافه|قهوه|چای|بستنی").containsMatchIn(text) -> "کافه"
+        Regex("اسنپ|تپسی|بنزین|مترو|تاکسی|اتوبوس|بلیت").containsMatchIn(text) -> "حمل‌ونقل"
+        Regex("سوپر|نان|نانوایی|هایپر|میوه").containsMatchIn(text) -> "خرید روزمره"
+        Regex("دارو|دکتر|درمان|کلینیک").containsMatchIn(text) -> "سلامت"
+        Regex("قبض|اینترنت|شارژ|برق|گاز|اب|آب").containsMatchIn(text) -> "قبوض"
+        Regex("اجاره|رهن|قسط|وام").containsMatchIn(text) -> "مسکن و اقساط"
+        else -> "سایر"
+    }
+
+    fun parseOrdinalChoice(text: String): Int? = when {
+        Regex("^(?:(?:خط|شماره|مورد)?\\s*(?:اولی|اول|اولیش|یکمی|1)(?:\\s*(?:را|رو)?\\s*(?:بگیر|بزن|بخون|انتخاب کن))?|first)$").matches(text) -> 0
+        Regex("^(?:(?:خط|شماره|مورد)?\\s*(?:دومی|دوم|دومیش|2)(?:\\s*(?:را|رو)?\\s*(?:بگیر|بزن|بخون|انتخاب کن))?|second)$").matches(text) -> 1
+        Regex("^(?:(?:خط|شماره|مورد)?\\s*(?:سومی|سوم|سومیش|3)(?:\\s*(?:را|رو)?\\s*(?:بگیر|بزن|بخون|انتخاب کن))?|third)$").matches(text) -> 2
+        Regex("^(?:(?:خط|شماره|مورد)?\\s*(?:چهارمی|چهارم|چهارمیش|4)(?:\\s*(?:را|رو)?\\s*(?:بگیر|بزن|بخون|انتخاب کن))?|fourth)$").matches(text) -> 3
         else -> null
     }
 }

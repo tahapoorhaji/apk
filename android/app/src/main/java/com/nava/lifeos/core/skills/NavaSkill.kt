@@ -14,12 +14,17 @@ enum class SkillCategory {
     PRODUCTIVITY,
     SAFETY,
     FINANCE_OTP,
+    KNOWLEDGE,
+    ROUTINES_MEMORY,
     ACCESSIBILITY,
 }
 
 enum class ClarificationKind {
     CONTACT_DISAMBIGUATION,
     CONFIRM_ACTION,
+    UNREAD_SMS_PICKER,
+    READ_MORE,
+    CLARIFY_INTENT,
 }
 
 data class ClarificationOption(
@@ -48,6 +53,8 @@ data class DialogContext(
     val disabledSkillIds: Set<String> = emptySet(),
     val emergencyContactName: String = "",
     val emergencyContactNumber: String = "",
+    val emergencyContacts: List<com.nava.lifeos.data.EmergencyContact> = emptyList(),
+    val sosCustomMessage: String = "",
     val sosIncludeGps: Boolean = true,
 )
 
@@ -56,6 +63,7 @@ data class ActionCardData(
     val title: String,
     val subtitle: String,
     val payload: String = "",
+    val url: String = "",
 )
 
 sealed interface SkillResult {

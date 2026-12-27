@@ -3,6 +3,8 @@ package com.nava.lifeos.skills
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.nava.lifeos.core.navigation.GeoPoint
+import com.nava.lifeos.core.navigation.IranLandmarkGeocoder
 import com.nava.lifeos.core.nlu.ParsedUtterance
 import com.nava.lifeos.core.nlu.UtteranceIntent
 import com.nava.lifeos.core.skills.ActionCardData
@@ -15,23 +17,25 @@ import com.nova.lifeos.NovaAccessibilityService
 import com.nova.lifeos.mcp.CapabilityDiscovery
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.net.URLEncoder
+import java.util.Locale
 import javax.inject.Inject
 
 data class NavigationPlan(
     val navigator: NavigatorApp,
     val targetPackage: String?,
     val uriString: String,
+    val fallbackUriString: String?,
     val labelFa: String,
     val labelEn: String,
+    val needsInternetForExactPin: Boolean = false,
 )
 
 /**
- * Real-package Intent / Deep-link navigation for:
- *  - Neshan: BOTH org.rajman.neshan.traffic.tehran.navigator (Play Store) & org.rajman.neshan.traffic.navigator (Bazaar/Myket)
- *  - Balad: BOTH ir.balad (Bazaar/Myket) & com.baladmaps (Play Store)
- *  - Google Maps: google.navigation:q=... (or geo:0,0?q=... for POI)
- *  - Waze: waze://?q=...&navigate=yes
- * Checks live CapabilityDiscovery snapshot before selecting a navigator, never launching bare main launchers.
+ * Verified Deep-Link Navigation Skill with Offline+Online Iranian Geocoding:
+ *  - Neshan: https://nshn.ir/?lat=...&lng=... (fallback nshn:lat,lng) — NEVER geo:0,0?q=...
+ *  - Balad:  https://balad.ir/location?latitude=...&longitude=... (fallback geo:lat,lng?q=lat,lng(label)) — NEVER geo:0,0?q=...
+ *  - Google Maps: google.navigation:q=lat,lng (or encoded text; user GPS for nearest POI)
+ *  - Waze: waze://?ll=lat,lng&navigate=yes (or q=encodedDest)
  */
 class NavigationSkill @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -58,23 +62,39 @@ class NavigationSkill @Inject constructor(
                 }
             }
         }
+
+        val resolvedPoint: GeoPoint? = if (nav.isPoiSearch) {
+            IranLandmarkGeocoder.getLastKnownUserLocation(this.context)
+        } else {
+            IranLandmarkGeocoder.resolve(this.context, nav.destination)
+        }
+        val userGps: GeoPoint? = if (nav.isPoiSearch) resolvedPoint else null
+
         val plan = buildNavigationPlan(
             destination = nav.destination,
             preferred = nav.preferredApp ?: context.preferredNavigator,
             isPoiSearch = nav.isPoiSearch,
             installedByNav = installedByNav,
+            resolvedPoint = resolvedPoint,
+            userLocation = userGps,
         )
 
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(plan.uriString)).apply {
-            plan.targetPackage?.let { setPackage(it) }
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (plan.needsInternetForExactPin) {
+            val navLabel = if (isFa) plan.labelFa else plan.labelEn
+            return SkillResult.SpokenReply(
+                replyText = if (isFa) {
+                    "برای پیدا کردن مختصات دقیق «${nav.destination}» توی $navLabel اینترنت لازمه."
+                } else {
+                    "Internet is needed to resolve exact coordinates for \"${nav.destination}\" in $navLabel."
+                },
+                card = ActionCardData("navigation", nav.destination, if (isFa) "نیازمند اینترنت" else "Internet required"),
+            )
         }
 
-        var launched = runCatching {
-            if (intent.resolveActivity(this.context.packageManager) != null) {
-                this.context.startActivity(intent); true
-            } else false
-        }.getOrDefault(false)
+        var launched = tryLaunchUri(plan.uriString, plan.targetPackage)
+        if (!launched && plan.fallbackUriString != null) {
+            launched = tryLaunchUri(plan.fallbackUriString, plan.targetPackage)
+        }
 
         if (launched && plan.targetPackage != null &&
             (plan.navigator == NavigatorApp.NESHAN || plan.navigator == NavigatorApp.BALAD) &&
@@ -86,33 +106,49 @@ class NavigationSkill @Inject constructor(
             )
         }
 
-        val encoded = Uri.encode(nav.destination)
         if (!launched) {
-            val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            launched = runCatching { this.context.startActivity(fallback); true }.getOrDefault(false)
-        }
-
-        if (!launched) {
-            val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=$encoded"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            launched = runCatching { this.context.startActivity(web); true }.getOrDefault(false)
+            // Safe web/Google fallback ONLY if chosen app couldn't open the deep link
+            val safeFallback = if (resolvedPoint != null && !nav.isPoiSearch) {
+                val lat = String.format(Locale.US, "%.6f", resolvedPoint.lat)
+                val lng = String.format(Locale.US, "%.6f", resolvedPoint.lng)
+                "https://maps.google.com/?q=$lat,$lng"
+            } else {
+                val encoded = Uri.encode(nav.destination)
+                "https://maps.google.com/?q=$encoded"
+            }
+            launched = tryLaunchUri(safeFallback, null)
         }
 
         val navLabel = if (isFa) plan.labelFa else plan.labelEn
+        val displayDest = resolvedPoint?.takeUnless { nav.isPoiSearch }?.label ?: nav.destination
+        val coordHint = if (resolvedPoint != null && !nav.isPoiSearch) {
+            String.format(Locale.US, " · %.4f, %.4f", resolvedPoint.lat, resolvedPoint.lng)
+        } else ""
+
         return SkillResult.SpokenReply(
             replyText = if (launched) {
                 if (nav.isPoiSearch) {
                     if (isFa) "جستجوی «${nav.destination}» توی $navLabel باز شد." else "Searching for ${nav.destination} in $navLabel."
                 } else {
-                    if (isFa) "مسیریابی به «${nav.destination}» توی $navLabel باز شد." else "Navigating to ${nav.destination} in $navLabel."
+                    if (isFa) "مسیریابی به «$displayDest» توی $navLabel باز شد." else "Navigating to $displayDest in $navLabel."
                 }
             } else {
                 if (isFa) "هیچ برنامه مسیریابی روی گوشیت پیدا نشد." else "No navigation app found."
             },
-            card = if (launched) ActionCardData("navigation", nav.destination, navLabel) else null,
+            card = if (launched) ActionCardData("navigation", displayDest, "$navLabel$coordHint") else null,
         )
     }
+
+    private fun tryLaunchUri(uriStr: String, pkg: String?): Boolean = runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)).apply {
+            if (!pkg.isNullOrBlank()) setPackage(pkg)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (intent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(intent)
+            true
+        } else false
+    }.getOrDefault(false)
 
     companion object {
         val NESHAN_PACKAGES = listOf(
@@ -125,13 +161,15 @@ class NavigationSkill @Inject constructor(
         )
 
         /**
-         * Pure-JVM testable navigation deep-link planner.
+         * Pure-JVM testable deep-link planner guaranteeing Neshan & Balad NEVER receive geo:0,0?q=...
          */
         fun buildNavigationPlan(
             destination: String,
             preferred: NavigatorApp,
             isPoiSearch: Boolean,
             installedByNav: Map<NavigatorApp, String>,
+            resolvedPoint: GeoPoint? = null,
+            userLocation: GeoPoint? = null,
         ): NavigationPlan {
             val encoded = URLEncoder.encode(destination, "UTF-8").replace("+", "%20")
             val chosen = if (preferred != NavigatorApp.AUTO && installedByNav.containsKey(preferred)) {
@@ -142,13 +180,6 @@ class NavigationSkill @Inject constructor(
                     ?: NavigatorApp.GOOGLE_MAPS
             }
             val pkg = installedByNav[chosen]
-            val uri = if (isPoiSearch) {
-                "geo:0,0?q=$encoded"
-            } else when (chosen) {
-                NavigatorApp.GOOGLE_MAPS -> "google.navigation:q=$encoded"
-                NavigatorApp.WAZE -> "waze://?q=$encoded&navigate=yes"
-                NavigatorApp.NESHAN, NavigatorApp.BALAD, NavigatorApp.AUTO -> "geo:0,0?q=$encoded"
-            }
             val (labelFa, labelEn) = when (chosen) {
                 NavigatorApp.NESHAN -> "نشان" to "Neshan"
                 NavigatorApp.BALAD -> "بلد" to "Balad"
@@ -156,7 +187,89 @@ class NavigationSkill @Inject constructor(
                 NavigatorApp.GOOGLE_MAPS -> "گوگل مپس" to "Google Maps"
                 NavigatorApp.AUTO -> "مسیریاب" to "Navigation"
             }
-            return NavigationPlan(chosen, pkg, uri, labelFa, labelEn)
+
+            if (isPoiSearch) {
+                val baseLat = userLocation?.let { String.format(Locale.US, "%.6f", it.lat) } ?: "35.6892"
+                val baseLng = userLocation?.let { String.format(Locale.US, "%.6f", it.lng) } ?: "51.3890"
+                val poiUri = "geo:$baseLat,$baseLng?q=$encoded"
+                return NavigationPlan(
+                    navigator = chosen,
+                    targetPackage = pkg,
+                    uriString = poiUri,
+                    fallbackUriString = "https://maps.google.com/?q=$encoded",
+                    labelFa = labelFa,
+                    labelEn = labelEn,
+                )
+            }
+
+            if (resolvedPoint != null) {
+                val lat = String.format(Locale.US, "%.6f", resolvedPoint.lat)
+                val lng = String.format(Locale.US, "%.6f", resolvedPoint.lng)
+                val labelEnc = URLEncoder.encode(resolvedPoint.label, "UTF-8").replace("+", "%20")
+                return when (chosen) {
+                    NavigatorApp.NESHAN -> NavigationPlan(
+                        navigator = chosen,
+                        targetPackage = pkg,
+                        uriString = "https://nshn.ir/?lat=$lat&lng=$lng",
+                        fallbackUriString = "nshn:$lat,$lng",
+                        labelFa = labelFa,
+                        labelEn = labelEn,
+                    )
+                    NavigatorApp.BALAD -> NavigationPlan(
+                        navigator = chosen,
+                        targetPackage = pkg,
+                        uriString = "https://balad.ir/location?latitude=$lat&longitude=$lng",
+                        fallbackUriString = "geo:$lat,$lng?q=$lat,$lng($labelEnc)",
+                        labelFa = labelFa,
+                        labelEn = labelEn,
+                    )
+                    NavigatorApp.WAZE -> NavigationPlan(
+                        navigator = chosen,
+                        targetPackage = pkg,
+                        uriString = "waze://?ll=$lat,$lng&navigate=yes",
+                        fallbackUriString = "https://waze.com/ul?ll=$lat,$lng&navigate=yes",
+                        labelFa = labelFa,
+                        labelEn = labelEn,
+                    )
+                    NavigatorApp.GOOGLE_MAPS, NavigatorApp.AUTO -> NavigationPlan(
+                        navigator = chosen,
+                        targetPackage = pkg,
+                        uriString = "google.navigation:q=$lat,$lng",
+                        fallbackUriString = "geo:$lat,$lng?q=$lat,$lng($labelEnc)",
+                        labelFa = labelFa,
+                        labelEn = labelEn,
+                    )
+                }
+            }
+
+            // No coordinates resolved (offline + obscure address)
+            return when (chosen) {
+                NavigatorApp.NESHAN, NavigatorApp.BALAD -> NavigationPlan(
+                    navigator = chosen,
+                    targetPackage = pkg,
+                    uriString = "",
+                    fallbackUriString = null,
+                    labelFa = labelFa,
+                    labelEn = labelEn,
+                    needsInternetForExactPin = true,
+                )
+                NavigatorApp.WAZE -> NavigationPlan(
+                    navigator = chosen,
+                    targetPackage = pkg,
+                    uriString = "waze://?q=$encoded&navigate=yes",
+                    fallbackUriString = "https://waze.com/ul?q=$encoded&navigate=yes",
+                    labelFa = labelFa,
+                    labelEn = labelEn,
+                )
+                NavigatorApp.GOOGLE_MAPS, NavigatorApp.AUTO -> NavigationPlan(
+                    navigator = chosen,
+                    targetPackage = pkg,
+                    uriString = "google.navigation:q=$encoded",
+                    fallbackUriString = "https://maps.google.com/?q=$encoded",
+                    labelFa = labelFa,
+                    labelEn = labelEn,
+                )
+            }
         }
     }
 }

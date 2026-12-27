@@ -91,13 +91,29 @@ class NavaIntentParserAndSkillRoutingTest {
             NavigatorApp.WAZE to "com.waze",
             NavigatorApp.GOOGLE_MAPS to "com.google.android.apps.maps",
         )
-        val neshanPlan = NavigationSkill.buildNavigationPlan("میدان آزادی", NavigatorApp.NESHAN, false, installed)
+        val azadiPt = com.nava.lifeos.core.navigation.GeoPoint(35.6997, 51.3380, "میدان آزادی", "offline")
+        val neshanPlan = NavigationSkill.buildNavigationPlan(
+            destination = "میدان آزادی",
+            preferred = NavigatorApp.NESHAN,
+            isPoiSearch = false,
+            installedByNav = installed,
+            resolvedPoint = azadiPt,
+        )
         assertEquals("org.rajman.neshan.traffic.tehran.navigator", neshanPlan.targetPackage)
-        assertTrue(neshanPlan.uriString.startsWith("geo:0,0?q="))
+        assertFalse(neshanPlan.uriString.contains("geo:0,0"))
+        assertTrue(neshanPlan.uriString.startsWith("https://nshn.ir/?lat="))
 
-        val baladPlan = NavigationSkill.buildNavigationPlan("برج میلاد", NavigatorApp.BALAD, false, installed)
+        val miladPt = com.nava.lifeos.core.navigation.GeoPoint(35.7448, 51.3753, "برج میلاد", "offline")
+        val baladPlan = NavigationSkill.buildNavigationPlan(
+            destination = "برج میلاد",
+            preferred = NavigatorApp.BALAD,
+            isPoiSearch = false,
+            installedByNav = installed,
+            resolvedPoint = miladPt,
+        )
         assertEquals("com.baladmaps", baladPlan.targetPackage)
-        assertTrue(baladPlan.uriString.startsWith("geo:0,0?q="))
+        assertFalse(baladPlan.uriString.contains("geo:0,0"))
+        assertTrue(baladPlan.uriString.startsWith("https://balad.ir/location?latitude="))
 
         val wazePlan = NavigationSkill.buildNavigationPlan("ونک", NavigatorApp.WAZE, false, installed)
         assertEquals("waze://?q=%D9%88%D9%86%DA%A9&navigate=yes", wazePlan.uriString)

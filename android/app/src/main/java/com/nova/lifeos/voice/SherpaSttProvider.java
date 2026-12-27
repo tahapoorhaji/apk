@@ -40,7 +40,8 @@ import java.util.concurrent.atomic.AtomicLong;
 public class SherpaSttProvider implements SpeechRecognitionProvider {
 
     private static final int SAMPLE_RATE = 16000;
-    private static final long SILENCE_FINALIZE_MS = 1350L;
+    // Aligned with PersianEndpointEngine.TrailingClass.AMBIGUOUS.graceMs (1600ms) so Vosk and Shenava behave consistently.
+    private static final long SILENCE_FINALIZE_MS = PersianEndpointEngine.TrailingClass.AMBIGUOUS.graceMs;
     private static final long NO_SPEECH_TIMEOUT_MS = 6500L;
     private static final long MAX_UTTERANCE_MS = 18000L;
     private static final int MAX_CONSECUTIVE_READ_ERRORS = 12;
@@ -204,7 +205,9 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
 
                 short[] chunk = new short[1600];
                 ByteArrayOutputStream pcmBytes = new ByteArrayOutputStream();
+                PersianEndpointEngine endpointEngine = new PersianEndpointEngine();
                 long startMs = SystemClock.elapsedRealtime();
+                endpointEngine.reset(startMs);
                 long lastVoiceMs = startMs;
                 double adaptiveThreshold = 340.0;
                 double ambientSum = 0.0;
@@ -272,6 +275,7 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
                         if (sustainedVoiceChunks >= 2) {
                             hasDetectedSpeech = true;
                         }
+                        endpointEngine.onSpeechEnergy(now);
                         lastVoiceMs = now;
                     } else if (!hasDetectedSpeech) {
                         sustainedVoiceChunks = 0;

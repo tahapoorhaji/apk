@@ -13,6 +13,8 @@ import com.nava.lifeos.core.designsystem.ThemeMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -31,6 +33,11 @@ enum class CallMode(val id: String) {
     DIRECT("direct"),
 }
 
+data class EmergencyContact(
+    val name: String,
+    val phone: String,
+)
+
 data class NavaSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val language: AppLanguage = AppLanguage.AUTO,
@@ -41,6 +48,8 @@ data class NavaSettings(
     val disabledSkillIds: Set<String> = emptySet(),
     val emergencyContactName: String = "",
     val emergencyContactNumber: String = "",
+    val emergencyContacts: List<EmergencyContact> = emptyList(),
+    val sosCustomMessage: String = "",
     val sosIncludeGps: Boolean = true,
 )
 
@@ -58,10 +67,20 @@ class NavaPreferences @Inject constructor(
         val DISABLED_SKILLS = stringSetPreferencesKey("disabled_skills")
         val SOS_NAME = stringPreferencesKey("emergency_contact_name")
         val SOS_NUMBER = stringPreferencesKey("emergency_contact_number")
+        val SOS_CONTACTS_JSON = stringPreferencesKey("emergency_contacts_json")
+        val SOS_CUSTOM_MSG = stringPreferencesKey("sos_custom_message")
         val SOS_GPS = booleanPreferencesKey("sos_include_gps")
     }
 
     val settingsFlow: Flow<NavaSettings> = context.navaDataStore.data.map { p ->
+        val legacyName = p[Keys.SOS_NAME].orEmpty()
+        val legacyPhone = p[Keys.SOS_NUMBER].orEmpty()
+        val parsedList = parseContactsJson(p[Keys.SOS_CONTACTS_JSON])
+        val contacts = when {
+            parsedList.isNotEmpty() -> parsedList
+            legacyPhone.isNotBlank() -> listOf(EmergencyContact(legacyName.ifBlank { "مخاطب اضطراری" }, legacyPhone))
+            else -> emptyList()
+        }
         NavaSettings(
             themeMode = runCatching { ThemeMode.valueOf(p[Keys.THEME_MODE] ?: "DARK") }.getOrDefault(ThemeMode.DARK),
             language = runCatching { AppLanguage.valueOf(p[Keys.LANGUAGE] ?: "AUTO") }.getOrDefault(AppLanguage.AUTO),
@@ -70,8 +89,10 @@ class NavaPreferences @Inject constructor(
             autoRelistenOnQuestion = p[Keys.AUTO_RELISTEN] ?: true,
             sttEngine = p[Keys.STT_ENGINE] ?: "auto",
             disabledSkillIds = p[Keys.DISABLED_SKILLS] ?: emptySet(),
-            emergencyContactName = p[Keys.SOS_NAME] ?: "",
-            emergencyContactNumber = p[Keys.SOS_NUMBER] ?: "",
+            emergencyContactName = legacyName.ifBlank { contacts.firstOrNull()?.name.orEmpty() },
+            emergencyContactNumber = legacyPhone.ifBlank { contacts.firstOrNull()?.phone.orEmpty() },
+            emergencyContacts = contacts,
+            sosCustomMessage = p[Keys.SOS_CUSTOM_MSG].orEmpty(),
             sosIncludeGps = p[Keys.SOS_GPS] ?: true,
         )
     }
@@ -109,13 +130,54 @@ class NavaPreferences @Inject constructor(
     }
 
     suspend fun setEmergencyContact(name: String, number: String) {
+        val cleanPhone = number.trim()
+        val cleanName = name.trim()
         context.navaDataStore.edit { prefs ->
-            prefs[Keys.SOS_NAME] = name.trim()
-            prefs[Keys.SOS_NUMBER] = number.trim()
+            prefs[Keys.SOS_NAME] = cleanName
+            prefs[Keys.SOS_NUMBER] = cleanPhone
+            val list = parseContactsJson(prefs[Keys.SOS_CONTACTS_JSON]).toMutableList()
+            if (cleanPhone.isNotBlank() && list.none { it.phone == cleanPhone }) {
+                list.add(EmergencyContact(cleanName.ifBlank { "مخاطب اضطراری" }, cleanPhone))
+                prefs[Keys.SOS_CONTACTS_JSON] = encodeContactsJson(list)
+            }
+        }
+    }
+
+    suspend fun setEmergencyContacts(contacts: List<EmergencyContact>, customMessage: String) {
+        context.navaDataStore.edit { prefs ->
+            val clean = contacts.filter { it.phone.isNotBlank() }
+            prefs[Keys.SOS_CONTACTS_JSON] = encodeContactsJson(clean)
+            prefs[Keys.SOS_CUSTOM_MSG] = customMessage.trim()
+            val primary = clean.firstOrNull()
+            prefs[Keys.SOS_NAME] = primary?.name.orEmpty()
+            prefs[Keys.SOS_NUMBER] = primary?.phone.orEmpty()
         }
     }
 
     suspend fun setSosIncludeGps(enabled: Boolean) {
         context.navaDataStore.edit { it[Keys.SOS_GPS] = enabled }
+    }
+
+    private fun parseContactsJson(raw: String?): List<EmergencyContact> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = ArrayList<EmergencyContact>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val phone = o.optString("p").trim()
+                val name = o.optString("n").trim()
+                if (phone.isNotBlank()) out.add(EmergencyContact(name.ifBlank { phone }, phone))
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeContactsJson(list: List<EmergencyContact>): String {
+        val arr = JSONArray()
+        for (c in list) {
+            arr.put(JSONObject().put("n", c.name).put("p", c.phone))
+        }
+        return arr.toString()
     }
 }

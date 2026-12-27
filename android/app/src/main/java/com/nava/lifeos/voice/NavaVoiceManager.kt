@@ -2,6 +2,7 @@ package com.nava.lifeos.voice
 
 import android.content.Context
 import com.nava.lifeos.core.designsystem.OrbState
+import com.nava.lifeos.core.skills.DialogStateManager
 import com.nava.lifeos.core.voice.PersianSpeechFormatter
 import com.nova.lifeos.voice.AndroidSpeechProvider
 import com.nova.lifeos.voice.AndroidTtsProvider
@@ -46,12 +47,15 @@ data class VoiceUiState(
 
 /**
  * Single-owner native voice manager powering BOTH NavaHubScreen and AssistOverlayActivity.
- * Fixes every prior cross-screen kill bug, enforces monotonic sessionId checks,
- * pre-warms ONLY the active offline engine, and drives automatic Auto-Relisten after questions!
+ *  - Starts DialogStateManager follow-up timeout ONLY AFTER TTS finishes speaking (onTtsEnded()).
+ *  - Uses 420ms post-TTS auto-relisten delay to prevent speaker echo pickup.
+ *  - Preserves pendingRelistenAfterTts across transient window focus changes.
+ *  - Applies PersianSpeechFormatter + PersianPronunciationEngine right before Piper TTS.
  */
 @Singleton
 class NavaVoiceManager @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val dialogStateManager: DialogStateManager,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val audioRouter = NovaAudioRouter(context)
@@ -81,12 +85,13 @@ class NavaVoiceManager @Inject constructor(
 
         override fun onComplete(turnId: Long) {
             controller.onTtsFinished(turnId)
+            dialogStateManager.onTtsEnded()
             val shouldRelisten = pendingRelistenAfterTts
             pendingRelistenAfterTts = false
             _uiState.update { it.copy(orbState = OrbState.IDLE, rmsLevel = 0f) }
             if (shouldRelisten) {
                 scope.launch {
-                    delay(280L)
+                    delay(POST_TTS_RELISTEN_DELAY_MS)
                     startListening(preferredSttMode)
                 }
             }
@@ -94,12 +99,13 @@ class NavaVoiceManager @Inject constructor(
 
         override fun onError(turnId: Long, message: String) {
             controller.onTtsFinished(turnId)
+            dialogStateManager.onTtsEnded()
             val shouldRelisten = pendingRelistenAfterTts
             pendingRelistenAfterTts = false
             _uiState.update { it.copy(orbState = OrbState.IDLE, rmsLevel = 0f, error = message) }
             if (shouldRelisten) {
                 scope.launch {
-                    delay(320L)
+                    delay(POST_TTS_RELISTEN_DELAY_MS)
                     startListening(preferredSttMode)
                 }
             }
@@ -163,8 +169,6 @@ class NavaVoiceManager @Inject constructor(
             else -> null
         }
 
-        // Offline-first when installed -> instant capture!
-        // When user explicitly selected Shenava, do NOT silently mask errors by switching to Vosk/AndroidSpeech.
         val primary: SpeechRecognitionProvider
         val fallback: SpeechRecognitionProvider?
         if (explicitShenava) {
@@ -192,17 +196,14 @@ class NavaVoiceManager @Inject constructor(
                     ) {
                         if (sessionId < currentSessionId) return
                         currentSessionId = sessionId
-                        if (state == "ended") {
-                            _uiState.update { cur ->
+                        when (state) {
+                            "ended" -> _uiState.update { cur ->
                                 val nextOrb = if (cur.orbState == OrbState.SPEAKING) OrbState.SPEAKING else OrbState.IDLE
                                 cur.copy(orbState = nextOrb, rmsLevel = 0f, activeProvider = provider)
                             }
-                        } else if (state == "listening") {
-                            _uiState.update { it.copy(orbState = OrbState.LISTENING, activeProvider = provider, error = null) }
-                        } else if (state == "processing") {
-                            _uiState.update { it.copy(orbState = OrbState.THINKING, rmsLevel = 0f, activeProvider = provider) }
-                        } else if (state == "ready") {
-                            _uiState.update { it.copy(activeProvider = provider, error = null) }
+                            "listening" -> _uiState.update { it.copy(orbState = OrbState.LISTENING, activeProvider = provider, error = null) }
+                            "processing" -> _uiState.update { it.copy(orbState = OrbState.THINKING, rmsLevel = 0f, activeProvider = provider) }
+                            "ready" -> _uiState.update { it.copy(activeProvider = provider, error = null) }
                         }
                     }
 
@@ -278,13 +279,19 @@ class NavaVoiceManager @Inject constructor(
     fun speak(text: String, relistenAfter: Boolean = false, spokenOverride: String? = null) {
         val rawToSpeak = spokenOverride?.takeIf { it.isNotBlank() } ?: text
         if (rawToSpeak.isBlank()) {
+            dialogStateManager.onTtsEnded()
             if (relistenAfter) startListening(preferredSttMode)
             return
         }
-        val finalSpeech = if (persianMode) PersianSpeechFormatter.formatForSpeech(rawToSpeak) else rawToSpeak
+        val usePiper = SherpaTtsModelManager.isInstalled(context)
+        val finalSpeech = when {
+            !persianMode -> rawToSpeak
+            usePiper -> PersianSpeechFormatter.formatForPiperTts(rawToSpeak)
+            else -> PersianSpeechFormatter.formatForSpeech(rawToSpeak)
+        }
         pendingRelistenAfterTts = relistenAfter
         val turnId = controller.bumpTurnId()
-        val tts: TtsProvider = if (SherpaTtsModelManager.isInstalled(context)) sherpaTtsProvider else androidTtsProvider
+        val tts: TtsProvider = if (usePiper) sherpaTtsProvider else androidTtsProvider
         _uiState.update { it.copy(orbState = OrbState.SPEAKING) }
         controller.speak(tts, finalSpeech, turnId)
     }
@@ -295,13 +302,26 @@ class NavaVoiceManager @Inject constructor(
         _uiState.update { it.copy(orbState = OrbState.IDLE, rmsLevel = 0f) }
     }
 
-    fun onHostPause() {
-        pendingRelistenAfterTts = false
+    /**
+     * Preserves pendingRelistenAfterTts across transient window focus changes when TTS is still active
+     * or user did not explicitly close the overlay.
+     */
+    fun onHostPause(cancelRelisten: Boolean = false) {
+        if (cancelRelisten) {
+            pendingRelistenAfterTts = false
+        }
         controller.onHostPause()
-        _uiState.update { it.copy(orbState = OrbState.IDLE, rmsLevel = 0f) }
+        _uiState.update { cur ->
+            val next = if (cur.orbState == OrbState.SPEAKING && !cancelRelisten) OrbState.SPEAKING else OrbState.IDLE
+            cur.copy(orbState = next, rmsLevel = 0f)
+        }
     }
 
     fun setOrbState(state: OrbState) {
         _uiState.update { it.copy(orbState = state) }
+    }
+
+    companion object {
+        const val POST_TTS_RELISTEN_DELAY_MS = 420L
     }
 }

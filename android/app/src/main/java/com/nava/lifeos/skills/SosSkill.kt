@@ -15,23 +15,25 @@ import com.nava.lifeos.core.skills.ActionCardData
 import com.nava.lifeos.core.skills.ClarificationKind
 import com.nava.lifeos.core.skills.ClarificationOption
 import com.nava.lifeos.core.skills.DialogContext
+import com.nava.lifeos.core.skills.DialogStateManager
 import com.nava.lifeos.core.skills.NavaSkill
 import com.nava.lifeos.core.skills.PendingClarification
 import com.nava.lifeos.core.skills.SkillCategory
 import com.nava.lifeos.core.skills.SkillResult
 import com.nava.lifeos.data.CallMode
+import com.nava.lifeos.data.EmergencyContact
 import com.nova.lifeos.sms.SmsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
 import javax.inject.Inject
 
 /**
- * Headless Emergency SOS Skill:
- * ALWAYS shows a glass confirmation/cancel card BEFORE sending SMS (+ optional GPS if permitted)
- * and launching dialer/direct call to the configured emergency contact!
+ * Multi-contact Emergency SOS Skill with custom message & optional GPS link.
+ * ALWAYS shows a glass confirmation/cancel card BEFORE sending SMS or placing a call!
  */
 class SosSkill @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val dialogStateManager: DialogStateManager,
 ) : NavaSkill {
     override val id = "sos"
     override val category = SkillCategory.SAFETY
@@ -43,6 +45,7 @@ class SosSkill @Inject constructor(
 
     override suspend fun execute(parsed: ParsedUtterance, context: DialogContext): SkillResult {
         val isFa = context.isPersian
+        val contacts = resolveContacts(context)
 
         if (parsed.intent is UtteranceIntent.FollowUpChoice && context.pending != null) {
             val reply = PersianNormalizer.normalizeBasic(parsed.intent.text)
@@ -57,21 +60,21 @@ class SosSkill @Inject constructor(
             }
             if (confirmed) {
                 return triggerEmergency(
-                    name = context.emergencyContactName.ifBlank { if (isFa) "مخاطب اضطراری" else "Emergency contact" },
-                    number = context.emergencyContactNumber,
+                    contacts = contacts,
+                    customMessage = context.sosCustomMessage,
                     includeGps = context.sosIncludeGps,
                     callMode = context.callMode,
                     isFa = isFa,
                 )
             }
+            dialogStateManager.extendPending()
             return SkillResult.NeedClarification(
                 prompt = if (isFa) "برای ارسال پیام و تماس اضطراری بگو تایید، یا بگو لغو." else "Say confirm to send SOS, or cancel.",
                 clarification = context.pending,
             )
         }
 
-        val num = context.emergencyContactNumber.trim()
-        if (num.isBlank()) {
+        if (contacts.isEmpty()) {
             return SkillResult.SpokenReply(
                 replyText = if (isFa) {
                     "هنوز مخاطب اضطراری ثبت نشده. از بخش تنظیمات شماره اضطراری رو وارد کن."
@@ -82,11 +85,11 @@ class SosSkill @Inject constructor(
             )
         }
 
-        val label = context.emergencyContactName.ifBlank { num }
+        val label = contacts.joinToString("، ") { it.name }
         val prompt = if (isFa) {
-            "مطمئنی پیام اضطراری بفرستم و به $label زنگ بزنم؟ بگو تایید یا لغو."
+            "مطمئنی پیام اضطراری بفرستم و به ${contacts.first().name} زنگ بزنم؟ بگو تایید یا لغو."
         } else {
-            "Send an emergency SMS and call $label? Say confirm or cancel."
+            "Send an emergency SMS to $label and call ${contacts.first().name}? Say confirm or cancel."
         }
         return SkillResult.NeedClarification(
             prompt = prompt,
@@ -98,7 +101,7 @@ class SosSkill @Inject constructor(
                     ClarificationOption(
                         label = if (isFa) "تایید و ارسال اضطراری" else "Confirm & send SOS",
                         subtitle = label,
-                        payload = num,
+                        payload = contacts.first().phone,
                     ),
                     ClarificationOption(
                         label = if (isFa) "لغو" else "Cancel",
@@ -111,23 +114,35 @@ class SosSkill @Inject constructor(
         )
     }
 
+    private fun resolveContacts(ctx: DialogContext): List<EmergencyContact> {
+        if (ctx.emergencyContacts.isNotEmpty()) return ctx.emergencyContacts.filter { it.phone.isNotBlank() }
+        if (ctx.emergencyContactNumber.isNotBlank()) {
+            return listOf(EmergencyContact(ctx.emergencyContactName.ifBlank { ctx.emergencyContactNumber }, ctx.emergencyContactNumber))
+        }
+        return emptyList()
+    }
+
     private fun triggerEmergency(
-        name: String,
-        number: String,
+        contacts: List<EmergencyContact>,
+        customMessage: String,
         includeGps: Boolean,
         callMode: CallMode,
         isFa: Boolean,
     ): SkillResult {
         val locPart = if (includeGps) getOptionalLocationUrl() else null
-        val smsBody = if (isFa) {
-            "پیام اضطراری از طریق دستیار نوا: نیاز به کمک دارم.${if (locPart != null) "\nموقعیت: $locPart" else ""}"
-        } else {
-            "Emergency alert from Nava: I need help.${if (locPart != null) "\nLocation: $locPart" else ""}"
+        val baseMsg = customMessage.trim().ifBlank {
+            if (isFa) "پیام اضطراری از طریق دستیار نوا: نیاز به کمک دارم." else "Emergency alert from Nava: I need help."
+        }
+        val smsBody = if (locPart != null) "$baseMsg\n${if (isFa) "موقعیت" else "Location"}: $locPart" else baseMsg
+
+        var anyDirect = false
+        contacts.forEach { c ->
+            val res = runCatching { SmsRepository.sendSmsWithSim(context, -1, c.phone, smsBody) }.getOrNull()
+            if (res?.sentDirect == true) anyDirect = true
         }
 
-        val smsRes = runCatching { SmsRepository.sendSmsWithSim(context, -1, number, smsBody) }.getOrNull()
-
-        val clean = number.replace(Regex("[^+0-9*#]"), "")
+        val primary = contacts.first()
+        val clean = primary.phone.replace(Regex("[^+0-9*#]"), "")
         val canDirect = callMode == CallMode.DIRECT &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
         val callIntent = Intent(if (canDirect) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(clean)}"))
@@ -135,14 +150,14 @@ class SosSkill @Inject constructor(
         runCatching { context.startActivity(callIntent) }
 
         val reply = if (isFa) {
-            if (smsRes?.sentDirect == true) "پیام اضطراری برای $name ارسال شد و تماس آماده است."
-            else "در حال آماده‌سازی پیام و تماس اضطراری با $name."
+            if (anyDirect) "پیام اضطراری برای ${contacts.size} مخاطب ارسال شد و تماس با ${primary.name} آماده است."
+            else "در حال آماده‌سازی پیام و تماس اضطراری با ${primary.name}."
         } else {
-            "Emergency alert initiated for $name."
+            "Emergency alert initiated for ${contacts.size} contact(s)."
         }
         return SkillResult.SpokenReply(
             replyText = reply,
-            card = ActionCardData("sos", name, if (locPart != null) "GPS included" else clean),
+            card = ActionCardData("sos", primary.name, if (locPart != null) "GPS + ${contacts.size} مخاطب" else clean),
         )
     }
 
@@ -153,12 +168,8 @@ class SosSkill @Inject constructor(
         return runCatching {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
             var best: Location? = null
-            if (fine) {
-                best = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            }
-            if (best == null) {
-                best = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            }
+            if (fine) best = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            if (best == null) best = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
             best?.let { String.format(Locale.US, "https://maps.google.com/?q=%.5f,%.5f", it.latitude, it.longitude) }
         }.getOrNull()
     }

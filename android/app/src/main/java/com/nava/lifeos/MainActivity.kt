@@ -122,8 +122,10 @@ class MainActivity : AppCompatActivity() {
                                 onSetNavigator = { vm.setNavigator(it) },
                                 onSetCallMode = { vm.setCallMode(it) },
                                 onSetAutoRelisten = { vm.setAutoRelisten(it) },
-                                onSaveEmergencyContact = { n, p -> vm.setEmergencyContact(n, p) },
+                                onSaveEmergencyContacts = { list, msg -> vm.setEmergencyContacts(list, msg) },
                                 onSetSosIncludeGps = { vm.setSosIncludeGps(it) },
+                                onExportBackup = { uri -> vm.exportBackupToUri(uri) },
+                                onImportBackup = { uri -> vm.importBackupFromUri(uri) },
                             )
                         }
                     }
@@ -133,7 +135,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        voiceManager.onHostPause()
+        voiceManager.onHostPause(cancelRelisten = false)
         super.onPause()
     }
 }

@@ -123,6 +123,19 @@ object PersianNormalizer {
         wb("بانکیم") to "بانکی من",
         wb("بانکیمو") to "بانکی من را",
         wb("پسفردا") to "پس فردا",
+        wb("توروب") to "ترب",
+        wb("وای فایو") to "وای فای را",
+        wb("وای فای رو") to "وای فای را",
+        wb("چراغ قوه ای") to "چراغ قوه",
+        wb("اسنپفود") to "اسنپ فود",
+        wb("اسنپ پی") to "اسنپپی",
+        wb("دیجی پی") to "دیجیپی",
+        wb("بلو بانک") to "بلوبانک",
+        wb("آپارات") to "اپارات",
+        wb("گیت هاب") to "گیتهاب",
+        wb("ویکی پدیا") to "ویکیپدیا",
+        wb("دیجی کالا") to "دیجیکالا",
+        wb("دنگ") to "دنگ",
     )
 
     private val WORD_NUMBERS: List<Pair<String, Int>> = listOf(
@@ -211,5 +224,23 @@ object PersianNormalizer {
         for (c in raw) {
             append(if (c in '0'..'9') ('۰' + (c - '0')) else c)
         }
+    }
+
+    fun tokenize(raw: String): List<String> =
+        repairAndSplitClitics(raw)
+            .split(' ')
+            .filter { it.isNotBlank() }
+
+    fun charNgrams(raw: String, minN: Int = 2, maxN: Int = 5): List<String> {
+        val compact = normalizeBasic(raw).replace(" ", "")
+        if (compact.isEmpty()) return emptyList()
+        val out = ArrayList<String>()
+        for (n in minN..maxN) {
+            if (compact.length < n) continue
+            for (i in 0..compact.length - n) {
+                out.add(compact.substring(i, i + n))
+            }
+        }
+        return out
     }
 }

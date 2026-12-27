@@ -10,6 +10,7 @@ import com.nava.lifeos.core.nlu.ParsedUtterance
 import com.nava.lifeos.core.nlu.UtteranceIntent
 import com.nava.lifeos.core.skills.ActionCardData
 import com.nava.lifeos.core.skills.DialogContext
+import com.nava.lifeos.core.skills.DialogStateManager
 import com.nava.lifeos.core.skills.NavaSkill
 import com.nava.lifeos.core.skills.SkillCategory
 import com.nava.lifeos.core.skills.SkillResult
@@ -23,6 +24,7 @@ import javax.inject.Inject
  */
 class MusicSkill @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val dialogStateManager: DialogStateManager,
 ) : NavaSkill {
     override val id = "music"
     override val category = SkillCategory.MEDIA
@@ -42,6 +44,7 @@ class MusicSkill @Inject constructor(
     }
 
     private fun playFromSearch(query: String, isFa: Boolean): SkillResult {
+        dialogStateManager.recordAction("music", targetName = query)
         val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
             putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
             putExtra(SearchManager.QUERY, query)
@@ -66,6 +69,7 @@ class MusicSkill @Inject constructor(
     }
 
     private fun dispatchControl(action: String, isFa: Boolean): SkillResult {
+        dialogStateManager.recordAction("music")
         val viaSession = NovaNotificationListener.controlActiveMedia(context, action)
         if (!viaSession) {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager

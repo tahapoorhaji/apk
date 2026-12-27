@@ -1,5 +1,10 @@
 package com.nava.lifeos.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,14 +31,22 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nava.lifeos.core.designsystem.NavaGlassSurface
@@ -62,6 +75,38 @@ fun ModelsVoiceScreen(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val sttModels = VoiceCatalog.models.filter { it.kind == ModelKind.STT }
     val ttsModels = VoiceCatalog.models.filter { it.kind == ModelKind.TTS }
+    var pendingDeleteSpec by remember { mutableStateOf<VoiceModelSpec?>(null) }
+
+    pendingDeleteSpec?.let { spec ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteSpec = null },
+            containerColor = colors.background,
+            title = {
+                Text(stringResource(R.string.models_delete_title), color = colors.textPrimary)
+            },
+            text = {
+                Text(
+                    "${if (isPersian) spec.titleFa else spec.titleEn}\n${stringResource(R.string.models_delete_msg)}",
+                    color = colors.textSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDelete(spec.id)
+                        pendingDeleteSpec = null
+                    },
+                ) {
+                    Text(stringResource(R.string.action_delete), color = colors.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteSpec = null }) {
+                    Text(stringResource(R.string.action_cancel), color = colors.textSecondary)
+                }
+            },
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -108,7 +153,7 @@ fun ModelsVoiceScreen(
                 onDownload = { onDownload(spec.id) },
                 onCancel = { onCancelDownload(spec.id) },
                 onActivate = { onActivate(spec.id) },
-                onDelete = { onDelete(spec.id) },
+                onRequestDelete = { pendingDeleteSpec = spec },
                 onPreview = null,
             )
         }
@@ -130,7 +175,7 @@ fun ModelsVoiceScreen(
                 onDownload = { onDownload(spec.id) },
                 onCancel = { onCancelDownload(spec.id) },
                 onActivate = { onActivate(spec.id) },
-                onDelete = { onDelete(spec.id) },
+                onRequestDelete = { pendingDeleteSpec = spec },
                 onPreview = { onPreviewVoice(spec.id) },
             )
         }
@@ -146,10 +191,11 @@ private fun ModelCard(
     onDownload: () -> Unit,
     onCancel: () -> Unit,
     onActivate: () -> Unit,
-    onDelete: () -> Unit,
+    onRequestDelete: () -> Unit,
     onPreview: (() -> Unit)?,
 ) {
     val colors = NavaThemeTokens.colors
+    val haptic = LocalHapticFeedback.current
     val installed = snap?.installed == true
     val active = snap?.active == true
     val downloading = progress?.active == true
@@ -166,7 +212,10 @@ private fun ModelCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(16.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.animateContentSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -190,96 +239,123 @@ private fun ModelCard(
                 }
             }
 
-            if (downloading) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LinearProgressIndicator(
-                        progress = { (progress.percent / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
-                        color = colors.accent,
-                        trackColor = colors.divider,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "${progress.status} • ${progress.percent}%",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.accentMint,
+            AnimatedContent(
+                targetState = downloading,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "modelDownloadSwap",
+            ) { isDl ->
+                if (isDl) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LinearProgressIndicator(
+                            progress = { ((progress?.percent ?: 0) / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+                            color = colors.accent,
+                            trackColor = colors.divider,
                         )
                         Row(
-                            modifier = Modifier.clickable(onClick = onCancel).padding(4.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(Icons.Rounded.Close, null, tint = colors.danger, modifier = Modifier.size(16.dp))
-                            Text(stringResource(R.string.action_cancel), style = MaterialTheme.typography.labelMedium, color = colors.danger)
+                            Text(
+                                text = "${progress?.status.orEmpty()} • ${progress?.percent ?: 0}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.accentMint,
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onCancel()
+                                    }
+                                    .padding(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Rounded.Close, null, tint = colors.danger, modifier = Modifier.size(16.dp))
+                                Text(stringResource(R.string.action_cancel), style = MaterialTheme.typography.labelMedium, color = colors.danger)
+                            }
                         }
                     }
-                }
-            } else {
-                val errText = progress?.error
-                if (!errText.isNullOrBlank()) {
-                    Text(errText, style = MaterialTheme.typography.labelMedium, color = colors.danger)
-                }
-            }
-
-            if (!downloading) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (!installed) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(colors.accent)
-                                .clickable(onClick = onDownload)
-                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val errText = progress?.error
+                        if (!errText.isNullOrBlank()) {
+                            Text(errText, style = MaterialTheme.typography.labelMedium, color = colors.danger)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Rounded.Download, null, tint = colors.onAccent, modifier = Modifier.size(18.dp))
-                                Text(stringResource(R.string.action_download), style = MaterialTheme.typography.labelLarge, color = colors.onAccent)
-                            }
-                        }
-                    } else {
-                        if (!active) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(colors.accent)
-                                    .clickable(onClick = onActivate)
-                                    .padding(horizontal = 16.dp, vertical = 9.dp),
-                            ) {
-                                Text(stringResource(R.string.action_activate), style = MaterialTheme.typography.labelLarge, color = colors.onAccent)
-                            }
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Rounded.CheckCircle, null, tint = colors.accentMint, modifier = Modifier.size(18.dp))
-                                Text(sizeText, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-                            }
-                        }
-                        if (onPreview != null) {
-                            NavaGlassSurface(
-                                cornerRadius = 50.dp,
-                                onClick = onPreview,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = colors.textPrimary, modifier = Modifier.size(16.dp))
-                                    Text(stringResource(R.string.action_preview), style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
+                            if (!installed) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(colors.accent)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onDownload()
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(Icons.Rounded.Download, null, tint = colors.onAccent, modifier = Modifier.size(18.dp))
+                                        Text(stringResource(R.string.action_download), style = MaterialTheme.typography.labelLarge, color = colors.onAccent)
+                                    }
+                                }
+                            } else {
+                                if (!active) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(colors.accent)
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onActivate()
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    ) {
+                                        Text(stringResource(R.string.action_activate), style = MaterialTheme.typography.labelLarge, color = colors.onAccent)
+                                    }
+                                } else {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Icon(Icons.Rounded.CheckCircle, null, tint = colors.accentMint, modifier = Modifier.size(18.dp))
+                                        Text(sizeText, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                                    }
+                                }
+                                if (onPreview != null) {
+                                    NavaGlassSurface(
+                                        cornerRadius = 50.dp,
+                                        onClick = onPreview,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = colors.textPrimary, modifier = Modifier.size(16.dp))
+                                            Text(stringResource(R.string.action_preview), style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
+                                        }
+                                    }
+                                }
+                                Box(modifier = Modifier.weight(1f))
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onRequestDelete()
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = stringResource(R.string.action_delete),
+                                        tint = colors.danger,
+                                        modifier = Modifier.size(22.dp),
+                                    )
                                 }
                             }
                         }
-                        Box(modifier = Modifier.weight(1f))
-                        Icon(
-                            Icons.Rounded.DeleteOutline,
-                            contentDescription = stringResource(R.string.action_delete),
-                            tint = colors.danger,
-                            modifier = Modifier.size(22.dp).clickable(onClick = onDelete),
-                        )
                     }
                 }
             }

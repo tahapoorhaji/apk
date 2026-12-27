@@ -4,24 +4,31 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.nava.lifeos.core.backup.NavaBackupHelper
 import com.nava.lifeos.core.designsystem.AppLanguage
 import com.nava.lifeos.core.designsystem.OrbState
 import com.nava.lifeos.core.designsystem.ThemeMode
 import com.nava.lifeos.core.nlu.ParsedUtterance
+import com.nava.lifeos.core.nlu.PersonalLexiconStore
 import com.nava.lifeos.core.nlu.UtteranceIntent
 import com.nava.lifeos.core.skills.ClarificationOption
 import com.nava.lifeos.core.skills.DialogContext
+import com.nava.lifeos.core.skills.DialogStateManager
 import com.nava.lifeos.core.skills.PendingClarification
 import com.nava.lifeos.core.skills.SkillRegistry
 import com.nava.lifeos.core.skills.SkillResult
+import com.nava.lifeos.core.voice.PersianSpeechFormatter
 import com.nava.lifeos.data.CallMode
 import com.nava.lifeos.data.ChatMessageDao
 import com.nava.lifeos.data.ChatMessageEntity
+import com.nava.lifeos.data.EmergencyContact
+import com.nava.lifeos.data.NavaDatabase
 import com.nava.lifeos.data.NavaPreferences
 import com.nava.lifeos.data.NavaSettings
 import com.nava.lifeos.data.NavigatorApp
@@ -59,7 +66,10 @@ data class InstalledModelSnapshot(
 class NavaViewModel @Inject constructor(
     application: Application,
     private val preferences: NavaPreferences,
+    private val database: NavaDatabase,
     private val chatDao: ChatMessageDao,
+    private val dialogStateManager: DialogStateManager,
+    private val personalLexiconStore: PersonalLexiconStore,
     private val skillRegistry: SkillRegistry,
     val voiceManager: NavaVoiceManager,
 ) : AndroidViewModel(application) {
@@ -74,15 +84,14 @@ class NavaViewModel @Inject constructor(
 
     val downloadProgress: StateFlow<Map<String, ModelDownloadProgress>> = ModelDownloadBus.state
 
-    private val _pendingClarification = MutableStateFlow<PendingClarification?>(null)
-    val pendingClarification: StateFlow<PendingClarification?> = _pendingClarification.asStateFlow()
+    /** Single shared @Singleton pending clarification state across MainActivity & AssistOverlayActivity! */
+    val pendingClarification: StateFlow<PendingClarification?> = dialogStateManager.pending
 
     private val _models = MutableStateFlow<Map<String, InstalledModelSnapshot>>(emptyMap())
     val models: StateFlow<Map<String, InstalledModelSnapshot>> = _models.asStateFlow()
 
     init {
         refreshModels()
-        // Warm live CapabilityDiscovery snapshot so Navigation/Messenger/Apps always know what's installed
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { CapabilityDiscovery.discover(getApplication(), false) }
         }
@@ -149,29 +158,44 @@ class NavaViewModel @Inject constructor(
 
             val ctx = buildDialogContext(s, isFa)
             val result = skillRegistry.dispatch(text, ctx)
-            handleSkillResult(result, s, isFa, speakReply)
+            handleSkillResult(result, s, isFa, speakReply, sourceUtterance = text)
         }
     }
 
     fun selectClarificationOption(option: ClarificationOption, index: Int) {
-        val pending = _pendingClarification.value ?: return
+        val pending = dialogStateManager.activePending() ?: return
         val s = settings.value
         val isFa = isPersianActive(s)
+
+        // If user picked an ambiguous semantic suggestion chip, record learning & dispatch cleanly
+        if (pending.originalSkillId == "semantic_clarify") {
+            personalLexiconStore.recordConfirmedUtterance(pending.actionPayload, option.payload)
+            dialogStateManager.clearPending()
+            processUserUtterance(option.label, speakReply = true)
+            return
+        }
+
         val ctx = buildDialogContext(s, isFa, overridePending = pending)
         viewModelScope.launch {
+            val replyToken = when {
+                option.payload == "ALL" -> "ALL"
+                option.payload == "READ_MORE" -> "READ_MORE"
+                option.lastFourHint.isNotBlank() -> option.lastFourHint
+                else -> option.label
+            }
             val res = skillRegistry.dispatchParsed(
                 ParsedUtterance(
                     raw = option.label,
-                    prepared = option.lastFourHint.ifBlank { option.label },
+                    prepared = replyToken,
                     intent = UtteranceIntent.FollowUpChoice(
                         index = if (option.lastFourHint.isNotBlank() && pending.options.any { it.subOptions.isNotEmpty() }) null else index,
-                        text = option.lastFourHint.ifBlank { option.label },
+                        text = replyToken,
                     ),
                     confidence = 100,
                 ),
                 ctx,
             )
-            _pendingClarification.value = null
+            dialogStateManager.clearPending()
             handleSkillResult(res, s, isFa, speakReply = true)
         }
     }
@@ -181,18 +205,24 @@ class NavaViewModel @Inject constructor(
         s: NavaSettings,
         isFa: Boolean,
         speakReply: Boolean,
+        sourceUtterance: String = "",
     ) {
         when (result) {
             is SkillResult.SpokenReply -> {
-                _pendingClarification.value = null
+                dialogStateManager.clearPending()
+                val cardType = result.card?.type
+                if (sourceUtterance.isNotBlank() && !cardType.isNullOrBlank()) {
+                    personalLexiconStore.recordConfirmedUtterance(sourceUtterance, cardType)
+                }
                 chatDao.insert(
                     ChatMessageEntity(
                         isUser = false,
                         text = result.replyText,
+                        spokenText = result.spokenText ?: if (isFa) PersianSpeechFormatter.formatForSpeech(result.replyText) else result.replyText,
                         cardType = result.card?.type,
                         cardTitle = result.card?.title,
                         cardSubtitle = result.card?.subtitle,
-                        cardPayload = result.card?.payload,
+                        cardPayload = result.card?.url?.ifBlank { result.card.payload },
                     ),
                 )
                 if (speakReply) {
@@ -206,14 +236,16 @@ class NavaViewModel @Inject constructor(
                 }
             }
             is SkillResult.NeedClarification -> {
-                _pendingClarification.value = result.clarification
+                dialogStateManager.setPending(result.clarification)
                 chatDao.insert(
                     ChatMessageEntity(
                         isUser = false,
                         text = result.prompt,
+                        spokenText = result.spokenText ?: if (isFa) PersianSpeechFormatter.formatForSpeech(result.prompt) else result.prompt,
                         cardType = result.card?.type ?: "clarification",
                         cardTitle = result.card?.title ?: if (isFa) "انتخاب کنید" else "Choose an option",
                         cardSubtitle = result.card?.subtitle ?: result.clarification.options.joinToString(" • ") { it.label },
+                        cardPayload = result.card?.url?.ifBlank { result.card.payload },
                     ),
                 )
                 voiceManager.setOrbState(OrbState.CONFIRM)
@@ -234,7 +266,7 @@ class NavaViewModel @Inject constructor(
     private fun buildDialogContext(
         s: NavaSettings,
         isFa: Boolean,
-        overridePending: PendingClarification? = _pendingClarification.value,
+        overridePending: PendingClarification? = dialogStateManager.activePending(),
     ): DialogContext = DialogContext(
         isPersian = isFa,
         callMode = s.callMode,
@@ -243,17 +275,23 @@ class NavaViewModel @Inject constructor(
         disabledSkillIds = s.disabledSkillIds,
         emergencyContactName = s.emergencyContactName,
         emergencyContactNumber = s.emergencyContactNumber,
+        emergencyContacts = s.emergencyContacts,
+        sosCustomMessage = s.sosCustomMessage,
         sosIncludeGps = s.sosIncludeGps,
     )
 
     fun dismissClarification() {
-        _pendingClarification.value = null
+        dialogStateManager.clearPending()
         voiceManager.setOrbState(OrbState.IDLE)
     }
 
-    fun replayMessage(text: String) {
-        voiceManager.setLocaleTag(isPersianActive())
-        voiceManager.speak(text, relistenAfter = false)
+    /** Replays saved spokenText so phone endings / OTPs / shortcodes NEVER re-read as thousands/millions! */
+    fun replayMessage(msg: ChatMessageEntity) {
+        val isFa = isPersianActive()
+        voiceManager.setLocaleTag(isFa)
+        val spoken = msg.spokenText?.takeIf { it.isNotBlank() }
+            ?: if (isFa) PersianSpeechFormatter.formatForSpeech(msg.text) else msg.text
+        voiceManager.speak(msg.text, relistenAfter = false, spokenOverride = spoken)
     }
 
     fun copyText(text: String) {
@@ -266,7 +304,7 @@ class NavaViewModel @Inject constructor(
     fun clearChat() {
         viewModelScope.launch {
             chatDao.clearAll()
-            _pendingClarification.value = null
+            dialogStateManager.clearPending()
         }
     }
 
@@ -296,23 +334,15 @@ class NavaViewModel @Inject constructor(
         }
     }
 
-    fun downloadModel(modelId: String) {
-        ModelDownloadWorker.enqueue(getApplication(), modelId)
-    }
-
-    fun cancelDownload(modelId: String) {
-        ModelDownloadWorker.cancel(getApplication(), modelId)
-    }
+    fun downloadModel(modelId: String) = ModelDownloadWorker.enqueue(getApplication(), modelId)
+    fun cancelDownload(modelId: String) = ModelDownloadWorker.cancel(getApplication(), modelId)
 
     fun activateModel(modelId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val ctx = getApplication<Application>()
             val spec = VoiceCatalog.findById(modelId) ?: return@launch
-            if (spec.kind == ModelKind.STT) {
-                VoskModelManager.setActiveModelId(ctx, modelId)
-            } else {
-                SherpaTtsModelManager.setActiveVoiceId(ctx, modelId)
-            }
+            if (spec.kind == ModelKind.STT) VoskModelManager.setActiveModelId(ctx, modelId)
+            else SherpaTtsModelManager.setActiveVoiceId(ctx, modelId)
             refreshModels()
             voiceManager.warmUpActiveEngine()
         }
@@ -322,11 +352,8 @@ class NavaViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val ctx = getApplication<Application>()
             val spec = VoiceCatalog.findById(modelId) ?: return@launch
-            if (spec.kind == ModelKind.STT) {
-                VoskModelManager.deleteModel(ctx, modelId)
-            } else {
-                SherpaTtsModelManager.deleteModel(ctx, modelId)
-            }
+            if (spec.kind == ModelKind.STT) VoskModelManager.deleteModel(ctx, modelId)
+            else SherpaTtsModelManager.deleteModel(ctx, modelId)
             refreshModels()
         }
     }
@@ -376,12 +403,12 @@ class NavaViewModel @Inject constructor(
         viewModelScope.launch { preferences.setAutoRelisten(enabled) }
     }
 
-    fun setEmergencyContact(name: String, number: String) {
+    fun setEmergencyContacts(contacts: List<EmergencyContact>, customMessage: String) {
         viewModelScope.launch {
-            preferences.setEmergencyContact(name, number)
+            preferences.setEmergencyContacts(contacts, customMessage)
             Toast.makeText(
                 getApplication(),
-                if (isPersianActive()) "مخاطب اضطراری ذخیره شد" else "Emergency contact saved",
+                if (isPersianActive()) "تنظیمات اضطراری ذخیره شد" else "Emergency settings saved",
                 Toast.LENGTH_SHORT,
             ).show()
         }
@@ -389,5 +416,55 @@ class NavaViewModel @Inject constructor(
 
     fun setSosIncludeGps(enabled: Boolean) {
         viewModelScope.launch { preferences.setSosIncludeGps(enabled) }
+    }
+
+    fun exportBackupToUri(uri: Uri) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = NavaBackupHelper.exportToJson(database, includeChat = false)
+                    ctx.contentResolver.openOutputStream(uri)?.use { os ->
+                        os.write(json.toByteArray(Charsets.UTF_8))
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            Toast.makeText(
+                ctx,
+                if (ok) {
+                    if (isPersianActive()) "فایل پشتیبان با موفقیت ذخیره شد" else "Backup exported successfully"
+                } else {
+                    if (isPersianActive()) "خطا در ذخیره فایل پشتیبان" else "Backup export failed"
+                },
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val summary = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: return@runCatching null
+                    NavaBackupHelper.importFromJson(database, raw)
+                }.getOrNull()
+            }
+            Toast.makeText(
+                ctx,
+                if (summary != null) {
+                    if (isPersianActive()) {
+                        "بازیابی انجام شد (${summary.tasks} کار، ${summary.events} رویداد، ${summary.memories} حافظه، ${summary.financeEntries} مالی)"
+                    } else {
+                        "Restored ${summary.tasks} tasks, ${summary.events} events, ${summary.memories} memories"
+                    }
+                } else {
+                    if (isPersianActive()) "فایل پشتیبان نامعتبر بود" else "Invalid backup file"
+                },
+                Toast.LENGTH_LONG,
+            ).show()
+        }
     }
 }

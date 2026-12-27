@@ -94,7 +94,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) {
-                            vm.voiceManager.onHostPause()
+                            vm.voiceManager.onHostPause(cancelRelisten = true)
                             finish()
                         },
                 ) {
@@ -132,7 +132,7 @@ class AssistOverlayActivity : AppCompatActivity() {
                                     contentDescription = stringResource(R.string.action_close),
                                     tint = colors.textSecondary,
                                     modifier = Modifier.size(24.dp).clickable {
-                                        vm.voiceManager.onHostPause()
+                                        vm.voiceManager.onHostPause(cancelRelisten = true)
                                         finish()
                                     },
                                 )
@@ -183,7 +183,7 @@ class AssistOverlayActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        voiceManager.onHostPause()
+        voiceManager.onHostPause(cancelRelisten = false)
         super.onPause()
     }
 }

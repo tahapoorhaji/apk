@@ -42,7 +42,14 @@
     <string name="sos_contact_name">Contact name</string>
     <string name="sos_contact_phone">Phone number</string>
     <string name="sos_include_gps">Include GPS location link if permitted</string>
+    <string name="sos_custom_msg">Custom emergency message</string>
+    <string name="sos_add_contact">Add contact</string>
     <string name="perm_location">Location (Optional for SOS)</string>
+    <string name="settings_backup_section">Local Backup (JSON)</string>
+    <string name="backup_export">Export Backup</string>
+    <string name="backup_import">Restore Backup</string>
+    <string name="models_delete_title">Delete offline model?</string>
+    <string name="models_delete_msg">You can re-download this model anytime from Models &amp; Voice.</string>
 
     <!-- Hub -->
     <string name="hub_status_offline_ready">Offline ready</string>
