@@ -21,20 +21,24 @@ import javax.inject.Singleton
 class SkillRegistry private constructor(
     skills: Set<@JvmSuppressWildcards NavaSkill>,
     private val dialogStateManager: DialogStateManager,
-    private val semanticRouter: SemanticPrototypeRouter?,
+    private val semanticClassifier: (String) -> SemanticIntentMatch?,
 ) {
     @Inject
     constructor(
         skills: Set<@JvmSuppressWildcards NavaSkill>,
         dialogStateManager: DialogStateManager,
         semanticRouter: SemanticPrototypeRouter,
-    ) : this(skills, dialogStateManager, semanticRouter as SemanticPrototypeRouter?)
+    ) : this(skills, dialogStateManager, { raw -> semanticRouter.classify(raw) })
 
-    /** Pure-JVM constructor for unit tests without Android Context / Hilt. */
+    /** Pure-JVM constructors for unit tests without Android Context / Hilt. */
     constructor(
         skills: Set<@JvmSuppressWildcards NavaSkill>,
-        dialogStateManager: DialogStateManager = DialogStateManager(),
-    ) : this(skills, dialogStateManager, null)
+        dialogStateManager: DialogStateManager,
+    ) : this(skills, dialogStateManager, { raw -> SemanticPrototypeRouter.classifyPure(raw) })
+
+    constructor(
+        skills: Set<@JvmSuppressWildcards NavaSkill>,
+    ) : this(skills, DialogStateManager(), { raw -> SemanticPrototypeRouter.classifyPure(raw) })
 
     private val orderedSkills: List<NavaSkill> = skills.sortedByDescending { it.priority }
 
@@ -78,8 +82,7 @@ class SkillRegistry private constructor(
         }
 
         // 4. Semantic prototype router fallback for novel/colloquial phrasings
-        val semMatch: SemanticIntentMatch? = semanticRouter?.classify(rawText)
-            ?: SemanticPrototypeRouter.classifyPure(rawText)
+        val semMatch: SemanticIntentMatch? = semanticClassifier(rawText)
         if (semMatch != null && semMatch.confidence >= 0.36f && semMatch.ambiguous && semMatch.alternatives.size >= 2) {
             val opts = semMatch.alternatives.map { alt ->
                 ClarificationOption(label = alt.labelFa, subtitle = rawText.trim(), payload = alt.intentId)
