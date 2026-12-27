@@ -74,7 +74,7 @@ class ConceptualNluAndDialogTest {
     }
 
     @Test
-    fun `DialogStateManager handles pronouns, >4-word replies, READ_MORE and post-TTS expiration`() = runTest {
+    fun `DialogStateManager handles pronouns, more than 4 word replies, READ_MORE and post-TTS expiration`() = runTest {
         val dm = DialogStateManager()
         val now = 1_000_000L
 

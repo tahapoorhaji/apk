@@ -67,7 +67,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sms
@@ -660,7 +660,7 @@ private fun ChatBubbleRow(
                             }
                         }
                         if (cardUrl != null) {
-                            Icon(Icons.Rounded.OpenInNew, null, tint = colors.accentMint, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = colors.accentMint, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
