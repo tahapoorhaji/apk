@@ -212,14 +212,14 @@ object NavaIntentParser {
         if (Regex("جمع خرج|چقدر خرج|خرج این ماه|هزینه این ماه|گزارش مالی|spending summary").containsMatchIn(text)) {
             return ParsedUtterance(raw, text, UtteranceIntent.FinanceSummary, 97)
         }
-        if (Regex("خرج کردم|هزینه ثبت|پول دادم|پرداخت کردم|درامد|درآمد|حقوق گرفتم|واریز شد").containsMatchIn(text)) {
+        if (Regex("خرج(?:\\s+[\\p{L}\\s]{0,25})?\\s+کردم|هزینه(?:\\s+[\\p{L}\\s]{0,25})?\\s+ثبت|پول(?:\\s+[\\p{L}\\s]{0,20})?\\s+دادم|پرداخت\\s+کردم|درامد|درآمد|حقوق(?:\\s+[\\p{L}\\s]{0,20})?\\s+گرفتم|واریز\\s+شد").containsMatchIn(text)) {
             val isIncome = Regex("درامد|درآمد|حقوق|واریز شد").containsMatchIn(text)
             val amount = PersianSlotExtractor.parseCompoundPersianAmount(raw)
             if (amount != null && amount.value > 0) {
                 val toman = normalizeConversationalToman(amount)
                 val cat = detectFinanceCategory(text, isIncome)
                 val note = PersianNormalizer.prepareForNlu(raw, preserveAlefMadda = true)
-                    .replace(Regex("(?:\\d+(?:\\.\\d+)?|میلیون|میلیارد|هزار|تومان|تومن|ریال|خرج کردم|خرج|هزینه ثبت کن|هزینه|پول دادم|پرداخت کردم|درآمد داشتم|درآمد|واریز شد|بابت|برای|روی|و|را)"), " ")
+                    .replace(Regex("(?:\\d+(?:\\.\\d+)?|میلیون|میلیارد|هزار|تومان|تومن|ریال|خرج کردم|خرج|کردم|هزینه ثبت کن|هزینه|ثبت کن|ثبت|پول دادم|پرداخت کردم|درآمد داشتم|درآمد|حقوق گرفتم|واریز شد|بابت|برای|روی|و|را)"), " ")
                     .replace(Regex("\\s+"), " ").trim().ifBlank { cat }
                 return ParsedUtterance(raw, text, UtteranceIntent.FinanceLog(toman, isIncome, cat, note), 97)
             }
@@ -450,12 +450,15 @@ object NavaIntentParser {
             }
         }
 
-        // 8. Calling (supports single-shot carrier filter: "به ایرانسل متین زنگ بزن"!)
+        // 8. Calling (supports single-shot carrier filter: "به ایرانسل متین زنگ بزن" and "ضنگ بزن به علی"!)
         if (Regex("زنگ بزن(?:م|ید)?|بزنگ(?:م|ید)?|تماس بگیر(?:م|ید)?|تماس با|یه زنگ|تلفن کن|شماره .+ بگیر|^call\\s+|به\\s+(?:همراه\\s*اول|ایرانسل|رایتل|شاتل|اپتل|آپتل|سامانتل)\\s+.+\\s+بزن").containsMatchIn(text)) {
-            val m = Regex("(?:(?:به\\s+)?(.+?)\\s+(?:زنگ بزنم|زنگ بزن|بزنگم|تماس بگیرم|تماس بگیر|تلفن کن|بزن)|(?:زنگ بزن(?:\\s+به)?|بزنگ(?:\\s+به)?|تماس بگیر(?:\\s+با)?|تماس با|یه زنگ(?:\\s+به)?|تلفن کن(?:\\s+به)?|شماره|call)\\s+(.+?)(?:\\s+زنگ بزن|\\s+تماس بگیر|\\s+را بگیر|\\s+بگیر|\\s+بزن)?$)").find(text)
-            val rawTarget = (m?.groupValues?.get(1).orEmpty().ifEmpty { m?.groupValues?.get(2).orEmpty() })
+            val verbFirst = Regex("(?:زنگ بزن(?:\\s+به)?|بزنگ(?:\\s+به)?|تماس بگیر(?:\\s+با)?|تماس با|یه زنگ(?:\\s+به)?|تلفن کن(?:\\s+به)?|شماره|call)\\s+(.+?)(?:\\s+زنگ بزن|\\s+تماس بگیر|\\s+را بگیر|\\s+بگیر|\\s+بزن)?$").find(text)
+            val verbLast = Regex("(?:به\\s+)?(.+?)\\s+(?:زنگ بزنم|زنگ بزن|بزنگم|تماس بگیرم|تماس بگیر|تلفن کن)$").find(text)
+            val carrierShort = Regex("به\\s+((?!زنگ(?![\\p{L}\\p{N}])).+?)\\s+بزن$").find(text)
+            val rawTarget = (verbFirst?.groupValues?.get(1) ?: verbLast?.groupValues?.get(1) ?: carrierShort?.groupValues?.get(1)).orEmpty()
                 .replace(Regex("^(?:می خواهم|میخوام|لطفا|میشه)\\s+"), "")
                 .replace(Regex("^به\\s+"), "")
+                .replace(Regex("^(?:زنگ|بزنگ)\\s+"), "")
                 .trim()
             val slot = PersianSlotExtractor.extractCarrierFilter(rawTarget)
             val target = slot.query.ifBlank { rawTarget }

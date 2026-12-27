@@ -203,6 +203,12 @@ object PersianNormalizer {
             }
         }
         for ((word, value) in WORD_NUMBERS) {
+            if (word == "نه") {
+                // Keep standalone "نه" ("no") and confirmation negations intact while still converting "ساعت نه", "ربع به نه", "نه دقیقه"!
+                if (s.trim() == "نه") continue
+                val protectedNo = Regex("(?<![\\p{L}\\p{N}])نه(?=\\s+(?:بگو|بنویس|تغییر|متنشو|لغو|نخیر|کنسل|بیخیال|ممنون|مرسی|می خواهم|میخوام|نمی خواهم|نمیخوام|لازم|باشه)(?![\\p{L}\\p{N}]))")
+                if (protectedNo.containsMatchIn(s)) continue
+            }
             s = wb(word).replace(s, value.toString())
         }
         return s.replace(MULTI_SPACE, " ").trim()

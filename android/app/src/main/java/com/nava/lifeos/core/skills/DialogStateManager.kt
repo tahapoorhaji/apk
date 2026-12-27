@@ -85,7 +85,8 @@ class DialogStateManager @Inject constructor() {
      * Resolves short-term pronoun follow-ups ("خاموشش کن", "بیشترش کن", "بعدی", "بهش پیام بده رسیدم", "نه بگو ...").
      */
     fun resolveContextualFollowUp(rawInput: String, nowMs: Long = System.currentTimeMillis()): UtteranceIntent? {
-        val prepared = PersianNormalizer.prepareForNlu(rawInput)
+        // Keep Persian word "نه" ("no") intact instead of turning it into "9"!
+        val prepared = PersianNormalizer.repairAndSplitClitics(rawInput)
         if (prepared.isEmpty()) return null
 
         val pendingNow = activePending(nowMs)
