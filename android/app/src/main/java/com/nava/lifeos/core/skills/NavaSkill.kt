@@ -11,6 +11,9 @@ enum class SkillCategory {
     MEDIA,
     APPS,
     UTILITIES,
+    PRODUCTIVITY,
+    SAFETY,
+    FINANCE_OTP,
     ACCESSIBILITY,
 }
 
@@ -23,6 +26,9 @@ data class ClarificationOption(
     val label: String,
     val subtitle: String = "",
     val payload: String = "",
+    val carrierHint: String = "",
+    val lastFourHint: String = "",
+    val subOptions: List<ClarificationOption> = emptyList(),
 )
 
 data class PendingClarification(
@@ -40,6 +46,9 @@ data class DialogContext(
     val preferredNavigator: NavigatorApp = NavigatorApp.AUTO,
     val pending: PendingClarification? = null,
     val disabledSkillIds: Set<String> = emptySet(),
+    val emergencyContactName: String = "",
+    val emergencyContactNumber: String = "",
+    val sosIncludeGps: Boolean = true,
 )
 
 data class ActionCardData(
@@ -54,12 +63,14 @@ sealed interface SkillResult {
         val replyText: String,
         val card: ActionCardData? = null,
         val relistenAfter: Boolean = false,
+        val spokenText: String? = null,
     ) : SkillResult
 
     data class NeedClarification(
         val prompt: String,
         val clarification: PendingClarification,
         val card: ActionCardData? = null,
+        val spokenText: String? = null,
     ) : SkillResult
 
     data class NotHandled(val reason: String = "") : SkillResult

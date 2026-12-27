@@ -126,7 +126,7 @@ public final class VoskModelManager {
 
     private static boolean hasValidShenavaFiles(File dir) {
         return dir != null && dir.exists()
-            && new File(dir, "model.int8.onnx").length() > 10_000_000L
+            && new File(dir, "model.int8.onnx").length() > 50_000_000L
             && new File(dir, "tokens.txt").length() > 5_000L;
     }
 

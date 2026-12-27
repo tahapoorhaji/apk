@@ -2,16 +2,16 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <!-- Pure white-on-transparent status bar notification icon -->
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Pure white-on-transparent status bar notification icon matching canonical 1:1 mark -->
     <path
-        android:pathData="M3.2,17.2 C4.7,12.2 6.0,6.2 8.2,6.2 C10.6,6.2 11.8,17.2 14.9,17.2 C17.0,17.2 18.8,12.0 20.8,6.8"
+        android:pathData="M23,71 C27,57 31,34 38,34 C46,34 52,71 62,71 C70,71 75,51 83,35"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.4"
+        android:strokeWidth="8.5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M14.8,8.3m-1.85,0a1.85,1.85 0 1,0 3.7,0a1.85,1.85 0 1,0 -3.7,0" />
+        android:pathData="M61.5,39.5m-6.2,0a6.2,6.2 0 1,0 12.4,0a6.2,6.2 0 1,0 -12.4,0" />
 </vector>

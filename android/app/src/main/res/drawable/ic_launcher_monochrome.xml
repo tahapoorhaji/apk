@@ -4,21 +4,21 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Android 13+ Material You Monochrome Themed Icon Silhouette -->
+    <!-- Canonical 1:1 monochrome N/ن silhouette for themed icon & Voice Orb -->
     <path
-        android:pathData="M28,70 C32,57 38,49 44,49 C50,49 54,60 61,60 C67,60 72,51 79,38"
+        android:pathData="M23,71 C28,58 33,48 40,48 C47,48 53,61 61,61 C69,61 74,49 83,35"
         android:strokeColor="#FFFFFF"
-        android:strokeAlpha="0.55"
-        android:strokeWidth="5.0"
+        android:strokeAlpha="0.50"
+        android:strokeWidth="4.8"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
     <path
-        android:pathData="M28,70 C32,56 36,36 42,36 C49,36 53,68 62,68 C68,68 73,53 79,38"
+        android:pathData="M23,71 C27,57 31,34 38,34 C46,34 52,71 62,71 C70,71 75,51 83,35"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="5.8"
+        android:strokeWidth="5.4"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M62,42m-4.5,0a4.5,4.5 0 1,0 9.0,0a4.5,4.5 0 1,0 -9.0,0" />
+        android:pathData="M61.5,39.5m-4.8,0a4.8,4.8 0 1,0 9.6,0a4.8,4.8 0 1,0 -9.6,0" />
 </vector>

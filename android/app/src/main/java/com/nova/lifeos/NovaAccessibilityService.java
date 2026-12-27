@@ -24,6 +24,7 @@ public class NovaAccessibilityService extends AccessibilityService {
 
     private static volatile NovaAccessibilityService instance = null;
     private static volatile String armedPackage = null;
+    private static volatile String[] armedLabels = new String[]{"Send", "ارسال"};
     private static volatile long armedUntilMs = 0L;
 
     private static volatile boolean toggleMacroArmed = false;
@@ -43,12 +44,18 @@ public class NovaAccessibilityService extends AccessibilityService {
     }
 
     public static void armForPackage(String packageName) {
+        armAutoClickLabels(packageName, new String[]{"Send", "ارسال"});
+    }
+
+    public static void armAutoClickLabels(String packageName, String[] labels) {
         armedPackage = packageName;
+        armedLabels = labels != null && labels.length > 0 ? labels : new String[]{"Send", "ارسال"};
         armedUntilMs = System.currentTimeMillis() + 10_000L;
     }
 
     public static void disarm() {
         armedPackage = null;
+        armedLabels = new String[]{"Send", "ارسال"};
         armedUntilMs = 0L;
     }
 
@@ -122,11 +129,13 @@ public class NovaAccessibilityService extends AccessibilityService {
         if (root == null) return;
 
         try {
-            String[] sendLabels = {"Send", "ارسال"};
-            for (String label : sendLabels) {
-                if (clickNodeRecursive(root, label)) {
-                    disarm();
-                    return;
+            String[] targets = armedLabels;
+            if (targets != null) {
+                for (String label : targets) {
+                    if (clickNodeRecursive(root, label)) {
+                        disarm();
+                        return;
+                    }
                 }
             }
         } finally {

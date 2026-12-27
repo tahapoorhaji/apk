@@ -65,6 +65,13 @@ object PersianNormalizer {
         wb("رو") to "را",
     )
 
+    private val PRE_ALEF_SLIPS: List<Pair<Regex, String>> = listOf(
+        // Fix "آلان" (ASR slip for آلارم) BEFORE collapsing آ -> ا so "الان" ("now") stays intact!
+        wb("آلان") to "آلارم",
+        wb("آلاروم") to "آلارم",
+        wb("آلارون") to "آلارم",
+    )
+
     private val ASR_REPAIRS: List<Pair<Regex, String>> = listOf(
         wb("چرغ قوه") to "چراغ قوه",
         wb("چراغقوه") to "چراغ قوه",
@@ -80,6 +87,18 @@ object PersianNormalizer {
         wb("تل گرام") to "تلگرام",
         wb("تلگرام ایکس") to "تلگرام",
         wb("اسنب") to "اسنپ",
+        wb("پلد") to "بلد",
+        wb("نشانم") to "نشان",
+        wb("اسپوتی فای") to "اسپاتیفای",
+        wb("اسپاتی فای") to "اسپاتیفای",
+        wb("اسپوتیفا") to "اسپاتیفای",
+        wb("ضنگ") to "زنگ",
+        wb("الاروم") to "الارم",
+        wb("الارون") to "الارم",
+        wb("تومودورو") to "پومودورو",
+        wb("پمودورو") to "پومودورو",
+        wb("استراری") to "اضطراری",
+        wb("اضطرری") to "اضطراری",
         wb("سروش پلاس") to "سروش",
         wb("ای گپ") to "ایگپ",
         wb("آی گپ") to "ایگپ",
@@ -94,6 +113,16 @@ object PersianNormalizer {
         wb("دوولینگو") to "duolingo",
         wb("اسپاتيفاي") to "اسپاتیفای",
         wb("دقه") to "دقیقه",
+        wb("کارهام") to "کار هایم",
+        wb("کارامو") to "کار هایم را",
+        wb("کارام") to "کار هایم",
+        wb("پیاممو") to "پیام هایم را",
+        wb("پیامام") to "پیام هایم",
+        wb("فردام") to "فردای من",
+        wb("امروزم") to "امروز من",
+        wb("بانکیم") to "بانکی من",
+        wb("بانکیمو") to "بانکی من را",
+        wb("پسفردا") to "پس فردا",
     )
 
     private val WORD_NUMBERS: List<Pair<String, Int>> = listOf(
@@ -134,7 +163,11 @@ object PersianNormalizer {
     }
 
     fun repairAndSplitClitics(raw: String, preserveAlefMadda: Boolean = false): String {
-        var s = normalizeBasic(raw, preserveAlefMadda)
+        var pre = raw
+        for ((rx, repl) in PRE_ALEF_SLIPS) {
+            pre = rx.replace(pre, repl)
+        }
+        var s = normalizeBasic(pre, preserveAlefMadda)
         if (s.isEmpty()) return ""
         for ((rx, repl) in ASR_REPAIRS) {
             s = rx.replace(s, repl)

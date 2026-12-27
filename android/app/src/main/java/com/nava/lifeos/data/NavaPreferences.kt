@@ -39,6 +39,9 @@ data class NavaSettings(
     val autoRelistenOnQuestion: Boolean = true,
     val sttEngine: String = "auto",
     val disabledSkillIds: Set<String> = emptySet(),
+    val emergencyContactName: String = "",
+    val emergencyContactNumber: String = "",
+    val sosIncludeGps: Boolean = true,
 )
 
 @Singleton
@@ -53,6 +56,9 @@ class NavaPreferences @Inject constructor(
         val AUTO_RELISTEN = booleanPreferencesKey("auto_relisten")
         val STT_ENGINE = stringPreferencesKey("stt_engine")
         val DISABLED_SKILLS = stringSetPreferencesKey("disabled_skills")
+        val SOS_NAME = stringPreferencesKey("emergency_contact_name")
+        val SOS_NUMBER = stringPreferencesKey("emergency_contact_number")
+        val SOS_GPS = booleanPreferencesKey("sos_include_gps")
     }
 
     val settingsFlow: Flow<NavaSettings> = context.navaDataStore.data.map { p ->
@@ -64,6 +70,9 @@ class NavaPreferences @Inject constructor(
             autoRelistenOnQuestion = p[Keys.AUTO_RELISTEN] ?: true,
             sttEngine = p[Keys.STT_ENGINE] ?: "auto",
             disabledSkillIds = p[Keys.DISABLED_SKILLS] ?: emptySet(),
+            emergencyContactName = p[Keys.SOS_NAME] ?: "",
+            emergencyContactNumber = p[Keys.SOS_NUMBER] ?: "",
+            sosIncludeGps = p[Keys.SOS_GPS] ?: true,
         )
     }
 
@@ -97,5 +106,16 @@ class NavaPreferences @Inject constructor(
             if (enabled) current.remove(skillId) else current.add(skillId)
             prefs[Keys.DISABLED_SKILLS] = current
         }
+    }
+
+    suspend fun setEmergencyContact(name: String, number: String) {
+        context.navaDataStore.edit { prefs ->
+            prefs[Keys.SOS_NAME] = name.trim()
+            prefs[Keys.SOS_NUMBER] = number.trim()
+        }
+    }
+
+    suspend fun setSosIncludeGps(enabled: Boolean) {
+        context.navaDataStore.edit { it[Keys.SOS_GPS] = enabled }
     }
 }

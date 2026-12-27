@@ -86,16 +86,31 @@
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="waze" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="tg" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="whatsapp" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
 
         <!-- Navigators, Messengers, Ride-Hailing, AI & Common Apps -->
+        <package android:name="org.rajman.neshan.traffic.tehran.navigator" />
         <package android:name="org.rajman.neshan.traffic.navigator" />
         <package android:name="ir.balad" />
+        <package android:name="com.baladmaps" />
         <package android:name="com.google.android.apps.maps" />
         <package android:name="com.waze" />
         <package android:name="org.telegram.messenger" />
+        <package android:name="org.telegram.messenger.web" />
         <package android:name="org.telegram.plus" />
         <package android:name="org.thunderdog.challegram" />
         <package android:name="com.whatsapp" />
@@ -119,6 +134,13 @@
         <package android:name="com.google.android.apps.bard" />
         <package android:name="com.anthropic.claude" />
         <package android:name="ir.divar" />
+        <package android:name="com.google.android.apps.nbu.files" />
+        <package android:name="com.android.documentsui" />
+        <package android:name="com.sec.android.app.myfiles" />
+        <package android:name="com.mi.android.globalFileexplorer" />
+        <package android:name="com.google.android.apps.photos" />
+        <package android:name="com.sec.android.gallery3d" />
+        <package android:name="com.miui.gallery" />
     </queries>
 
     <application

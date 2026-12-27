@@ -2,6 +2,7 @@ package com.nava.lifeos.voice
 
 import android.content.Context
 import com.nava.lifeos.core.designsystem.OrbState
+import com.nava.lifeos.core.voice.PersianSpeechFormatter
 import com.nova.lifeos.voice.AndroidSpeechProvider
 import com.nova.lifeos.voice.AndroidTtsProvider
 import com.nova.lifeos.voice.NovaAudioRouter
@@ -35,6 +36,8 @@ data class VoiceUiState(
     val liveTranscript: String = "",
     val rmsLevel: Float = 0f,
     val activeProvider: String = "",
+    val activeSttId: String = VoskModelManager.MODEL_FA_042,
+    val activeTtsId: String = SherpaTtsModelManager.VOICE_AMIR,
     val lastMicStartMs: Long = -1L,
     val offlineSttReady: Boolean = false,
     val offlineTtsReady: Boolean = false,
@@ -69,6 +72,7 @@ class NavaVoiceManager @Inject constructor(
     @Volatile private var currentSessionId: Long = 0L
     @Volatile private var pendingRelistenAfterTts: Boolean = false
     @Volatile private var preferredSttMode: String = "auto"
+    @Volatile private var persianMode: Boolean = true
 
     private val ttsListener = object : TtsProvider.PlaybackListener {
         override fun onStart(turnId: Long) {
@@ -124,8 +128,12 @@ class NavaVoiceManager @Inject constructor(
     }
 
     fun refreshModelReadiness() {
+        val activeStt = VoskModelManager.getActiveModelId(context)
+        val activeTts = SherpaTtsModelManager.getActiveVoiceId(context)
         _uiState.update {
             it.copy(
+                activeSttId = activeStt,
+                activeTtsId = activeTts,
                 offlineSttReady = VoskModelManager.isModelInstalled(context),
                 offlineTtsReady = SherpaTtsModelManager.isInstalled(context),
             )
@@ -133,6 +141,7 @@ class NavaVoiceManager @Inject constructor(
     }
 
     fun setLocaleTag(isPersian: Boolean) {
+        persianMode = isPersian
         androidSpeechProvider.setLanguageTag(if (isPersian) "fa-IR" else "en-US")
         androidTtsProvider.setPreferredLocale(if (isPersian) Locale("fa", "IR") else Locale.US)
     }
@@ -146,17 +155,22 @@ class NavaVoiceManager @Inject constructor(
         val shenavaReady = VoskModelManager.isModelInstalled(context, VoskModelManager.MODEL_SHENAVA)
         val voskReady = VoskModelManager.isModelInstalled(context, VoskModelManager.MODEL_FA_042) ||
             VoskModelManager.isModelInstalled(context, VoskModelManager.MODEL_FA_05)
+        val explicitShenava = activeId == VoskModelManager.MODEL_SHENAVA && shenavaReady
         val offlinePrimary: SpeechRecognitionProvider? = when {
-            activeId == VoskModelManager.MODEL_SHENAVA && shenavaReady -> sherpaSttProvider
+            explicitShenava -> sherpaSttProvider
             voskReady -> voskProvider
             shenavaReady -> sherpaSttProvider
             else -> null
         }
 
-        // Offline-first when installed -> instant sub-50ms capture with zero network failure!
+        // Offline-first when installed -> instant capture!
+        // When user explicitly selected Shenava, do NOT silently mask errors by switching to Vosk/AndroidSpeech.
         val primary: SpeechRecognitionProvider
         val fallback: SpeechRecognitionProvider?
-        if (offlinePrimary != null) {
+        if (explicitShenava) {
+            primary = sherpaSttProvider
+            fallback = null
+        } else if (offlinePrimary != null) {
             primary = offlinePrimary
             fallback = androidSpeechProvider
         } else {
@@ -261,16 +275,18 @@ class NavaVoiceManager @Inject constructor(
         _uiState.update { it.copy(orbState = OrbState.IDLE, rmsLevel = 0f) }
     }
 
-    fun speak(text: String, relistenAfter: Boolean = false) {
-        if (text.isBlank()) {
+    fun speak(text: String, relistenAfter: Boolean = false, spokenOverride: String? = null) {
+        val rawToSpeak = spokenOverride?.takeIf { it.isNotBlank() } ?: text
+        if (rawToSpeak.isBlank()) {
             if (relistenAfter) startListening(preferredSttMode)
             return
         }
+        val finalSpeech = if (persianMode) PersianSpeechFormatter.formatForSpeech(rawToSpeak) else rawToSpeak
         pendingRelistenAfterTts = relistenAfter
         val turnId = controller.bumpTurnId()
         val tts: TtsProvider = if (SherpaTtsModelManager.isInstalled(context)) sherpaTtsProvider else androidTtsProvider
         _uiState.update { it.copy(orbState = OrbState.SPEAKING) }
-        controller.speak(tts, text, turnId)
+        controller.speak(tts, finalSpeech, turnId)
     }
 
     fun stopSpeaking() {

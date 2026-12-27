@@ -1,5 +1,7 @@
 package com.nava.lifeos
 
+import android.content.Intent
+import com.nava.lifeos.core.nlu.AppMatcher
 import com.nava.lifeos.core.nlu.NavaIntentParser
 import com.nava.lifeos.core.nlu.ParsedUtterance
 import com.nava.lifeos.core.nlu.UtteranceIntent
@@ -12,8 +14,13 @@ import com.nava.lifeos.core.skills.SkillCategory
 import com.nava.lifeos.core.skills.SkillRegistry
 import com.nava.lifeos.core.skills.SkillResult
 import com.nava.lifeos.data.NavigatorApp
+import com.nava.lifeos.skills.BankOtpSkill
+import com.nava.lifeos.skills.MessengerSkill
+import com.nava.lifeos.skills.NavigationSkill
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -65,7 +72,7 @@ class NavaIntentParserAndSkillRoutingTest {
     }
 
     @Test
-    fun `navigation handles Neshan, Balad, and nearest POI`() {
+    fun `navigation handles Neshan, Balad, Google Maps, Waze and nearest POI`() {
         val generic = NavaIntentParser.parse("منو ببر برج میلاد").intent as UtteranceIntent.Navigate
         assertEquals("برج میلاد", generic.destination)
 
@@ -76,6 +83,88 @@ class NavaIntentParserAndSkillRoutingTest {
         val poi = NavaIntentParser.parse("نزدیک‌ترین پمپ بنزین").intent as UtteranceIntent.Navigate
         assertTrue(poi.isPoiSearch)
         assertTrue(poi.destination.contains("پمپ بنزین"))
+
+        // Verify real package targeting for BOTH Play Store & Bazaar Neshan/Balad + Waze + Google Maps
+        val installed = mapOf(
+            NavigatorApp.NESHAN to "org.rajman.neshan.traffic.tehran.navigator",
+            NavigatorApp.BALAD to "com.baladmaps",
+            NavigatorApp.WAZE to "com.waze",
+            NavigatorApp.GOOGLE_MAPS to "com.google.android.apps.maps",
+        )
+        val neshanPlan = NavigationSkill.buildNavigationPlan("میدان آزادی", NavigatorApp.NESHAN, false, installed)
+        assertEquals("org.rajman.neshan.traffic.tehran.navigator", neshanPlan.targetPackage)
+        assertTrue(neshanPlan.uriString.startsWith("geo:0,0?q="))
+
+        val baladPlan = NavigationSkill.buildNavigationPlan("برج میلاد", NavigatorApp.BALAD, false, installed)
+        assertEquals("com.baladmaps", baladPlan.targetPackage)
+        assertTrue(baladPlan.uriString.startsWith("geo:0,0?q="))
+
+        val wazePlan = NavigationSkill.buildNavigationPlan("ونک", NavigatorApp.WAZE, false, installed)
+        assertEquals("waze://?q=%D9%88%D9%86%DA%A9&navigate=yes", wazePlan.uriString)
+        assertEquals("com.waze", wazePlan.targetPackage)
+
+        val mapsPlan = NavigationSkill.buildNavigationPlan("Tehran", NavigatorApp.GOOGLE_MAPS, false, installed)
+        assertEquals("google.navigation:q=Tehran", mapsPlan.uriString)
+    }
+
+    @Test
+    fun `messenger deep-links use tg and whatsapp URIs when found and ACTION_SEND when missing`() {
+        val tgFound = MessengerSkill.buildMessengerPlan(
+            appKey = "telegram",
+            installedPackage = "org.telegram.messenger",
+            contactName = "علی",
+            rawPhone = "09123456789",
+            body = "سلام",
+        )
+        assertEquals(Intent.ACTION_VIEW, tgFound.action)
+        assertTrue(tgFound.usedDirectDeepLink)
+        assertTrue(tgFound.uriString?.startsWith("tg://resolve?phone=989123456789&text=") == true)
+
+        val waFound = MessengerSkill.buildMessengerPlan(
+            appKey = "whatsapp",
+            installedPackage = "com.whatsapp",
+            contactName = "علی",
+            rawPhone = "+989351112233",
+            body = "رسیدم",
+        )
+        assertEquals(Intent.ACTION_VIEW, waFound.action)
+        assertTrue(waFound.uriString?.startsWith("whatsapp://send?phone=989351112233&text=") == true)
+
+        val tgMissing = MessengerSkill.buildMessengerPlan(
+            appKey = "telegram",
+            installedPackage = "org.telegram.messenger",
+            contactName = "کیان",
+            rawPhone = null,
+            body = "سلام",
+        )
+        assertEquals(Intent.ACTION_SEND, tgMissing.action)
+        assertFalse(tgMissing.contactFound)
+        assertTrue(tgMissing.replyFa.contains("کیان"))
+        assertTrue(tgMissing.replyFa.contains("تلگرام"))
+    }
+
+    @Test
+    fun `fuzzy ASR slips repair cleanly without breaking الان`() {
+        val balad = NavaIntentParser.parse("پلد").intent as UtteranceIntent.LaunchApp
+        assertEquals("بلد", balad.query)
+
+        val spotify = NavaIntentParser.parse("اسپوتی فای").intent as UtteranceIntent.LaunchApp
+        assertEquals("اسپاتیفای", spotify.query)
+
+        val alarm = NavaIntentParser.parse("آلان ساعت ۸ بذار").intent as UtteranceIntent.SetAlarm
+        assertEquals(8, alarm.hour)
+
+        val timeNow = NavaIntentParser.parse("الان ساعت چنده").intent
+        assertTrue("Expected TimeAndDate for الان ساعت چنده, got $timeNow", timeNow is UtteranceIntent.TimeAndDate)
+
+        val call = NavaIntentParser.parse("ضنگ بزن به علی").intent as UtteranceIntent.CallContact
+        assertEquals("علی", call.query)
+
+        val neshan = NavaIntentParser.parse("با نشانم برو میدان آزادی").intent as UtteranceIntent.Navigate
+        assertEquals(NavigatorApp.NESHAN, neshan.preferredApp)
+
+        val sms = NavaIntentParser.parse("پیامامو بخون").intent
+        assertTrue(sms is UtteranceIntent.ReadUnreadSms)
     }
 
     @Test
@@ -98,13 +187,52 @@ class NavaIntentParserAndSkillRoutingTest {
     }
 
     @Test
-    fun `verb-less app launch resolves known Persian app names`() {
+    fun `verb-less app launch resolves aliases and arbitrary installed apps`() {
         val app = NavaIntentParser.parse("اسپاتیفای").intent as UtteranceIntent.LaunchApp
         assertEquals("اسپاتیفای", app.query)
+
+        val arbitrary = AppMatcher.findBestAmongLabels(
+            entries = listOf("com.blubank.app" to "Blubank", "ir.mofid.app" to "Mofid"),
+            rawQuery = "بلوبانک",
+            minScore = 0.80,
+        )
+        assertNotNull(arbitrary)
+        assertEquals("com.blubank.app", arbitrary?.packageName)
     }
 
     @Test
-    fun `skill registry dispatches all 10 categories and honors disambiguation follow-up`() = runTest {
+    fun `restored headless skills parse calendar, tasks, focus, sos and bank otp`() {
+        val ev = NavaIntentParser.parse("فردا ساعت ۴ جلسه با متین بذار").intent as UtteranceIntent.AddCalendarEvent
+        assertEquals(1, ev.dayOffset)
+        assertEquals(16, ev.hour)
+        assertTrue(ev.title.contains("جلسه با متین"))
+
+        val sched = NavaIntentParser.parse("برنامه امروزم چیه؟").intent as UtteranceIntent.ShowSchedule
+        assertEquals(0, sched.dayOffset)
+
+        val addTask = NavaIntentParser.parse("خرید نون رو به کارهام اضافه کن").intent as UtteranceIntent.AddTask
+        assertEquals("خرید نون", addTask.title)
+
+        val doneTask = NavaIntentParser.parse("تیک خرید نون رو بزن").intent as UtteranceIntent.CompleteTask
+        assertEquals("خرید نون", doneTask.titleQuery)
+
+        val focus = NavaIntentParser.parse("۲۵ دقیقه تمرکز بذار").intent as UtteranceIntent.StartFocusTimer
+        assertEquals(25, focus.durationMinutes)
+
+        val pomodoro = NavaIntentParser.parse("تایمر پومودورو شروع کن").intent as UtteranceIntent.StartFocusTimer
+        assertEquals(25, pomodoro.durationMinutes)
+
+        assertTrue(NavaIntentParser.parse("حالت اضطراری").intent is UtteranceIntent.TriggerSos)
+        assertTrue(NavaIntentParser.parse("کد تایید آخر رو بخون و کپی کن").intent is UtteranceIntent.ReadLatestOtp)
+        assertTrue(NavaIntentParser.parse("آخرین پیامک بانکیم چیه؟").intent is UtteranceIntent.ReadLatestBankSms)
+
+        assertEquals("482910", BankOtpSkill.extractOtpCode("کد تایید ورود شما: ۴۸۲۹۱۰"))
+        assertTrue(BankOtpSkill.isIranianBankSms("MELLAT", "برداشت مبلغ ۵۰۰,۰۰۰ ریال از حساب"))
+        assertFalse(BankOtpSkill.isIranianBankSms("MELLAT", "رمز پویا: ۱۲۳۴۵۶"))
+    }
+
+    @Test
+    fun `skill registry dispatches all 14 categories and honors disambiguation follow-up`() = runTest {
         fun stub(skillId: String, prio: Int, matcher: (UtteranceIntent) -> Boolean) = object : NavaSkill {
             override val id = skillId
             override val category = SkillCategory.UTILITIES
@@ -117,6 +245,13 @@ class NavaIntentParserAndSkillRoutingTest {
 
         val registry = SkillRegistry(
             setOf(
+                stub("sos", 99) { it is UtteranceIntent.TriggerSos },
+                stub("bank_otp", 93) { it is UtteranceIntent.ReadLatestOtp || it is UtteranceIntent.ReadLatestBankSms },
+                stub("focus_timer", 92) { it is UtteranceIntent.StartFocusTimer },
+                stub("calendar_task", 91) {
+                    it is UtteranceIntent.AddCalendarEvent || it is UtteranceIntent.ShowSchedule ||
+                        it is UtteranceIntent.AddTask || it is UtteranceIntent.CompleteTask
+                },
                 stub("alarm_timer", 90) { it is UtteranceIntent.SetAlarm || it is UtteranceIntent.SetTimer },
                 stub("messenger", 89) { it is UtteranceIntent.SendMessengerMessage },
                 stub("call", 88) { it is UtteranceIntent.CallContact },
@@ -131,6 +266,10 @@ class NavaIntentParserAndSkillRoutingTest {
         )
 
         val ctx = DialogContext()
+        assertEquals("sos", (registry.dispatch("حالت اضطراری", ctx) as SkillResult.SpokenReply).replyText)
+        assertEquals("bank_otp", (registry.dispatch("کد تایید آخر رو بخون و کپی کن", ctx) as SkillResult.SpokenReply).replyText)
+        assertEquals("focus_timer", (registry.dispatch("۲۵ دقیقه تمرکز بذار", ctx) as SkillResult.SpokenReply).replyText)
+        assertEquals("calendar_task", (registry.dispatch("فردا ساعت ۴ جلسه با متین بذار", ctx) as SkillResult.SpokenReply).replyText)
         assertEquals("alarm_timer", (registry.dispatch("بیست دقیقه دیگه بیدارم کن", ctx) as SkillResult.SpokenReply).replyText)
         assertEquals("messenger", (registry.dispatch("تو بله به رضا پیام بده سلام", ctx) as SkillResult.SpokenReply).replyText)
         assertEquals("call", (registry.dispatch("میخوام به علی زنگ بزنم", ctx) as SkillResult.SpokenReply).replyText)
@@ -142,18 +281,31 @@ class NavaIntentParserAndSkillRoutingTest {
         assertEquals("app_launch", (registry.dispatch("اسپاتیفای", ctx) as SkillResult.SpokenReply).replyText)
         assertEquals("accessibility_macro", (registry.dispatch("اسکرین شات", ctx) as SkillResult.SpokenReply).replyText)
 
-        // Contact disambiguation follow-up routes directly back to the owning skill!
+        // Contact disambiguation follow-up routes ordinal, carrier, and last-4-digit replies cleanly!
         val followCtx = DialogContext(
             pending = PendingClarification(
                 kind = ClarificationKind.CONTACT_DISAMBIGUATION,
-                prompt = "کدوم علی؟",
+                prompt = "کدوم خط متین؟",
                 originalSkillId = "call",
                 options = listOf(
-                    ClarificationOption("علی احمدی", "09120000001", "09120000001"),
-                    ClarificationOption("علی رضایی", "09120000002", "09120000002"),
+                    ClarificationOption("متین (همراه اول)", "09120002822", "09120002822", carrierHint = "همراه اول", lastFourHint = "2822"),
+                    ClarificationOption("متین (ایرانسل)", "09350001328", "09350001328", carrierHint = "ایرانسل", lastFourHint = "1328"),
                 ),
             ),
         )
         assertEquals("call", (registry.dispatch("اولی", followCtx) as SkillResult.SpokenReply).replyText)
+        assertEquals("call", (registry.dispatch("ایرانسل", followCtx) as SkillResult.SpokenReply).replyText)
+        assertEquals("call", (registry.dispatch("۲۸۲۲", followCtx) as SkillResult.SpokenReply).replyText)
+
+        // SOS confirmation routes "تایید" directly back to sos skill
+        val sosConfirmCtx = DialogContext(
+            pending = PendingClarification(
+                kind = ClarificationKind.CONFIRM_ACTION,
+                prompt = "مطمئنی؟",
+                originalSkillId = "sos",
+                options = listOf(ClarificationOption("تایید"), ClarificationOption("لغو")),
+            ),
+        )
+        assertEquals("sos", (registry.dispatch("تایید", sosConfirmCtx) as SkillResult.SpokenReply).replyText)
     }
 }

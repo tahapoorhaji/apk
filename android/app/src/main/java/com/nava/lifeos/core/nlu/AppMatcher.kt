@@ -18,6 +18,49 @@ object AppMatcher {
         val score: Double,
     )
 
+    private data class CachedAppEntry(
+        val packageName: String,
+        val label: String,
+        val normLabel: String,
+        val lowerPkg: String,
+    )
+
+    @Volatile private var cachedApps: List<CachedAppEntry> = emptyList()
+    @Volatile private var cacheAtMs: Long = 0L
+    private const val CACHE_TTL_MS = 60_000L
+
+    fun invalidateCache() {
+        cachedApps = emptyList()
+        cacheAtMs = 0L
+    }
+
+    private fun getInstalledLaunchableApps(context: Context): List<CachedAppEntry> {
+        val now = System.currentTimeMillis()
+        val snap = cachedApps
+        if (snap.isNotEmpty() && now - cacheAtMs < CACHE_TTL_MS) return snap
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+        val built = ArrayList<CachedAppEntry>(apps.size)
+        val seen = HashSet<String>()
+        for (info in apps) {
+            val ai = info.activityInfo ?: continue
+            if (!seen.add(ai.packageName)) continue
+            val rawLabel = info.loadLabel(pm).toString()
+            built.add(
+                CachedAppEntry(
+                    packageName = ai.packageName,
+                    label = rawLabel,
+                    normLabel = PersianNormalizer.normalizeBasic(rawLabel),
+                    lowerPkg = ai.packageName.lowercase(Locale.ROOT),
+                ),
+            )
+        }
+        cachedApps = built
+        cacheAtMs = now
+        return built
+    }
+
     val APP_ALIASES: Map<String, List<String>> = linkedMapOf(
         "تلگرام" to listOf("telegram", "org.telegram.messenger"),
         "واتساپ" to listOf("whatsapp", "com.whatsapp"),
@@ -62,13 +105,27 @@ object AppMatcher {
         return APP_ALIASES.keys.firstOrNull { PersianNormalizer.normalizeBasic(it) == norm }
     }
 
-    fun findBestInstalledApp(context: Context, rawQuery: String): AppCandidate? {
+    fun findBestInstalledApp(context: Context, rawQuery: String, minScore: Double = 0.52): AppCandidate? {
         val normQuery = PersianNormalizer.normalizeBasic(rawQuery)
         if (normQuery.isEmpty()) return null
+        val apps = getInstalledLaunchableApps(context)
+        return findBestAmongLabels(
+            entries = apps.map { it.packageName to it.label },
+            rawQuery = rawQuery,
+            minScore = minScore,
+        )
+    }
 
-        val pm = context.packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(mainIntent, 0)
+    /**
+     * Pure-JVM testable matcher against ANY list of (packageName, label) installed apps.
+     */
+    fun findBestAmongLabels(
+        entries: List<Pair<String, String>>,
+        rawQuery: String,
+        minScore: Double = 0.52,
+    ): AppCandidate? {
+        val normQuery = PersianNormalizer.normalizeBasic(rawQuery)
+        if (normQuery.isEmpty()) return null
 
         val searchTerms = buildList {
             add(normQuery)
@@ -83,25 +140,24 @@ object AppMatcher {
         }.distinct()
 
         var best: AppCandidate? = null
-        for (info in apps) {
-            val ai = info.activityInfo ?: continue
-            val rawLabel = info.loadLabel(pm).toString()
+        for ((packageName, rawLabel) in entries) {
             val normLabel = PersianNormalizer.normalizeBasic(rawLabel)
-            val pkg = ai.packageName.lowercase(Locale.ROOT)
+            val pkg = packageName.lowercase(Locale.ROOT)
+            val pkgShort = pkg.substringAfterLast('.')
             for (term in searchTerms) {
                 var score = scoreBilingualMatch(term, normLabel)
-                if (term.length >= 3 && pkg.contains(term)) {
-                    score = max(score, 0.92)
+                if (term.length >= 3 && (pkg.contains(term) || scoreBilingualMatch(term, pkgShort) >= 0.85)) {
+                    score = max(score, 0.90)
                 }
-                if (pkg == term) {
+                if (pkg == term || normLabel == term) {
                     score = 1.0
                 }
                 if (best == null || score > best.score) {
-                    best = AppCandidate(ai.packageName, rawLabel, score)
+                    best = AppCandidate(packageName, rawLabel, score)
                 }
             }
         }
-        return best?.takeIf { it.score >= 0.52 }
+        return best?.takeIf { it.score >= minScore }
     }
 
     fun scoreBilingualMatch(query: String, target: String): Double {

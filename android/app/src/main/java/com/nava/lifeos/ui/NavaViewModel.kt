@@ -12,6 +12,8 @@ import androidx.lifecycle.viewModelScope
 import com.nava.lifeos.core.designsystem.AppLanguage
 import com.nava.lifeos.core.designsystem.OrbState
 import com.nava.lifeos.core.designsystem.ThemeMode
+import com.nava.lifeos.core.nlu.ParsedUtterance
+import com.nava.lifeos.core.nlu.UtteranceIntent
 import com.nava.lifeos.core.skills.ClarificationOption
 import com.nava.lifeos.core.skills.DialogContext
 import com.nava.lifeos.core.skills.PendingClarification
@@ -30,6 +32,8 @@ import com.nava.lifeos.voice.ModelKind
 import com.nava.lifeos.voice.NavaVoiceManager
 import com.nava.lifeos.voice.VoiceCatalog
 import com.nava.lifeos.voice.VoiceUiState
+import com.nova.lifeos.R
+import com.nova.lifeos.mcp.CapabilityDiscovery
 import com.nova.lifeos.voice.SherpaTtsModelManager
 import com.nova.lifeos.voice.VoskModelManager
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -78,6 +82,10 @@ class NavaViewModel @Inject constructor(
 
     init {
         refreshModels()
+        // Warm live CapabilityDiscovery snapshot so Navigation/Messenger/Apps always know what's installed
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { CapabilityDiscovery.discover(getApplication(), false) }
+        }
         viewModelScope.launch {
             voiceManager.finalTranscripts.collect { spoken ->
                 processUserUtterance(spoken, speakReply = true)
@@ -106,8 +114,26 @@ class NavaViewModel @Inject constructor(
         } else if (state == OrbState.SPEAKING) {
             voiceManager.stopSpeaking()
         } else {
-            voiceManager.setLocaleTag(isPersianActive())
+            val isFa = isPersianActive()
+            if (!voiceState.value.offlineSttReady) {
+                Toast.makeText(
+                    getApplication(),
+                    getApplication<Application>().getString(R.string.onboarding_mic_toast),
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+            voiceManager.setLocaleTag(isFa)
             voiceManager.startListening(settings.value.sttEngine)
+        }
+    }
+
+    fun downloadRecommendedModels() {
+        val app = getApplication<Application>()
+        if (!voiceState.value.offlineSttReady) {
+            ModelDownloadWorker.enqueue(app, VoskModelManager.MODEL_FA_042)
+        }
+        if (!voiceState.value.offlineTtsReady) {
+            ModelDownloadWorker.enqueue(app, SherpaTtsModelManager.VOICE_AMIR)
         }
     }
 
@@ -121,95 +147,104 @@ class NavaViewModel @Inject constructor(
             chatDao.insert(ChatMessageEntity(isUser = true, text = text))
             voiceManager.setOrbState(OrbState.THINKING)
 
-            val ctx = DialogContext(
-                isPersian = isFa,
-                callMode = s.callMode,
-                preferredNavigator = s.preferredNavigator,
-                pending = _pendingClarification.value,
-                disabledSkillIds = s.disabledSkillIds,
-            )
-
+            val ctx = buildDialogContext(s, isFa)
             val result = skillRegistry.dispatch(text, ctx)
-            when (result) {
-                is SkillResult.SpokenReply -> {
-                    _pendingClarification.value = null
-                    chatDao.insert(
-                        ChatMessageEntity(
-                            isUser = false,
-                            text = result.replyText,
-                            cardType = result.card?.type,
-                            cardTitle = result.card?.title,
-                            cardSubtitle = result.card?.subtitle,
-                            cardPayload = result.card?.payload,
-                        ),
-                    )
-                    if (speakReply) {
-                        voiceManager.speak(
-                            result.replyText,
-                            relistenAfter = result.relistenAfter && s.autoRelistenOnQuestion,
-                        )
-                    } else {
-                        voiceManager.setOrbState(OrbState.IDLE)
-                    }
-                }
-                is SkillResult.NeedClarification -> {
-                    _pendingClarification.value = result.clarification
-                    chatDao.insert(
-                        ChatMessageEntity(
-                            isUser = false,
-                            text = result.prompt,
-                            cardType = "clarification",
-                            cardTitle = if (isFa) "انتخاب کنید" else "Choose an option",
-                            cardSubtitle = result.clarification.options.joinToString(" • ") { it.label },
-                        ),
-                    )
-                    voiceManager.setOrbState(OrbState.CONFIRM)
-                    if (speakReply) {
-                        voiceManager.speak(result.prompt, relistenAfter = s.autoRelistenOnQuestion)
-                    }
-                }
-                is SkillResult.NotHandled -> {
-                    voiceManager.setOrbState(OrbState.IDLE)
-                }
-            }
+            handleSkillResult(result, s, isFa, speakReply)
         }
     }
 
     fun selectClarificationOption(option: ClarificationOption, index: Int) {
         val pending = _pendingClarification.value ?: return
         val s = settings.value
-        val ctx = DialogContext(
-            isPersian = isPersianActive(s),
-            callMode = s.callMode,
-            preferredNavigator = s.preferredNavigator,
-            pending = pending,
-            disabledSkillIds = s.disabledSkillIds,
-        )
+        val isFa = isPersianActive(s)
+        val ctx = buildDialogContext(s, isFa, overridePending = pending)
         viewModelScope.launch {
             val res = skillRegistry.dispatchParsed(
-                com.nava.lifeos.core.nlu.ParsedUtterance(
+                ParsedUtterance(
                     raw = option.label,
-                    prepared = option.label,
-                    intent = com.nava.lifeos.core.nlu.UtteranceIntent.FollowUpChoice(index, option.label),
+                    prepared = option.lastFourHint.ifBlank { option.label },
+                    intent = UtteranceIntent.FollowUpChoice(
+                        index = if (option.lastFourHint.isNotBlank() && pending.options.any { it.subOptions.isNotEmpty() }) null else index,
+                        text = option.lastFourHint.ifBlank { option.label },
+                    ),
                     confidence = 100,
                 ),
                 ctx,
             )
             _pendingClarification.value = null
-            if (res is SkillResult.SpokenReply) {
+            handleSkillResult(res, s, isFa, speakReply = true)
+        }
+    }
+
+    private suspend fun handleSkillResult(
+        result: SkillResult,
+        s: NavaSettings,
+        isFa: Boolean,
+        speakReply: Boolean,
+    ) {
+        when (result) {
+            is SkillResult.SpokenReply -> {
+                _pendingClarification.value = null
                 chatDao.insert(
                     ChatMessageEntity(
                         isUser = false,
-                        text = res.replyText,
-                        cardType = res.card?.type,
-                        cardTitle = res.card?.title,
-                        cardSubtitle = res.card?.subtitle,
+                        text = result.replyText,
+                        cardType = result.card?.type,
+                        cardTitle = result.card?.title,
+                        cardSubtitle = result.card?.subtitle,
+                        cardPayload = result.card?.payload,
                     ),
                 )
-                voiceManager.speak(res.replyText, relistenAfter = false)
+                if (speakReply) {
+                    voiceManager.speak(
+                        text = result.replyText,
+                        relistenAfter = result.relistenAfter && s.autoRelistenOnQuestion,
+                        spokenOverride = result.spokenText,
+                    )
+                } else {
+                    voiceManager.setOrbState(OrbState.IDLE)
+                }
+            }
+            is SkillResult.NeedClarification -> {
+                _pendingClarification.value = result.clarification
+                chatDao.insert(
+                    ChatMessageEntity(
+                        isUser = false,
+                        text = result.prompt,
+                        cardType = result.card?.type ?: "clarification",
+                        cardTitle = result.card?.title ?: if (isFa) "انتخاب کنید" else "Choose an option",
+                        cardSubtitle = result.card?.subtitle ?: result.clarification.options.joinToString(" • ") { it.label },
+                    ),
+                )
+                voiceManager.setOrbState(OrbState.CONFIRM)
+                if (speakReply) {
+                    voiceManager.speak(
+                        text = result.prompt,
+                        relistenAfter = s.autoRelistenOnQuestion,
+                        spokenOverride = result.spokenText,
+                    )
+                }
+            }
+            is SkillResult.NotHandled -> {
+                voiceManager.setOrbState(OrbState.IDLE)
             }
         }
     }
+
+    private fun buildDialogContext(
+        s: NavaSettings,
+        isFa: Boolean,
+        overridePending: PendingClarification? = _pendingClarification.value,
+    ): DialogContext = DialogContext(
+        isPersian = isFa,
+        callMode = s.callMode,
+        preferredNavigator = s.preferredNavigator,
+        pending = overridePending,
+        disabledSkillIds = s.disabledSkillIds,
+        emergencyContactName = s.emergencyContactName,
+        emergencyContactNumber = s.emergencyContactNumber,
+        sosIncludeGps = s.sosIncludeGps,
+    )
 
     fun dismissClarification() {
         _pendingClarification.value = null
@@ -304,7 +339,7 @@ class NavaViewModel @Inject constructor(
                 refreshModels()
             }
             val sample = if (isPersianActive()) {
-                "سلام! من نوا هستم، دستیار صوتی فارسی و آفلاین تو."
+                "سلام! من نوا هستم، دستیار صوتی فارسی و کاملاً آفلاین تو."
             } else {
                 "Hello! I am Nava, your offline Persian voice assistant."
             }
@@ -339,5 +374,20 @@ class NavaViewModel @Inject constructor(
 
     fun setAutoRelisten(enabled: Boolean) {
         viewModelScope.launch { preferences.setAutoRelisten(enabled) }
+    }
+
+    fun setEmergencyContact(name: String, number: String) {
+        viewModelScope.launch {
+            preferences.setEmergencyContact(name, number)
+            Toast.makeText(
+                getApplication(),
+                if (isPersianActive()) "مخاطب اضطراری ذخیره شد" else "Emergency contact saved",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    fun setSosIncludeGps(enabled: Boolean) {
+        viewModelScope.launch { preferences.setSosIncludeGps(enabled) }
     }
 }

@@ -19,8 +19,44 @@ class SkillRegistry @Inject constructor(
     fun allSkills(): List<NavaSkill> = orderedSkills
 
     suspend fun dispatch(rawText: String, context: DialogContext): SkillResult {
+        val pending = context.pending
         val parsed = NavaIntentParser.parse(rawText)
+        if (pending != null && System.currentTimeMillis() < pending.expiresAtMs &&
+            parsed.intent !is UtteranceIntent.FollowUpChoice &&
+            looksLikePendingReply(parsed.prepared, pending)
+        ) {
+            val follow = ParsedUtterance(
+                raw = rawText.trim(),
+                prepared = parsed.prepared,
+                intent = UtteranceIntent.FollowUpChoice(index = null, text = parsed.prepared),
+                confidence = 92,
+            )
+            return dispatchParsed(follow, context)
+        }
         return dispatchParsed(parsed, context)
+    }
+
+    private fun looksLikePendingReply(prepared: String, pending: PendingClarification): Boolean {
+        val words = prepared.split(' ').filter { it.isNotBlank() }
+        if (words.isEmpty() || words.size > 4) return false
+        if (pending.kind == ClarificationKind.CONFIRM_ACTION) {
+            return Regex("^(?:تایید|تائید|بله|اره|آره|باشه|انجام بده|بفرست|بزن|yes|confirm|ok|لغو|نه|نخیر|کنسل|بیخیال|cancel|no)$")
+                .matches(prepared)
+        }
+        val digits = prepared.filter { it in '0'..'9' }
+        if (digits.length >= 4 && pending.options.any { o ->
+                o.lastFourHint == digits.takeLast(4) || o.subOptions.any { it.lastFourHint == digits.takeLast(4) }
+            }
+        ) {
+            return true
+        }
+        if (Regex("ایرانسل|همراه|شاتل|رایتل|اپتل|آپتل|ثابت|منزل|کار|irancell|hamrah|shatel|rightel|landline").containsMatchIn(prepared)) {
+            return true
+        }
+        return pending.options.any { opt ->
+            val nLabel = opt.label.lowercase()
+            prepared.length >= 2 && (nLabel.contains(prepared) || prepared.contains(nLabel.substringBefore(' ')))
+        }
     }
 
     suspend fun dispatchParsed(parsed: ParsedUtterance, context: DialogContext): SkillResult {

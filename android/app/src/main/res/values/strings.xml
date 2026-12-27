@@ -28,6 +28,21 @@
     <string name="action_optional">Optional</string>
     <string name="action_try">Try</string>
     <string name="action_close">Close</string>
+    <string name="action_save">Save</string>
+    <string name="action_clear_chat">Clear chat</string>
+
+    <!-- Onboarding & Missing Models -->
+    <string name="onboarding_missing_title">Offline voice brain required</string>
+    <string name="onboarding_auto_download">Download recommended</string>
+    <string name="onboarding_choose_other">More models</string>
+    <string name="onboarding_mic_toast">No offline speech model installed yet — using system speech or tap Download above.</string>
+
+    <!-- SOS Emergency -->
+    <string name="settings_sos_section">Emergency SOS Contact</string>
+    <string name="sos_contact_name">Contact name</string>
+    <string name="sos_contact_phone">Phone number</string>
+    <string name="sos_include_gps">Include GPS location link if permitted</string>
+    <string name="perm_location">Location (Optional for SOS)</string>
 
     <!-- Hub -->
     <string name="hub_status_offline_ready">Offline ready</string>

@@ -9,7 +9,6 @@ import com.nava.lifeos.core.nlu.ParsedUtterance
 import com.nava.lifeos.core.nlu.UtteranceIntent
 import com.nava.lifeos.core.skills.ActionCardData
 import com.nava.lifeos.core.skills.ClarificationKind
-import com.nava.lifeos.core.skills.ClarificationOption
 import com.nava.lifeos.core.skills.DialogContext
 import com.nava.lifeos.core.skills.NavaSkill
 import com.nava.lifeos.core.skills.PendingClarification
@@ -22,7 +21,8 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
- * SMS reading (unread aloud with contact name + sender filter) and safe sending (smsto: or direct after confirm).
+ * SMS reading (unread aloud with contact name + sender filter) and safe sending
+ * with grouped CONTACT_ID disambiguation and carrier/last-4-digit selection.
  */
 class SmsSkill @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -40,8 +40,11 @@ class SmsSkill @Inject constructor(
     override suspend fun execute(parsed: ParsedUtterance, context: DialogContext): SkillResult {
         val isFa = context.isPersian
         if (parsed.intent is UtteranceIntent.FollowUpChoice && context.pending != null) {
-            val chosen = parsed.intent.index?.let { context.pending.options.getOrNull(it) }
-                ?: context.pending.options.firstOrNull { it.label.contains(parsed.intent.text, ignoreCase = true) }
+            val chosen = ContactMatcher.matchFollowUpChoice(
+                options = context.pending.options,
+                index = parsed.intent.index,
+                rawReply = parsed.intent.text,
+            )
             if (chosen != null) {
                 return sendSmsInternal(chosen.label, chosen.payload, context.pending.actionPayload, isFa)
             }
@@ -58,6 +61,7 @@ class SmsSkill @Inject constructor(
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
             return@withContext SkillResult.SpokenReply(
                 replyText = if (isFa) "برای خواندن پیامک‌ها نیاز به دسترسی پیامک دارم." else "Grant SMS permission to read unread messages.",
+                card = ActionCardData("permission", if (isFa) "مجوز پیامک لازم است" else "SMS permission needed", ""),
             )
         }
         val list = SmsRepository.getUnreadSms(context, 4)
@@ -71,7 +75,7 @@ class SmsSkill @Inject constructor(
             val body = msg.body.replace(Regex("\\s+"), " ").take(90)
             if (isFa) "از $from: $body" else "From $from: $body"
         }
-        val reply = if (isFa) "${list.size} پیامک خوانده‌نشده: $summary" else "${list.size} unread SMS: $summary"
+        val reply = if (isFa) "${list.size} پیامک خوانده‌نشده داری. $summary" else "${list.size} unread SMS: $summary"
         SkillResult.SpokenReply(
             replyText = reply,
             card = ActionCardData("sms_read", if (isFa) "پیامک‌های خوانده‌نشده" else "Unread SMS", summary),
@@ -82,6 +86,7 @@ class SmsSkill @Inject constructor(
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
             return@withContext SkillResult.SpokenReply(
                 replyText = if (isFa) "برای خواندن پیامک‌ها نیاز به دسترسی پیامک دارم." else "Grant SMS permission first.",
+                card = ActionCardData("permission", if (isFa) "مجوز پیامک لازم است" else "SMS permission needed", ""),
             )
         }
         val list = SmsRepository.getMessagesFromContact(context, sender, 3)
@@ -92,7 +97,7 @@ class SmsSkill @Inject constructor(
         }
         val summary = list.joinToString(if (isFa) "؛ " else "; ") { it.body.replace(Regex("\\s+"), " ").take(100) }
         SkillResult.SpokenReply(
-            replyText = if (isFa) "آخرین پیامک‌های $sender: $summary" else "Latest SMS from $sender: $summary",
+            replyText = if (isFa) "آخرین پیامک‌های $sender این‌ها هستن: $summary" else "Latest SMS from $sender: $summary",
             card = ActionCardData("sms_read", sender, summary),
         )
     }
@@ -104,33 +109,35 @@ class SmsSkill @Inject constructor(
                 relistenAfter = true,
             )
         }
-        val candidates = ContactMatcher.findCandidates(context, recipient, limit = 4)
-        if (candidates.isEmpty()) {
+        val people = ContactMatcher.findPeople(context, recipient, limit = 6)
+        if (people.isEmpty()) {
             return SkillResult.SpokenReply(
                 replyText = if (isFa) "مخاطبی به اسم $recipient پیدا نشد." else "Couldn't find contact $recipient.",
             )
         }
-        val best = candidates.first()
-        val close = candidates.filter { best.score - it.score <= 0.14 }
-        if (close.size >= 2) {
-            val opts = close.map { ClarificationOption(it.displayName, it.phoneNumber, it.phoneNumber) }
-            val prompt = if (isFa) {
-                "چند مخاطب نزدیک هست: ${opts.joinToString(" یا ") { it.label }}. پیامک برای کدومشون؟"
-            } else {
-                "Multiple matches: ${opts.joinToString(" or ") { it.label }}. Which one?"
-            }
+        val best = people.first()
+        val close = people.filter { best.score - it.score <= 0.14 }
+        if (close.size >= 2 || best.numbers.size >= 2) {
+            val dis = ContactMatcher.buildDisambiguation(
+                closePeople = close,
+                actionPhraseFa = "پیامک بفرستم",
+                actionPhraseEn = "text",
+                isFa = isFa,
+            )
             return SkillResult.NeedClarification(
-                prompt = prompt,
+                prompt = dis.displayPrompt,
+                spokenText = dis.spokenPrompt,
                 clarification = PendingClarification(
                     kind = ClarificationKind.CONTACT_DISAMBIGUATION,
-                    prompt = prompt,
+                    prompt = dis.displayPrompt,
                     originalSkillId = id,
-                    options = opts,
+                    options = dis.options,
                     actionPayload = body,
                 ),
+                card = ActionCardData("disambiguate", dis.cardTitle, dis.cardSubtitle),
             )
         }
-        return sendSmsInternal(best.displayName, best.phoneNumber, body, isFa)
+        return sendSmsInternal(best.displayName, best.numbers.first().normalizedNumber, body, isFa)
     }
 
     private fun sendSmsInternal(name: String, number: String, body: String, isFa: Boolean): SkillResult {

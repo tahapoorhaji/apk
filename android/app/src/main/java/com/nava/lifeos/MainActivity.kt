@@ -76,6 +76,7 @@ class MainActivity : AppCompatActivity() {
                                 voiceState = voiceState,
                                 messages = messages,
                                 pendingClarification = pending,
+                                downloads = downloads,
                                 onToggleMic = {
                                     val granted = ContextCompat.checkSelfPermission(
                                         this@MainActivity,
@@ -86,6 +87,7 @@ class MainActivity : AppCompatActivity() {
                                 },
                                 onSendText = { vm.processUserUtterance(it, speakReply = true) },
                                 onSelectOption = { opt, idx -> vm.selectClarificationOption(opt, idx) },
+                                onAutoDownloadRecommended = { vm.downloadRecommendedModels() },
                                 onReplay = { vm.replayMessage(it) },
                                 onCopy = { vm.copyText(it) },
                                 onClearChat = { vm.clearChat() },
@@ -120,6 +122,8 @@ class MainActivity : AppCompatActivity() {
                                 onSetNavigator = { vm.setNavigator(it) },
                                 onSetCallMode = { vm.setCallMode(it) },
                                 onSetAutoRelisten = { vm.setAutoRelisten(it) },
+                                onSaveEmergencyContact = { n, p -> vm.setEmergencyContact(n, p) },
+                                onSetSosIncludeGps = { vm.setSosIncludeGps(it) },
                             )
                         }
                     }

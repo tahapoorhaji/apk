@@ -67,6 +67,7 @@ public final class CapabilityDiscovery {
 
     static {
         KNOWN_MESSENGERS.put("org.telegram.messenger", "telegram");
+        KNOWN_MESSENGERS.put("org.telegram.messenger.web", "telegram");
         KNOWN_MESSENGERS.put("org.telegram.plus", "telegram");
         KNOWN_MESSENGERS.put("org.thunderdog.challegram", "telegram");
         KNOWN_MESSENGERS.put("com.whatsapp", "whatsapp");
@@ -81,8 +82,10 @@ public final class CapabilityDiscovery {
         KNOWN_MESSENGERS.put("com.gapafzar.messenger", "gap");
         KNOWN_MESSENGERS.put("net.igap", "igap");
 
+        KNOWN_NAVIGATORS.put("org.rajman.neshan.traffic.tehran.navigator", "neshan");
         KNOWN_NAVIGATORS.put("org.rajman.neshan.traffic.navigator", "neshan");
         KNOWN_NAVIGATORS.put("ir.balad", "balad");
+        KNOWN_NAVIGATORS.put("com.baladmaps", "balad");
         KNOWN_NAVIGATORS.put("com.google.android.apps.maps", "maps");
         KNOWN_NAVIGATORS.put("com.waze", "waze");
 
@@ -92,6 +95,18 @@ public final class CapabilityDiscovery {
     }
 
     private CapabilityDiscovery() {}
+
+    public static boolean isPackageInstalled(Context context, String pkg) {
+        return pkg != null && getAppVersion(context.getPackageManager(), pkg) != null;
+    }
+
+    public static String findFirstInstalled(Context context, String... candidates) {
+        PackageManager pm = context.getPackageManager();
+        for (String pkg : candidates) {
+            if (pkg != null && getAppVersion(pm, pkg) != null) return pkg;
+        }
+        return null;
+    }
 
     public static void invalidateCache() {
         cachedSnapshot = null;

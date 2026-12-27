@@ -8,6 +8,28 @@ sealed interface UtteranceIntent {
     data class SetTimer(val durationSeconds: Int, val label: String = "نوا") : UtteranceIntent
     data object ShowAlarms : UtteranceIntent
 
+    // Focus / Pomodoro
+    data class StartFocusTimer(val durationMinutes: Int, val label: String = "تمرکز") : UtteranceIntent
+
+    // Calendar & Daily Tasks
+    data class AddCalendarEvent(
+        val title: String,
+        val dayOffset: Int,
+        val hour: Int,
+        val minute: Int,
+        val openSystemCalendar: Boolean = false,
+    ) : UtteranceIntent
+    data class ShowSchedule(val dayOffset: Int) : UtteranceIntent
+    data class AddTask(val title: String) : UtteranceIntent
+    data class CompleteTask(val titleQuery: String) : UtteranceIntent
+
+    // SOS Emergency
+    data object TriggerSos : UtteranceIntent
+
+    // Bank & OTP SMS (permission-gated)
+    data class ReadLatestOtp(val copyToClipboard: Boolean = true) : UtteranceIntent
+    data object ReadLatestBankSms : UtteranceIntent
+
     // Calling
     data class CallContact(val query: String, val directNumber: String? = null) : UtteranceIntent
 
@@ -63,9 +85,10 @@ data class ParsedUtterance(
 
 /**
  * Pure-Kotlin Unicode-safe Persian & English intent parser.
- * Zero ASCII \\b bugs, handles casual AND formal Persian, verb-less app names,
- * relative timers/alarms ("بیست دقیقه دیگه بیدارم کن"), Neshan/Balad/Waze/Maps,
- * music search, SMS reading/filtering, and contact disambiguation replies.
+ * Zero ASCII \\b bugs, handles casual AND formal Persian, fuzzy ASR slips,
+ * verb-less app names, relative timers/alarms, focus timer, calendar & tasks,
+ * SOS, OTP/bank SMS, Neshan/Balad/Waze/Maps, music search, SMS reading/filtering,
+ * and contact/carrier disambiguation replies.
  */
 object NavaIntentParser {
 
@@ -110,7 +133,7 @@ object NavaIntentParser {
         if (Regex("اسمت چیست|اسمت چیه|تو کی هستی|خودتو معرفی کن|who are you").containsMatchIn(text)) {
             return ParsedUtterance(
                 raw, text,
-                UtteranceIntent.ChitChat("من نوا، دستیار صوتی فارسی و ۱۰۰٪ آفلاین تو هستم.", "I'm Nava, your offline Persian voice assistant."),
+                UtteranceIntent.ChitChat("من نوا، دستیار صوتی فارسی و کاملاً آفلاین تو هستم.", "I'm Nava, your offline Persian voice assistant."),
                 96,
             )
         }
@@ -125,12 +148,17 @@ object NavaIntentParser {
             return ParsedUtterance(raw, text, UtteranceIntent.ShowCapabilities, 94)
         }
 
+        // 1b. SOS Emergency (highest safety priority — skill ALWAYS confirms before sending/calling)
+        if (Regex("حالت اضطراری|کمک اضطراری|تماس اضطراری|پیام اضطراری|اس او اس|emergency sos|\\bsos\\b").containsMatchIn(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.TriggerSos, 99)
+        }
+
         // 2. Math & Discounts (e.g., "15 درصد تخفیف روی 4 میلیون")
         PersianMathEvaluator.tryEvaluate(text)?.let {
             return ParsedUtterance(raw, text, UtteranceIntent.Calculate(it), 98)
         }
 
-        // 2b. Explicit Reminders & Notes — checked BEFORE Call/SMS/Timer so "یادم بنداز به علی زنگ بزنم" stays a reminder!
+        // 2b. Explicit Reminders & Notes — checked BEFORE Call/SMS/Timer
         Regex("یاد(?:\\s*ام|\\s*م)?\\s*(?:بنداز|بینداز|بیار)(?:\\s*که)?\\s+(.+)").find(text)?.let { m ->
             val body = m.groupValues[1].trim()
             val delayMin = Regex("(\\d+)\\s*دقیقه").find(text)?.groupValues?.get(1)?.toIntOrNull()
@@ -142,7 +170,16 @@ object NavaIntentParser {
             return ParsedUtterance(raw, text, UtteranceIntent.CreateNote(m.groupValues[1].trim()), 97)
         }
 
-        // 3. SMS Reading (unread + specific contact) — BEFORE generic notifications!
+        // 2c. Bank & OTP SMS (BEFORE generic SMS reading!)
+        if (Regex("کد تایید|کد تاییدی|کد ورود|رمز پویا|رمز یک بار مصرف|otp code|verification code|last otp").containsMatchIn(text)) {
+            val copy = !Regex("بدون کپی|کپی نکن").containsMatchIn(text)
+            return ParsedUtterance(raw, text, UtteranceIntent.ReadLatestOtp(copy), 98)
+        }
+        if (Regex("(?:اخرین|آخرین|جدیدترین)\\s+(?:پیامک|پیام|اس ام اس)\\s+بانکی|پیامک بانکی|پیام بانکی|بانکی من|last bank sms|latest bank message").containsMatchIn(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.ReadLatestBankSms, 98)
+        }
+
+        // 3. SMS Reading (unread + specific contact)
         Regex("(?:پیام های|پیامک های|اس ام اس های|پیام|پیامک|اس ام اس)\\s+(?:از\\s+)?(.+?)\\s+(?:را\\s+)?(?:بخوان|بخون|بخوانید|نشان بده)").find(text)?.let { m ->
             val sender = m.groupValues[1].replace(Regex("^(?:جدید|اخرین|آخرین|خوانده نشده|من)\\s*"), "").trim()
             if (sender.isNotEmpty() && !Regex("^(?:جدید|خوانده نشده|همه|پیام|پیامک|هامو|هام|هایم|امو|اخیر)$").matches(sender)) {
@@ -151,6 +188,60 @@ object NavaIntentParser {
         }
         if (Regex("پیام(?:\\s*هایم|\\s*هامو|\\s*های|\\s*ک)?\\s*(?:را\\s*)?(?:بخوان|بخون|بخوانید)|پیامک\\s*جدید|خوانده نشده|read\\s+(?:my\\s+)?sms|read\\s+messages").containsMatchIn(text)) {
             return ParsedUtterance(raw, text, UtteranceIntent.ReadUnreadSms, 97)
+        }
+
+        // 3b. Focus / Pomodoro Timer (BEFORE generic SetTimer/SetAlarm!)
+        if (Regex("تمرکز|پومودورو|pomodoro|focus\\s*timer|deep\\s*work").containsMatchIn(text)) {
+            val mins = Regex("(\\d+)\\s*(?:دقیقه|min|minutes)?").find(text)?.groupValues?.get(1)?.toIntOrNull()
+                ?.coerceIn(1, 180) ?: 25
+            return ParsedUtterance(raw, text, UtteranceIntent.StartFocusTimer(mins), 98)
+        }
+
+        // 3c. Calendar & Daily Tasks
+        Regex("تیک\\s+(.+?)\\s+(?:را\\s+)?بزن|(.+?)\\s+(?:را\\s+)?(?:تیک بزن|انجام شد|تموم شد|تمام شد)|complete task\\s+(.+)").find(text)?.let { m ->
+            val q = (m.groupValues[1].ifEmpty { m.groupValues[2] }.ifEmpty { m.groupValues[3] }).trim()
+            if (q.isNotEmpty()) {
+                return ParsedUtterance(raw, text, UtteranceIntent.CompleteTask(q), 97)
+            }
+        }
+        Regex("(.+?)\\s+(?:را\\s+)?به\\s+(?:کار هایم|کارهایم|کارها|لیست کارها)\\s+(?:اضافه کن|بزار|بذار|بگذار)|(?:اضافه کن به کارها|کار جدید|add task)[:\\s]*(.+)").find(text)?.let { m ->
+            val title = m.groupValues[1].ifEmpty { m.groupValues[2] }.trim()
+            if (title.isNotEmpty()) {
+                return ParsedUtterance(raw, text, UtteranceIntent.AddTask(title), 97)
+            }
+        }
+        if (Regex("برنامه\\s+(?:امروز|فردا|پس فردا)|کار های\\s+(?:امروز|فردا)|today schedule|my schedule").containsMatchIn(text) &&
+            !Regex("ساعت\\s*\\d").containsMatchIn(text)
+        ) {
+            val dayOffset = when {
+                text.contains("پس فردا") -> 2
+                text.contains("فردا") -> 1
+                else -> 0
+            }
+            return ParsedUtterance(raw, text, UtteranceIntent.ShowSchedule(dayOffset), 96)
+        }
+        if (Regex("(?:فردا|پس فردا|امروز)\\s+ساعت\\s*\\d").containsMatchIn(text) &&
+            !Regex("بیدار|الارم|آلارم|alarm").containsMatchIn(text)
+        ) {
+            val dayOffset = when {
+                text.contains("پس فردا") -> 2
+                text.contains("فردا") -> 1
+                else -> 0
+            }
+            val hm = Regex("ساعت\\s*(\\d{1,2})(?::(\\d{2}))?").find(text)
+            var hour = (hm?.groupValues?.get(1)?.toIntOrNull() ?: 9).coerceIn(0, 23)
+            var minute = (hm?.groupValues?.get(2)?.toIntOrNull() ?: 0).coerceIn(0, 59)
+            if (text.contains("و نیم")) minute = 30
+            else if (text.contains("و ربع")) minute = 15
+            if (Regex("عصر|شب|بعدازظهر|بعد از ظهر|pm").containsMatchIn(text) && hour < 12) hour += 12
+            if (!Regex("صبح|am").containsMatchIn(text) && hour in 1..6) hour += 12 // "ساعت ۴ جلسه" defaults to 16:00 naturally
+            val displayText = PersianNormalizer.prepareForNlu(raw, preserveAlefMadda = true)
+            val title = displayText
+                .replace(Regex("(?:فردا|پس فردا|امروز|ساعت\\s*\\d{1,2}(?::\\d{2})?|و نیم|و ربع|عصر|شب|صبح|بعدازظهر|بعد از ظهر|بذار|بگذار|ثبت کن|توی تقویم|در تقویم|تقویم|را)"), " ")
+                .replace(Regex("\\s+"), " ").trim()
+                .ifBlank { "رویداد" }
+            val openSys = text.contains("تقویم")
+            return ParsedUtterance(raw, text, UtteranceIntent.AddCalendarEvent(title, dayOffset, hour, minute, openSys), 97)
         }
 
         // 4. Relative alarm/timer ("بیست دقیقه دیگه بیدارم کن", "تایمر 5 دقیقه")
@@ -196,7 +287,7 @@ object NavaIntentParser {
             return ParsedUtterance(raw, text, UtteranceIntent.SetAlarm(hour, minute), 96)
         }
 
-        // 6. Messengers (Telegram, WhatsApp, Eitaa, Bale, Rubika, Soroush, Shad, Gap) — FIXED Unicode boundaries!
+        // 6. Messengers (Telegram, WhatsApp, Eitaa, Bale, Rubika, Soroush, Shad, Gap)
         val matchedMessenger = MESSENGERS.firstOrNull { it.second.containsMatchIn(text) }?.first
         if (matchedMessenger != null && Regex("پیام|بگو|بفرست|بنویس|send|message").containsMatchIn(text)) {
             val cleaned = text
@@ -214,7 +305,7 @@ object NavaIntentParser {
             )
         }
 
-        // 7. SMS Send (checked BEFORE CallContact so "به علی پیامک بده زنگ بزن" stays SMS!)
+        // 7. SMS Send (checked BEFORE CallContact)
         if (Regex("پیامک|اس ام اس|پیام بده|پیام بفرست|send sms|text ").containsMatchIn(text)) {
             val m = Regex("به\\s+(.+?)\\s+(?:پیامک بده|پیامک بفرست|اس ام اس بده|پیام بده|پیام بفرست|پیامک|اس ام اس|پیام|بگو)(?:\\s+که)?\\s*(.*)$").find(text)
             if (m != null) {
@@ -234,7 +325,7 @@ object NavaIntentParser {
             }
         }
 
-        // 8. Calling (casual + formal + subjunctive: "میخوام به علی زنگ بزنم")
+        // 8. Calling
         if (Regex("زنگ بزن(?:م|ید)?|بزنگ(?:م|ید)?|تماس بگیر(?:م|ید)?|تماس با|یه زنگ|شماره .+ بگیر|^call\\s+").containsMatchIn(text)) {
             val m = Regex("(?:(?:به\\s+)?(.+?)\\s+(?:زنگ بزنم|زنگ بزن|بزنگم|تماس بگیرم|تماس بگیر)|(?:زنگ بزن(?:\\s+به)?|بزنگ(?:\\s+به)?|تماس بگیر(?:\\s+با)?|تماس با|یه زنگ(?:\\s+به)?|شماره|call)\\s+(.+?)(?:\\s+زنگ بزن|\\s+تماس بگیر|\\s+را بگیر|\\s+بگیر|\\s+بزن)?$)").find(text)
             val target = (m?.groupValues?.get(1).orEmpty().ifEmpty { m?.groupValues?.get(2).orEmpty() })
@@ -301,9 +392,7 @@ object NavaIntentParser {
             }
         }
 
-        // 11. Reminders & Notes handled above Step 3 so reminder text containing call/SMS verbs never gets shadowed.
-
-        // 12. Device Utilities (Flashlight, Volume, Ringer, Battery, Time/Date, Panels)
+        // 12. Device Utilities
         if (Regex("چراغ قوه|فلاش|flashlight|torch").containsMatchIn(text)) {
             val enabled = when {
                 Regex("روشن|turn on").containsMatchIn(text) -> true
@@ -377,7 +466,7 @@ object NavaIntentParser {
             }
         }
 
-        // 16. VERB-LESS App Launch ("اسپاتیفای", "تلگرام", "اینستا")
+        // 16. VERB-LESS App Launch ("اسپاتیفای", "تلگرام", "اینستا", "پلد" -> "بلد")
         AppMatcher.isKnownAliasExact(text)?.let { alias ->
             return ParsedUtterance(raw, text, UtteranceIntent.LaunchApp(alias), 90)
         }

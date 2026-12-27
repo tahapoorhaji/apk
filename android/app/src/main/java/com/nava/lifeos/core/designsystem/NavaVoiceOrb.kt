@@ -10,10 +10,12 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -25,14 +27,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.nova.lifeos.R
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -193,38 +199,17 @@ fun NavaVoiceOrb(
                 radius = baseR,
                 style = Stroke(width = 1.2.dp.toPx()),
             )
-
-            // Geometric N/ن mini mark inside core
-            val markPath = Path().apply {
-                val mw = baseR * 0.62f
-                val mh = baseR * 0.42f
-                moveTo(c.x - mw * 0.85f, c.y + mh * 0.6f)
-                cubicTo(
-                    c.x - mw * 0.55f, c.y - mh * 0.2f,
-                    c.x - mw * 0.45f, c.y - mh * 0.95f,
-                    c.x - mw * 0.15f, c.y - mh * 0.85f,
-                )
-                cubicTo(
-                    c.x + mw * 0.15f, c.y - mh * 0.75f,
-                    c.x + mw * 0.25f, c.y + mh * 0.85f,
-                    c.x + mw * 0.58f, c.y + mh * 0.62f,
-                )
-                cubicTo(
-                    c.x + mw * 0.75f, c.y + mh * 0.45f,
-                    c.x + mw * 0.82f, c.y - mh * 0.2f,
-                    c.x + mw * 0.9f, c.y - mh * 0.65f,
-                )
-            }
-            drawPath(
-                path = markPath,
-                color = Color.White.copy(alpha = 0.95f),
-                style = Stroke(width = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),
-            )
-            drawCircle(
-                color = Color.White,
-                radius = baseR * 0.11f,
-                center = Offset(c.x + baseR * 0.26f, c.y - baseR * 0.18f),
-            )
         }
+
+        // Canonical 1:1 geometric N/ن mark centered without distortion
+        Image(
+            painter = painterResource(id = R.drawable.ic_launcher_monochrome),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            colorFilter = ColorFilter.tint(Color.White.copy(alpha = 0.96f)),
+            modifier = Modifier
+                .size(size * 0.60f)
+                .aspectRatio(1f),
+        )
     }
 }

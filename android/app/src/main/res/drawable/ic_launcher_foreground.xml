@@ -5,34 +5,34 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Ambient emerald glow behind the geometric N/ن soundwave mark -->
-    <path android:pathData="M54,54m-28,0a28,28 0 1,0 56,0a28,28 0 1,0 -56,0">
+    <!-- Subtle radial emerald ambient halo behind mark -->
+    <path android:pathData="M54,54m-30,0a30,30 0 1,0 60,0a30,30 0 1,0 -60,0">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="radial"
                 android:centerX="54"
-                android:centerY="52"
-                android:gradientRadius="28">
-                <item android:offset="0.0" android:color="#4010B981" />
+                android:centerY="53"
+                android:gradientRadius="30">
+                <item android:offset="0.0" android:color="#3A10B981" />
                 <item android:offset="1.0" android:color="#0010B981" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Soft translucent inner folded ribbon (depth layer matching uploaded logo) -->
+    <!-- Inner translucent folded depth ribbon (matches canonical N/ن logo) -->
     <path
-        android:pathData="M28,70 C32,57 38,49 44,49 C50,49 54,60 61,60 C67,60 72,51 79,38"
-        android:strokeWidth="5.4"
-        android:strokeAlpha="0.52"
+        android:pathData="M23,71 C28,58 33,48 40,48 C47,48 53,61 61,61 C69,61 74,49 83,35"
+        android:strokeWidth="4.8"
+        android:strokeAlpha="0.48"
         android:strokeLineCap="round"
         android:strokeLineJoin="round">
         <aapt:attr name="android:strokeColor">
             <gradient
                 android:type="linear"
-                android:startX="28"
-                android:startY="70"
-                android:endX="79"
-                android:endY="38">
+                android:startX="23"
+                android:startY="71"
+                android:endX="83"
+                android:endY="35">
                 <item android:offset="0.0" android:color="#047857" />
                 <item android:offset="0.5" android:color="#10B981" />
                 <item android:offset="1.0" android:color="#059669" />
@@ -40,22 +40,22 @@
         </aapt:attr>
     </path>
 
-    <!-- Primary crisp emerald-mint outer soundwave N / ن ribbon -->
+    <!-- Primary crisp emerald-mint dual-wave N / ن ribbon -->
     <path
-        android:pathData="M28,70 C32,56 36,36 42,36 C49,36 53,68 62,68 C68,68 73,53 79,38"
-        android:strokeWidth="5.8"
+        android:pathData="M23,71 C27,57 31,34 38,34 C46,34 52,71 62,71 C70,71 75,51 83,35"
+        android:strokeWidth="5.4"
         android:strokeLineCap="round"
         android:strokeLineJoin="round">
         <aapt:attr name="android:strokeColor">
             <gradient
                 android:type="linear"
-                android:startX="28"
-                android:startY="70"
-                android:endX="79"
-                android:endY="36">
+                android:startX="23"
+                android:startY="71"
+                android:endX="83"
+                android:endY="34">
                 <item android:offset="0.0" android:color="#10B981" />
-                <item android:offset="0.35" android:color="#34D399" />
-                <item android:offset="0.7" android:color="#10B981" />
+                <item android:offset="0.38" android:color="#34D399" />
+                <item android:offset="0.72" android:color="#10B981" />
                 <item android:offset="1.0" android:color="#34D399" />
             </gradient>
         </aapt:attr>
@@ -64,10 +64,10 @@
     <!-- Subtle glow halo around the floating dot -->
     <path
         android:fillColor="#4434D399"
-        android:pathData="M62,42m-6.8,0a6.8,6.8 0 1,0 13.6,0a6.8,6.8 0 1,0 -13.6,0" />
+        android:pathData="M61.5,39.5m-7.2,0a7.2,7.2 0 1,0 14.4,0a7.2,7.2 0 1,0 -14.4,0" />
 
-    <!-- Signature luminous emerald-mint dot -->
+    <!-- Canonical floating emerald-mint dot -->
     <path
-        android:fillColor="#25E49E"
-        android:pathData="M62,42m-4.4,0a4.4,4.4 0 1,0 8.8,0a4.4,4.4 0 1,0 -8.8,0" />
+        android:fillColor="#1CE59B"
+        android:pathData="M61.5,39.5m-4.8,0a4.8,4.8 0 1,0 9.6,0a4.8,4.8 0 1,0 -9.6,0" />
 </vector>

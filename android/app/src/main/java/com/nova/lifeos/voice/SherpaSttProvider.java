@@ -55,9 +55,14 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
     private final AtomicLong runSeq = new AtomicLong(0L);
     private volatile AtomicBoolean currentStop;
     private volatile AtomicBoolean currentCancel;
+    private volatile String lastNativeError = "";
 
     public SherpaSttProvider(Context context) {
         this.context = context.getApplicationContext();
+    }
+
+    public String getLastNativeError() {
+        return lastNativeError;
     }
 
     @Override
@@ -79,8 +84,9 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
         File dir = VoskModelManager.getModelDir(context, VoskModelManager.MODEL_SHENAVA);
         File onnx = new File(dir, "model.int8.onnx");
         File tokens = new File(dir, "tokens.txt");
-        if (!onnx.exists() || !tokens.exists()) {
-            throw new IllegalStateException("مدل شنوا کوچیک نصب نیست.");
+        if (!onnx.exists() || onnx.length() <= 50_000_000L || !tokens.exists() || tokens.length() <= 5_000L) {
+            lastNativeError = "فایل‌های مدل شنوا کوچیک ناقص یا نصب نشده‌اند.";
+            throw new IllegalStateException(lastNativeError);
         }
 
         OfflineNemoEncDecCtcModelConfig nemo = new OfflineNemoEncDecCtcModelConfig();
@@ -89,7 +95,7 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
         OfflineModelConfig modelConfig = new OfflineModelConfig();
         modelConfig.setNemo(nemo);
         modelConfig.setTokens(tokens.getAbsolutePath());
-        modelConfig.setNumThreads(Math.min(4, Math.max(2, Runtime.getRuntime().availableProcessors() / 2)));
+        modelConfig.setNumThreads(2);
         modelConfig.setDebug(false);
         modelConfig.setProvider("cpu");
 
@@ -102,6 +108,7 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
         config.setModelConfig(modelConfig);
         config.setDecodingMethod("greedy_search");
 
+        lastNativeError = "";
         cachedRecognizer = new OfflineRecognizer(null, config);
         return cachedRecognizer;
     }
@@ -112,7 +119,11 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
         }
         executor.execute(() -> {
             synchronized (MODEL_LOCK) {
-                try { ensureRecognizerLocked(); } catch (Throwable ignored) {}
+                try {
+                    ensureRecognizerLocked();
+                } catch (Throwable t) {
+                    lastNativeError = t.getClass().getSimpleName() + ": " + (t.getMessage() != null ? t.getMessage() : "load failed");
+                }
             }
         });
     }
@@ -129,7 +140,7 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
         listener.onState("ready");
 
         if (!VoskModelManager.isModelInstalled(context, VoskModelManager.MODEL_SHENAVA)) {
-            listener.onError(-1, "مدل شنوا کوچیک نصب نشده است.");
+            listener.onError(-1, "مدل شنوا کوچیک کامل نصب نشده است. لطفاً دوباره دانلود کنید.");
             listener.onState("ended");
             return;
         }
@@ -138,7 +149,11 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
         if (cachedRecognizer == null) {
             Thread warm = new Thread(() -> {
                 synchronized (MODEL_LOCK) {
-                    try { ensureRecognizerLocked(); } catch (Throwable ignored) {}
+                    try {
+                        ensureRecognizerLocked();
+                    } catch (Throwable t) {
+                        lastNativeError = t.getClass().getSimpleName() + ": " + (t.getMessage() != null ? t.getMessage() : "load failed");
+                    }
                 }
             }, "nava-shenava-warm");
             warm.start();
@@ -195,6 +210,7 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
                 double ambientSum = 0.0;
                 int ambientCnt = 0;
                 int postChimeSkip = 3;
+                int sustainedVoiceChunks = 0;
                 boolean hasDetectedSpeech = false;
                 boolean firstFrameNotified = false;
                 long lastRmsEmitMs = 0L;
@@ -252,8 +268,13 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
                             adaptiveThreshold = Math.max((ambientSum / 3.0) * 2.2, 300.0);
                         }
                     } else if (rms > adaptiveThreshold) {
-                        hasDetectedSpeech = true;
+                        sustainedVoiceChunks++;
+                        if (sustainedVoiceChunks >= 2) {
+                            hasDetectedSpeech = true;
+                        }
                         lastVoiceMs = now;
+                    } else if (!hasDetectedSpeech) {
+                        sustainedVoiceChunks = 0;
                     }
 
                     if (!hasDetectedSpeech && (now - startMs >= NO_SPEECH_TIMEOUT_MS)) {
@@ -280,7 +301,7 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
 
                 byte[] raw = pcmBytes.toByteArray();
                 int numSamples = raw.length / 2;
-                if (!hasDetectedSpeech || numSamples < 1600) {
+                if (!hasDetectedSpeech || numSamples < 3200) {
                     mainHandler.post(() -> {
                         if (runSeq.get() == myToken) {
                             listener.onError(-4, "صدایی شنیده نشد، دوباره امتحان کن");
@@ -289,6 +310,14 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
                     });
                     return;
                 }
+
+                // Emit processing state & status partial before blocking ONNX decode
+                mainHandler.post(() -> {
+                    if (runSeq.get() == myToken) {
+                        listener.onState("processing");
+                        listener.onPartial("در حال تبدیل گفتار با شنوا…");
+                    }
+                });
 
                 float[] samples = new float[numSamples];
                 for (int i = 0; i < numSamples; i++) {
@@ -320,9 +349,13 @@ public class SherpaSttProvider implements SpeechRecognitionProvider {
                     listener.onState("ended");
                 });
             } catch (Throwable t) {
+                final String detail = t.getMessage() != null && !t.getMessage().isEmpty()
+                    ? t.getMessage()
+                    : (!lastNativeError.isEmpty() ? lastNativeError : t.getClass().getSimpleName());
+                lastNativeError = detail;
                 mainHandler.post(() -> {
                     if (runSeq.get() != myToken) return;
-                    listener.onError(-5, "خطا در تشخیص گفتار شنوا: " + t.getMessage());
+                    listener.onError(-5, "خطا در تشخیص گفتار شنوا: " + detail);
                     listener.onState("ended");
                 });
             } finally {

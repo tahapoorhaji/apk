@@ -33,13 +33,17 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,12 +71,18 @@ private data class CapabilityExample(val titleFa: String, val titleEn: String, v
 
 private val CAPABILITIES = listOf(
     CapabilityExample("آلارم و تایمر", "Alarm & Timer", "بیست دقیقه دیگه بیدارم کن", "Set timer for 20 minutes"),
+    CapabilityExample("تایمر تمرکز", "Focus Pomodoro", "۲۵ دقیقه تمرکز بذار", "Start 25 min focus timer"),
+    CapabilityExample("تقویم و کارها", "Schedule & Tasks", "برنامه امروزم چیه؟", "Today schedule"),
+    CapabilityExample("افزودن کار روزانه", "Add Task", "خرید نون رو به کارهام اضافه کن", "Add task buy bread"),
     CapabilityExample("تماس هوشمند", "Smart Call", "میخوام به علی زنگ بزنم", "Call Ali"),
+    CapabilityExample("پیامک و کد تایید", "SMS & OTP", "کد تایید آخر رو بخون و کپی کن", "Read latest OTP code"),
+    CapabilityExample("پیامک بانکی", "Bank SMS", "آخرین پیامک بانکیم چیه؟", "Latest bank SMS"),
     CapabilityExample("خواندن پیامک", "Read SMS", "پیام‌هامو بخون", "Read my unread SMS"),
-    CapabilityExample("مسیریابی نشان / بلد", "Navigation", "منو ببر برج میلاد", "Navigate to Milad Tower"),
+    CapabilityExample("مسیریابی نشان / بلد / ویز", "Navigation", "منو ببر برج میلاد", "Navigate to Milad Tower"),
     CapabilityExample("پخش موسیقی", "Music Search", "آهنگ چاوشی بذار", "Play music"),
     CapabilityExample("باز کردن مستقیم اپ", "Verb-less App", "اسپاتیفای", "Spotify"),
     CapabilityExample("درصد و تخفیف", "Math & Discount", "۱۵ درصد تخفیف روی ۴ میلیون چقدر میشه؟", "15% discount on 4000000"),
+    CapabilityExample("حالت اضطراری", "Emergency SOS", "حالت اضطراری", "Emergency SOS"),
     CapabilityExample("چراغ قوه", "Flashlight", "چراغ قوه رو روشن کن", "Turn on flashlight"),
 )
 
@@ -88,11 +98,20 @@ fun SettingsCapabilitiesScreen(
     onSetNavigator: (NavigatorApp) -> Unit,
     onSetCallMode: (CallMode) -> Unit,
     onSetAutoRelisten: (Boolean) -> Unit,
+    onSaveEmergencyContact: (String, String) -> Unit,
+    onSetSosIncludeGps: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val colors = NavaThemeTokens.colors
     val lifecycleOwner = LocalLifecycleOwner.current
     var permRefreshTick by remember { mutableIntStateOf(0) }
+
+    var sosName by remember { mutableStateOf(settings.emergencyContactName) }
+    var sosPhone by remember { mutableStateOf(settings.emergencyContactNumber) }
+    LaunchedEffect(settings.emergencyContactName, settings.emergencyContactNumber) {
+        sosName = settings.emergencyContactName
+        sosPhone = settings.emergencyContactNumber
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -113,6 +132,10 @@ fun SettingsCapabilitiesScreen(
     val hasContacts = permRefreshTick >= 0 && isGranted(context, Manifest.permission.READ_CONTACTS)
     val hasCalls = permRefreshTick >= 0 && isGranted(context, Manifest.permission.CALL_PHONE)
     val hasSms = permRefreshTick >= 0 && isGranted(context, Manifest.permission.READ_SMS)
+    val hasLocation = permRefreshTick >= 0 && (
+        isGranted(context, Manifest.permission.ACCESS_FINE_LOCATION) ||
+            isGranted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+        )
     val hasNotifAccess = permRefreshTick >= 0 && NovaNotificationListener.isConnected()
     val hasAssist = permRefreshTick >= 0 && isDefaultAssistant(context)
     val hasAccessibility = permRefreshTick >= 0 && NovaAccessibilityService.isServiceConnected()
@@ -142,7 +165,7 @@ fun SettingsCapabilitiesScreen(
             }
         }
 
-        // Section 1: Preferences (ZERO Liquid Glass toggles, ZERO Dynamic Island music!)
+        // Section 1: Preferences (zero Liquid Glass toggles, zero Dynamic Island music)
         item {
             Text(stringResource(R.string.settings_preferences), style = MaterialTheme.typography.titleSmall, color = colors.accentMint)
         }
@@ -153,7 +176,6 @@ fun SettingsCapabilitiesScreen(
                 contentPadding = PaddingValues(16.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    // Theme selector
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(R.string.pref_theme), style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -163,7 +185,6 @@ fun SettingsCapabilitiesScreen(
                         }
                     }
 
-                    // Language selector
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(R.string.pref_language), style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,7 +194,6 @@ fun SettingsCapabilitiesScreen(
                         }
                     }
 
-                    // Preferred navigator
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(R.string.pref_navigator), style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -185,7 +205,6 @@ fun SettingsCapabilitiesScreen(
                         }
                     }
 
-                    // Call mode
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(R.string.pref_call_mode), style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -194,7 +213,6 @@ fun SettingsCapabilitiesScreen(
                         }
                     }
 
-                    // Auto-Relisten switch
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -210,6 +228,75 @@ fun SettingsCapabilitiesScreen(
                             checked = settings.autoRelistenOnQuestion,
                             onCheckedChange = onSetAutoRelisten,
                             colors = SwitchDefaults.colors(checkedThumbColor = colors.onAccent, checkedTrackColor = colors.accent),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Section 1b: Emergency Contact for Voice SOS Skill
+        item {
+            Text(stringResource(R.string.settings_sos_section), style = MaterialTheme.typography.titleSmall, color = colors.accentMint)
+        }
+        item {
+            NavaGlassSurface(
+                cornerRadius = 24.dp,
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = colors.textPrimary,
+                    unfocusedTextColor = colors.textPrimary,
+                    focusedBorderColor = colors.accent,
+                    unfocusedBorderColor = colors.divider,
+                    focusedLabelColor = colors.accentMint,
+                    unfocusedLabelColor = colors.textSecondary,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = sosName,
+                        onValueChange = { sosName = it },
+                        label = { Text(stringResource(R.string.sos_contact_name)) },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = sosPhone,
+                        onValueChange = { sosPhone = it },
+                        label = { Text(stringResource(R.string.sos_contact_phone)) },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.sos_include_gps),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = settings.sosIncludeGps,
+                            onCheckedChange = onSetSosIncludeGps,
+                            colors = SwitchDefaults.colors(checkedThumbColor = colors.onAccent, checkedTrackColor = colors.accent),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(colors.accent)
+                            .clickable { onSaveEmergencyContact(sosName, sosPhone) }
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.action_save),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.onAccent,
                         )
                     }
                 }
@@ -238,6 +325,9 @@ fun SettingsCapabilitiesScreen(
                     }
                     PermissionRow(stringResource(R.string.perm_sms), hasSms) {
                         permLauncher.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS))
+                    }
+                    PermissionRow(stringResource(R.string.perm_location), hasLocation, isOptional = true) {
+                        permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                     }
                     PermissionRow(stringResource(R.string.perm_notifications), hasNotifAccess) {
                         runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }

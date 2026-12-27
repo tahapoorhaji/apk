@@ -28,6 +28,21 @@
     <string name="action_optional">اختیاری</string>
     <string name="action_try">امتحان کن</string>
     <string name="action_close">بستن</string>
+    <string name="action_save">ذخیره</string>
+    <string name="action_clear_chat">پاک کردن گفتگو</string>
+
+    <!-- Onboarding & Missing Models -->
+    <string name="onboarding_missing_title">دانلود مدل صوتی آفلاین لازم است</string>
+    <string name="onboarding_auto_download">دانلود خودکار مدل پیشنهادی</string>
+    <string name="onboarding_choose_other">مدل‌های دیگر</string>
+    <string name="onboarding_mic_toast">هنوز مدل آفلاین تشخیص گفتار نصب نشده — موقتاً از گفتار سیستم استفاده می‌شود یا دکمه دانلود را بزنید.</string>
+
+    <!-- SOS Emergency -->
+    <string name="settings_sos_section">مخاطب اضطراری (SOS)</string>
+    <string name="sos_contact_name">نام مخاطب اضطراری</string>
+    <string name="sos_contact_phone">شماره تماس اضطراری</string>
+    <string name="sos_include_gps">ارسال لینک موقعیت مکانی در صورت مجوز</string>
+    <string name="perm_location">موقعیت مکانی (اختیاری برای SOS)</string>
 
     <!-- Hub -->
     <string name="hub_status_offline_ready">آفلاین آماده</string>
