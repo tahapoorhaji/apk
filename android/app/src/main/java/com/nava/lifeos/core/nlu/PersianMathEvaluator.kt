@@ -298,7 +298,7 @@ object PersianMathEvaluator {
             when (c) {
                 in '۰'..'۹' -> sb.append('0' + (c - '۰'))
                 in '٠'..'٩' -> sb.append('0' + (c - '٠'))
-                '٪' -> sb.append('%')
+                '٪', '%' -> sb.append(" % ")
                 '٫' -> sb.append('.')
                 '٬', ',' -> { /* drop thousands separator */ }
                 'ي', 'ى', 'ئ' -> sb.append('ی')
@@ -336,24 +336,27 @@ object PersianMathEvaluator {
             .replace(Regex("(?<![\\p{L}\\p{N}])تقسیم\\s*بر(?![\\p{L}\\p{N}])"), " / ")
             .replace(Regex("(?<![\\p{L}\\p{N}])(?:به\\s*اضافه|بعلاوه|جمع\\s*با|با\\s*جمع|به\\s*علاوه)(?![\\p{L}\\p{N}])"), " + ")
             .replace(Regex("(?<![\\p{L}\\p{N}])(?:منهای|منها|کم\\s*کن)(?![\\p{L}\\p{N}])"), " - ")
-            .replace(Regex("(?<![\\p{L}\\p{N}])درصد(?![\\p{L}\\p{N}])"), "%")
-            .replace(Regex("\\s*%"), "%")
+            .replace(Regex("(?<![\\p{L}\\p{N}])درصد(?![\\p{L}\\p{N}])"), " % ")
             .replace(Regex("(?<![\\p{L}\\p{N}])ممیز(?![\\p{L}\\p{N}])"), " ممیز ")
             // Detach currency labels cleanly so they don't glue to numbers
             .replace(UNIT_WORDS_RX, " ")
-            // Normalize Ezafe kasra attached to درصدِ/تخفیفِ etc. already stripped above; handle trailing "تومنه"
+            // Normalize trailing "تومنه"/"ریاله"/"چند درصده" (kasra already stripped above!)
             .replace(Regex("(?<![\\p{L}\\p{N}])(?:تومنه|تومانه|ریاله|چند\\s*درصده)(?![\\p{L}\\p{N}])")) { m ->
-                if (m.value.contains("درصد")) "چند%" else " "
+                if (m.value.contains("درصد")) "چند %" else " "
             }
-            .replace(Regex("چند\\s*%"), "چند%")
             .replace(Regex("(?<![\\p{L}\\p{N}])رو(?![\\p{L}\\p{N}])"), "روی")
             .replace(Regex("\\s+"), " ")
             .trim()
 
         // 3. Convert spoken multi-scale compound numbers (INCLUDING omitted-scale shorthand, نیم, ربع, ممیز!)
+        //    NOTE: "%" stays space-separated here so "پانزده %" -> "15 %" and "شصت % پانزده %" -> "60 % 15 %"
         s = PersianSlotExtractor.replaceCompoundNumbersForMath(s)
 
-        // 4. Handle trailing "هزار"/"میلیون"/"میلیارد" attached to decimals (e.g. "4.8 میلیون" -> "4800000")
+        // 4. Glue "%" back onto its preceding number ("15 %" -> "15%", "چند %" -> "چند%")
+        s = s.replace(Regex("(\\d+(?:\\.\\d+)?)\\s*%"), "$1%")
+            .replace(Regex("(?<![\\p{L}\\p{N}])چند\\s*%"), "چند%")
+
+        // 5. Handle trailing "هزار"/"میلیون"/"میلیارد" attached to decimals (e.g. "4.8 میلیون" -> "4800000")
         s = Regex("($NUM_TOK)\\s*(میلیارد|میلیون|هزار)(?![\\p{L}\\p{N}])").replace(s) { m ->
             val v = m.groupValues[1].toDoubleOrNull() ?: return@replace m.value
             val mult = when (m.groupValues[2]) {
@@ -364,9 +367,8 @@ object PersianMathEvaluator {
             formatRawNumber(v * mult)
         }
 
-        // 5. Ensure space after "%" when immediately glued to next number ("60%15%4800")
+        // 6. Ensure space after "%" when immediately glued to next number ("60%15%4800")
         s = s.replace(Regex("%(?=\\d)"), "% ")
-            .replace(Regex("(?<![\\p{L}\\p{N}])چند\\s*%"), "چند%")
             .replace(Regex("\\s+"), " ")
             .trim()
 

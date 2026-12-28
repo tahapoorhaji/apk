@@ -617,7 +617,9 @@ object NavaIntentParser {
         }
 
         // 11. Weather & Crypto/Gold/Dollar/Bourse
-        if (PersianConceptOntology.matches(text, PersianConceptOntology.Concept.WEATHER)) {
+        if (PersianConceptOntology.matches(text, PersianConceptOntology.Concept.WEATHER) ||
+            Regex("(?<![\\p{L}\\p{N}])هوای\\s+[\\p{L}\\s]{2,20}\\s*(?:چطور|چنده|چگونه)").containsMatchIn(text)
+        ) {
             val dayOffset = when {
                 text.contains("پس فردا") -> 2
                 text.contains("فردا") -> 1

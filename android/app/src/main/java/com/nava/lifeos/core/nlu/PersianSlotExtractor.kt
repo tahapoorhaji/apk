@@ -200,7 +200,19 @@ object PersianSlotExtractor {
         while (i < stepA.size) {
             val w = stepA[i]
             val hasPctSuffix = w.endsWith("%")
-            if (hasPctSuffix || !isNumberToken(w)) {
+            if (hasPctSuffix) {
+                val core = w.removeSuffix("%")
+                val pctVal = if (core.isNotEmpty() && isNumberToken(core)) parseNumberTokens(listOf(core)) else null
+                if (pctVal != null) {
+                    val asLong = pctVal.roundToLong()
+                    out.add("${if (kotlin.math.abs(pctVal - asLong) < 1e-6) asLong.toString() else pctVal.toString()}%")
+                } else {
+                    out.add(w)
+                }
+                i++
+                continue
+            }
+            if (!isNumberToken(w)) {
                 out.add(w)
                 i++
                 continue
