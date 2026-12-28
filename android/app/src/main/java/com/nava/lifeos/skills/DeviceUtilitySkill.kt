@@ -19,11 +19,14 @@ import com.nava.lifeos.core.nlu.UtteranceIntent
 import com.nava.lifeos.core.skills.ActionCardData
 import com.nava.lifeos.core.skills.DialogContext
 import com.nava.lifeos.core.skills.DialogStateManager
+import com.nava.lifeos.core.skills.NavaNavEvents
 import com.nava.lifeos.core.skills.NavaSkill
 import com.nava.lifeos.core.skills.SkillCategory
 import com.nava.lifeos.core.skills.SkillResult
 import com.nava.lifeos.core.voice.PersianSpeechFormatter
 import com.nava.lifeos.data.JalaliCalendar
+import com.nava.lifeos.data.NavaPreferences
+import com.nava.lifeos.data.NavigatorApp
 import com.nova.lifeos.NovaNotificationListener
 import dagger.hilt.android.qualifiers.ApplicationContext
 import org.json.JSONArray
@@ -41,6 +44,7 @@ import javax.inject.Inject
 class DeviceUtilitySkill @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dialogStateManager: DialogStateManager,
+    private val preferences: NavaPreferences,
 ) : NavaSkill {
     override val id = "device_utility"
     override val category = SkillCategory.UTILITIES
@@ -55,6 +59,9 @@ class DeviceUtilitySkill @Inject constructor(
             is UtteranceIntent.Brightness,
             is UtteranceIntent.RingerMode,
             UtteranceIntent.BatteryStatus,
+            is UtteranceIntent.SetBatteryReminder,
+            is UtteranceIntent.ChangeNavaSetting,
+            is UtteranceIntent.OpenNavaScreen,
             UtteranceIntent.TimeAndDate,
             is UtteranceIntent.Calculate,
             is UtteranceIntent.ScientificCalc,
@@ -79,11 +86,18 @@ class DeviceUtilitySkill @Inject constructor(
             is UtteranceIntent.Brightness -> adjustBrightness(i.action, i.percent, isFa)
             is UtteranceIntent.RingerMode -> setRinger(i.mode, isFa)
             UtteranceIntent.BatteryStatus -> battery(isFa)
+            is UtteranceIntent.SetBatteryReminder -> setBatteryReminder(i, isFa)
+            is UtteranceIntent.ChangeNavaSetting -> changeNavaSetting(i, isFa)
+            is UtteranceIntent.OpenNavaScreen -> openNavaScreen(i.screen, isFa)
             UtteranceIntent.TimeAndDate -> timeAndDate(isFa)
-            is UtteranceIntent.Calculate -> SkillResult.SpokenReply(
-                replyText = if (isFa) "جواب میشه ${i.result.formattedFa}" else "The result is ${i.result.formattedEn}",
-                card = ActionCardData("math", i.result.expression, if (isFa) i.result.formattedFa else i.result.formattedEn),
-            )
+            is UtteranceIntent.Calculate -> {
+                val reply = if (isFa) "جواب میشه ${i.result.formattedFa}" else "The result is ${i.result.formattedEn}"
+                SkillResult.SpokenReply(
+                    replyText = reply,
+                    spokenText = if (isFa) PersianSpeechFormatter.formatForSpeech(reply) else null,
+                    card = ActionCardData("math", i.result.expression, if (isFa) i.result.formattedFa else i.result.formattedEn),
+                )
+            }
             is UtteranceIntent.ScientificCalc -> SkillResult.SpokenReply(
                 replyText = if (isFa) "جواب میشه ${i.result.formattedFa}" else "Result: ${i.result.formattedEn}",
                 spokenText = if (isFa) PersianSpeechFormatter.formatForSpeech("جواب میشه ${i.result.formattedFa}") else null,
@@ -314,6 +328,93 @@ class DeviceUtilitySkill @Inject constructor(
             "Battery is at $pctText${if (charging) " and charging." else "."}"
         }
         return SkillResult.SpokenReply(reply, card = ActionCardData("battery", if (isFa) "وضعیت باتری" else "Battery", pctText))
+    }
+
+    private suspend fun setBatteryReminder(intent: UtteranceIntent.SetBatteryReminder, isFa: Boolean): SkillResult {
+        if (intent.isLowBattery) {
+            preferences.setLowBatteryReminderEnabled(intent.enabled)
+            val reply = if (isFa) {
+                if (intent.enabled) "یادآور باتری ضعیف روی ۱۵ درصد روشن شد." else "یادآور باتری ضعیف خاموش شد."
+            } else {
+                if (intent.enabled) "Low battery reminder enabled at 15%." else "Low battery reminder disabled."
+            }
+            return SkillResult.SpokenReply(reply, card = ActionCardData("battery", if (isFa) "یادآور باتری ضعیف" else "Low Battery Reminder", if (intent.enabled) "۱۵٪ فعال" else "خاموش"))
+        }
+        preferences.setChargingReminderEnabled(intent.enabled)
+        intent.thresholdPercent?.let { preferences.setFullChargeThreshold(it) }
+        val th = intent.thresholdPercent
+        val reply = if (isFa) {
+            when {
+                !intent.enabled -> "یادآور شارژ کامل خاموش شد."
+                th != null -> "یادآور شارژ روی ${JalaliCalendar.toPersianDigits(th.toString())} درصد روشن شد."
+                else -> "یادآور شارژ کامل روشن شد."
+            }
+        } else {
+            when {
+                !intent.enabled -> "Charging reminder disabled."
+                th != null -> "Charging reminder set to $th%."
+                else -> "Charging reminder enabled."
+            }
+        }
+        return SkillResult.SpokenReply(reply, card = ActionCardData("battery", if (isFa) "یادآور شارژ" else "Charging Reminder", if (intent.enabled) (th?.let { "${JalaliCalendar.toPersianDigits(it.toString())}٪" } ?: if (isFa) "فعال" else "On") else if (isFa) "خاموش" else "Off"))
+    }
+
+    private suspend fun changeNavaSetting(intent: UtteranceIntent.ChangeNavaSetting, isFa: Boolean): SkillResult {
+        return when (intent.setting) {
+            "voice_replies" -> {
+                val en = intent.boolValue ?: true
+                preferences.setVoiceRepliesEnabled(en)
+                SkillResult.SpokenReply(
+                    replyText = if (isFa) {
+                        if (en) "پاسخ صوتی روشن شد." else "پاسخ صوتی خاموش شد. از این به بعد فقط متنی جواب میدم."
+                    } else {
+                        if (en) "Voice replies enabled." else "Voice replies muted."
+                    },
+                    card = ActionCardData("settings", if (isFa) "پاسخ صوتی" else "Voice Replies", if (en) if (isFa) "روشن" else "On" else if (isFa) "خاموش" else "Muted"),
+                )
+            }
+            "auto_relisten" -> {
+                val en = intent.boolValue ?: true
+                preferences.setAutoRelisten(en)
+                SkillResult.SpokenReply(
+                    replyText = if (isFa) {
+                        if (en) "گوش دادن خودکار روشن شد." else "گوش دادن خودکار خاموش شد."
+                    } else {
+                        if (en) "Auto-relisten enabled." else "Auto-relisten disabled."
+                    },
+                    card = ActionCardData("settings", if (isFa) "گوش دادن خودکار" else "Auto-Relisten", if (en) if (isFa) "روشن" else "On" else if (isFa) "خاموش" else "Off"),
+                )
+            }
+            "navigator" -> {
+                val nav = NavigatorApp.entries.firstOrNull { it.id == intent.stringValue } ?: NavigatorApp.AUTO
+                preferences.setNavigator(nav)
+                val labelFa = when (nav) {
+                    NavigatorApp.NESHAN -> "نشان"
+                    NavigatorApp.BALAD -> "بلد"
+                    NavigatorApp.GOOGLE_MAPS -> "گوگل مپس"
+                    NavigatorApp.WAZE -> "ویز"
+                    NavigatorApp.AUTO -> "خودکار"
+                }
+                SkillResult.SpokenReply(
+                    replyText = if (isFa) "مسیریاب پیش‌فرض روی $labelFa تنظیم شد." else "Default navigator set to ${nav.id}.",
+                    card = ActionCardData("settings", if (isFa) "مسیریاب پیش‌فرض" else "Default Navigator", labelFa),
+                )
+            }
+            else -> SkillResult.NotHandled()
+        }
+    }
+
+    private fun openNavaScreen(screen: String, isFa: Boolean): SkillResult {
+        val route = if (screen == "models") "models" else "settings"
+        NavaNavEvents.navigateTo(route)
+        return SkillResult.SpokenReply(
+            replyText = if (isFa) {
+                if (route == "models") "صفحه صداها و مدل‌های آفلاین باز شد." else "تنظیمات نوا باز شد."
+            } else {
+                if (route == "models") "Opened Voices & Models." else "Opened Nava Settings."
+            },
+            card = ActionCardData("settings", if (route == "models") if (isFa) "صداها و مدل‌ها" else "Voices & Models" else if (isFa) "تنظیمات نوا" else "Nava Settings", ""),
+        )
     }
 
     private fun timeAndDate(isFa: Boolean): SkillResult {

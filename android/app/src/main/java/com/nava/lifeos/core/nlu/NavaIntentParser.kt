@@ -62,10 +62,19 @@ sealed interface UtteranceIntent {
     // Knowledge, Weather, Crypto & Site Search (online-when-connected, polite offline fallback)
     data class KnowledgeQuery(val topic: String) : UtteranceIntent
     data object ReadMore : UtteranceIntent
-    data class WeatherQuery(val city: String? = null) : UtteranceIntent
+    data class WeatherQuery(val city: String? = null, val dayOffset: Int = 0) : UtteranceIntent
+    data class SetDefaultWeatherCity(val city: String) : UtteranceIntent
     data class CryptoPrice(val symbol: String) : UtteranceIntent
     data class SiteSearch(val siteKey: String, val query: String) : UtteranceIntent
     data class OpenWebsite(val url: String, val label: String) : UtteranceIntent
+
+    // Zero-OAuth Email / Gmail Notifications
+    data class ReadEmails(val appFilter: String? = null) : UtteranceIntent
+
+    // Battery & Charging Reminders + In-App Voice Settings Control
+    data class SetBatteryReminder(val enabled: Boolean, val thresholdPercent: Int? = null, val isLowBattery: Boolean = false) : UtteranceIntent
+    data class ChangeNavaSetting(val setting: String, val boolValue: Boolean? = null, val stringValue: String? = null) : UtteranceIntent
+    data class OpenNavaScreen(val screen: String) : UtteranceIntent
 
     // Routines & Personal Memory
     data class SaveMemory(val topic: String, val content: String) : UtteranceIntent
@@ -225,14 +234,14 @@ object NavaIntentParser {
             }
         }
 
-        // 2b. Unit conversion, Scientific math & Discount/Arithmetic
+        // 2b. Unit conversion, Scientific math & Discount/Chained-Percent/Arithmetic (passes RAW input!)
         ScientificMathEvaluator.tryUnitConvert(raw)?.let {
             return ParsedUtterance(raw, text, UtteranceIntent.UnitConvert(it), 98)
         }
         ScientificMathEvaluator.tryScientificMath(raw)?.let {
             return ParsedUtterance(raw, text, UtteranceIntent.ScientificCalc(it), 98)
         }
-        PersianMathEvaluator.tryEvaluate(text)?.let {
+        PersianMathEvaluator.tryEvaluate(raw)?.let {
             return ParsedUtterance(raw, text, UtteranceIntent.Calculate(it), 98)
         }
 
@@ -306,6 +315,87 @@ object NavaIntentParser {
                 ParsedUtterance(raw, text, UtteranceIntent.ClipboardAction("copy", copyMatch.groupValues[1].trim()), 96)
             } else {
                 ParsedUtterance(raw, text, UtteranceIntent.ClipboardAction("read"), 96)
+            }
+        }
+
+        // 2i. In-App Voice Settings Control & Nava Screens (BEFORE generic app launch & weather!)
+        if (Regex("پاسخ صوتی|جواب صوتی|صدای نوا|voice repl").containsMatchIn(text)) {
+            val enable = when {
+                Regex("خاموش|قطع|ساکت|ببند|غیرفعال|disable|off|mute").containsMatchIn(text) -> false
+                Regex("روشن|فعال|بذار|enable|on").containsMatchIn(text) -> true
+                else -> null
+            }
+            if (enable != null) {
+                return ParsedUtterance(raw, text, UtteranceIntent.ChangeNavaSetting("voice_replies", boolValue = enable), 98)
+            }
+        }
+        if (Regex("^(?:ساکت شو|ساکت باش|خفه شو|هیس|be quiet|silence)$").matches(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.ChangeNavaSetting("voice_replies", boolValue = false), 98)
+        }
+        if (Regex("گوش دادن خودکار|گوش دادن مجدد|auto relisten").containsMatchIn(text)) {
+            val enable = when {
+                Regex("خاموش|غیرفعال|قطع|disable|off").containsMatchIn(text) -> false
+                Regex("روشن|فعال|enable|on").containsMatchIn(text) -> true
+                else -> null
+            }
+            if (enable != null) {
+                return ParsedUtterance(raw, text, UtteranceIntent.ChangeNavaSetting("auto_relisten", boolValue = enable), 98)
+            }
+        }
+        if (Regex("مسیریاب\\s*(?:پیش\\s*فرض|اصلی)|نقشه\\s*پیش\\s*فرض|default navigator").containsMatchIn(text)) {
+            val navId = when {
+                Regex("نشان|neshan").containsMatchIn(text) -> "neshan"
+                Regex("بلد|balad").containsMatchIn(text) -> "balad"
+                Regex("گوگل مپس|گوگل مپ|maps").containsMatchIn(text) -> "maps"
+                Regex("ویز|waze").containsMatchIn(text) -> "waze"
+                Regex("خودکار|auto").containsMatchIn(text) -> "auto"
+                else -> null
+            }
+            if (navId != null) {
+                return ParsedUtterance(raw, text, UtteranceIntent.ChangeNavaSetting("navigator", stringValue = navId), 98)
+            }
+        }
+        if (Regex("تنظیمات\\s+نوا|تنظیمات\\s+برنامه|open nava settings").containsMatchIn(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.OpenNavaScreen("settings"), 98)
+        }
+        if (Regex("صفحه\\s+صدا(?:ها)?\\s*(?:و\\s*مدل\\s*(?:ها)?)?|مدل\\s*های\\s*آفلاین|مدل\\s*های\\s*صوتی|صفحه\\s+مدل|مدیریت\\s+صدا|open models").containsMatchIn(text)) {
+            return ParsedUtterance(raw, text, UtteranceIntent.OpenNavaScreen("models"), 98)
+        }
+
+        // 2j. Zero-OAuth Email / Gmail Notifications
+        if (Regex("ایمیل|جیمیل|gmail|email|اوت لوک|outlook").containsMatchIn(text) &&
+            Regex("جدید|دارم|بخون|بخوان|اخرین|آخرین|چیه|چیست|نشان بده|چک کن|بررسی|read|check|latest|new").containsMatchIn(text)
+        ) {
+            val filter = if (Regex("جیمیل|gmail").containsMatchIn(text)) "gmail" else null
+            return ParsedUtterance(raw, text, UtteranceIntent.ReadEmails(filter), 98)
+        }
+
+        // 2k. Battery Charging Reminders (BEFORE generic BatteryStatus!)
+        if (Regex("یاداور\\s+شارژ|یادآور\\s+شارژ|هشدار\\s+شارژ|هشدار\\s+باتری|یاداور\\s+باتری|یادآور\\s+باتری|charging reminder|battery reminder").containsMatchIn(text)) {
+            val isLow = Regex("کم|ضعیف|پانزده|15|low").containsMatchIn(text)
+            val threshold = Regex("(\\d{2,3})").find(text)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 50..100 }
+            val enabled = !Regex("خاموش|غیرفعال|قطع|ببند|off|disable").containsMatchIn(text)
+            return ParsedUtterance(raw, text, UtteranceIntent.SetBatteryReminder(enabled, threshold, isLow), 98)
+        }
+
+        // 2l. Save Default Weather City ("شهر من تهرانه", "من تو شیرازم", "شهر پیش‌فرضم رو بذار مشهد")
+        Regex("(?:شهر\\s+پیش\\s*فرض(?:م|من)?\\s*(?:را\\s*)?(?:بذار|بگذار|تنظیم کن|بکن)|شهر\\s+من|من\\s+(?:تو|توی|در)\\s+شهر)\\s+([\\p{L}\\s]{2,24})").find(text)?.let { m ->
+            val rawCity = m.groupValues[1]
+                .replace(Regex("(?<![\\p{L}\\p{N}])(?:است|هست|باشه|هستم|می باشم|می مونم|زندگی می کنم)(?![\\p{L}\\p{N}])"), "")
+                .trim()
+            val city = if (rawCity != "ارومیه" && rawCity.endsWith("ه") && rawCity.length >= 4 && rawCity[rawCity.length - 2] != 'ی') {
+                rawCity.dropLast(1)
+            } else {
+                rawCity.replace(Regex("(?<=\\p{L}{3})ام$"), "")
+            }.trim()
+            if (city.length >= 2) {
+                return ParsedUtterance(raw, text, UtteranceIntent.SetDefaultWeatherCity(city), 98)
+            }
+        }
+        Regex("^من\\s+(?:تو|توی|در)\\s+([\\p{L}]{2,18})(?:ام|م|هستم)$").find(text)?.let { m ->
+            val city = m.groupValues[1].trim()
+            if (city.length >= 2) {
+                return ParsedUtterance(raw, text, UtteranceIntent.SetDefaultWeatherCity(city), 97)
             }
         }
 
@@ -528,12 +618,18 @@ object NavaIntentParser {
 
         // 11. Weather & Crypto/Gold/Dollar/Bourse
         if (PersianConceptOntology.matches(text, PersianConceptOntology.Concept.WEATHER)) {
+            val dayOffset = when {
+                text.contains("پس فردا") -> 2
+                text.contains("فردا") -> 1
+                else -> 0
+            }
             val city = Regex("(?:هوای|آب و هوای|اب و هوای|weather in)\\s+([\\p{L}\\s]{2,25})").find(text)
                 ?.groupValues?.get(1)
-                ?.replace(Regex("(?<![\\p{L}\\p{N}])(?:امروز|الان|فردا|چطوره|چطور است|چنده)(?![\\p{L}\\p{N}])"), "")
+                ?.replace(Regex("(?<![\\p{L}\\p{N}])(?:امروز|الان|فردا|پس فردا|چطوره|چطور است|چطور|چنده|چگونه است|در|تو)(?![\\p{L}\\p{N}])"), " ")
+                ?.replace(Regex("\\s+"), " ")
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
-            return ParsedUtterance(raw, text, UtteranceIntent.WeatherQuery(city), 96)
+            return ParsedUtterance(raw, text, UtteranceIntent.WeatherQuery(city, dayOffset), 96)
         }
         if (PersianConceptOntology.matches(text, PersianConceptOntology.Concept.CRYPTO)) {
             val sym = when {
@@ -585,7 +681,7 @@ object NavaIntentParser {
             }
             return ParsedUtterance(raw, text, UtteranceIntent.Volume(action, pct), 96)
         }
-        if (Regex("باتری|شارژ گوشی|چقدر شارژ|battery").containsMatchIn(text)) {
+        if (Regex("باتری|شارژ گوشی|چقدر شارژ|چند درصد شارژ|وضعیت باتری|battery").containsMatchIn(text)) {
             return ParsedUtterance(raw, text, UtteranceIntent.BatteryStatus, 96)
         }
         if (Regex("ساعت چنده|الان ساعت|تاریخ امروز|امروز چندمه|چند شنبه|what time|today date").containsMatchIn(text)) {

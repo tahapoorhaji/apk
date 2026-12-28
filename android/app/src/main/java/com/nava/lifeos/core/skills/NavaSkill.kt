@@ -49,6 +49,7 @@ data class DialogContext(
     val isPersian: Boolean = true,
     val callMode: CallMode = CallMode.DIALER,
     val preferredNavigator: NavigatorApp = NavigatorApp.AUTO,
+    val defaultWeatherCity: String = "",
     val pending: PendingClarification? = null,
     val disabledSkillIds: Set<String> = emptySet(),
     val emergencyContactName: String = "",

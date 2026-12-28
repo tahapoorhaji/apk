@@ -2,7 +2,9 @@ package com.nava.lifeos.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -61,6 +64,7 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
@@ -87,6 +91,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -182,18 +188,17 @@ fun NavaHubScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalFadingEdge(top = 24.dp, bottom = 28.dp)
+                    .verticalFadingEdge(top = 34.dp, bottom = 24.dp)
                     .padding(horizontal = 16.dp),
                 contentPadding = PaddingValues(
-                    top = statusTop + 82.dp,
-                    bottom = 16.dp,
+                    top = statusTop + 96.dp,
+                    bottom = 12.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (!voiceState.offlineSttReady || !voiceState.offlineTtsReady) {
                     item(key = "missing_model_onboarding") {
                         MissingModelOnboardingCard(
-                            modifier = Modifier.animateItem(),
                             isPersian = isPersian,
                             missingStt = !voiceState.offlineSttReady,
                             missingTts = !voiceState.offlineTtsReady,
@@ -208,19 +213,15 @@ fun NavaHubScreen(
                 if (messages.isEmpty() && voiceState.liveTranscript.isBlank()) {
                     item(key = "empty_hero") {
                         EmptyHubHero(
-                            modifier = Modifier.animateItem(),
                             isPersian = isPersian,
                             onTryPrompt = { onSendText(it) },
                         )
                     }
                 }
 
-                items(messages, key = { it.id }) { msg ->
+                // Stable globally-unique keys with NO conflicting animateItem() against transient chips/errors!
+                items(messages, key = { "msg_${it.id}" }) { msg ->
                     ChatBubbleRow(
-                        modifier = Modifier.animateItem(
-                            fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                            placementSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.82f),
-                        ),
                         msg = msg,
                         onReplay = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -237,17 +238,14 @@ fun NavaHubScreen(
                                 }
                             }
                         },
+                        onOpenNotificationAccess = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                        },
                     )
-                }
-
-                if (pendingClarification != null) {
-                    item(key = "clarification_chips") {
-                        ClarificationChipsCard(
-                            modifier = Modifier.animateItem(),
-                            pending = pendingClarification,
-                            onPick = onSelectOption,
-                        )
-                    }
                 }
 
                 if (voiceState.liveTranscript.isNotBlank()) {
@@ -256,7 +254,7 @@ fun NavaHubScreen(
                             cornerRadius = 22.dp,
                             tint = colors.glassAccentTint,
                             accentRim = true,
-                            modifier = Modifier.fillMaxWidth().animateItem(),
+                            modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -280,7 +278,7 @@ fun NavaHubScreen(
                         NavaGlassSurface(
                             cornerRadius = 18.dp,
                             tint = colors.danger.copy(alpha = 0.16f),
-                            modifier = Modifier.fillMaxWidth().animateItem(),
+                            modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         ) {
                             Text(
@@ -290,6 +288,23 @@ fun NavaHubScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // Dedicated non-colliding clarification tray ABOVE bottom dock (eliminates LazyColumn overlap bug permanently!)
+            AnimatedVisibility(
+                visible = pendingClarification != null,
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                pendingClarification?.let { pending ->
+                    ClarificationChipsCard(
+                        pending = pending,
+                        onPick = onSelectOption,
+                    )
                 }
             }
 
@@ -414,6 +429,21 @@ fun NavaHubScreen(
                 }
             }
         }
+
+        // Smooth Top Obsidian Scrim behind Floating Header so scrolled chat bubbles NEVER clash with icons!
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(statusTop + 92.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to colors.background,
+                        0.68f to colors.background.copy(alpha = 0.96f),
+                        1.0f to Color.Transparent,
+                    ),
+                ),
+        )
 
         // Floating Liquid Glass Top Chrome
         Row(
@@ -584,9 +614,11 @@ private fun ChatBubbleRow(
     onReplay: () -> Unit,
     onCopy: () -> Unit,
     onOpenUrl: (String) -> Unit,
+    onOpenNotificationAccess: () -> Unit,
 ) {
     val colors = NavaThemeTokens.colors
     val cardUrl = msg.cardPayload?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+    val isNotifAccessCard = msg.cardType == "settings_notif" || msg.cardPayload == "action:notification_settings"
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = if (msg.isUser) Arrangement.Start else Arrangement.End,
@@ -611,7 +643,11 @@ private fun ChatBubbleRow(
                             .clip(RoundedCornerShape(14.dp))
                             .background(colors.background.copy(alpha = 0.35f))
                             .let { mod ->
-                                if (cardUrl != null) mod.clickable { onOpenUrl(cardUrl) } else mod
+                                when {
+                                    isNotifAccessCard -> mod.clickable { onOpenNotificationAccess() }
+                                    cardUrl != null -> mod.clickable { onOpenUrl(cardUrl) }
+                                    else -> mod
+                                }
                             }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -630,11 +666,14 @@ private fun ChatBubbleRow(
                                 "navigation" -> Icons.Rounded.Navigation
                                 "music" -> Icons.Rounded.MusicNote
                                 "sms_read", "sms_send" -> Icons.Rounded.Sms
+                                "email" -> Icons.Rounded.Email
+                                "battery" -> Icons.Rounded.BatteryChargingFull
+                                "settings" -> Icons.Rounded.Settings
                                 "math" -> Icons.Rounded.Calculate
                                 "weather" -> Icons.Rounded.Cloud
                                 "knowledge", "web", "market" -> Icons.Rounded.Language
                                 "memory", "routine" -> Icons.Rounded.Bookmark
-                                "notifications" -> Icons.Rounded.Notifications
+                                "notifications", "settings_notif" -> Icons.Rounded.Notifications
                                 else -> Icons.Rounded.AutoAwesome
                             },
                             contentDescription = null,
@@ -659,7 +698,7 @@ private fun ChatBubbleRow(
                                 )
                             }
                         }
-                        if (cardUrl != null) {
+                        if (cardUrl != null || isNotifAccessCard) {
                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = colors.accentMint, modifier = Modifier.size(16.dp))
                         }
                     }

@@ -16,6 +16,7 @@ import com.nava.lifeos.skills.BankOtpSkill
 import com.nava.lifeos.skills.CalendarTaskSkill
 import com.nava.lifeos.skills.CallSkill
 import com.nava.lifeos.skills.DeviceUtilitySkill
+import com.nava.lifeos.skills.EmailNotificationSkill
 import com.nava.lifeos.skills.FinanceVoiceSkill
 import com.nava.lifeos.skills.FocusTimerSkill
 import com.nava.lifeos.skills.KnowledgeOnlineSkill
@@ -78,6 +79,7 @@ abstract class SkillsModule {
     @Binds @IntoSet abstract fun bindNavigation(s: NavigationSkill): NavaSkill
     @Binds @IntoSet abstract fun bindMusic(s: MusicSkill): NavaSkill
     @Binds @IntoSet abstract fun bindSms(s: SmsSkill): NavaSkill
+    @Binds @IntoSet abstract fun bindEmail(s: EmailNotificationSkill): NavaSkill
     @Binds @IntoSet abstract fun bindReminder(s: ReminderNoteSkill): NavaSkill
     @Binds @IntoSet abstract fun bindUtility(s: DeviceUtilitySkill): NavaSkill
     @Binds @IntoSet abstract fun bindMessenger(s: MessengerSkill): NavaSkill

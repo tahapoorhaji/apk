@@ -19,7 +19,8 @@ object PersianNormalizer {
 
     private val DIACRITICS = Regex("[\u064B-\u065F\u0670\u0640]")
     private val INVISIBLE_BIDI = Regex("[\u200B\u200D-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]")
-    private val PUNCT_CLEAN = Regex("[،؛؟!.,…]+")
+    // Preserve decimal dots between digits (e.g. "4.8 میلیون") while stripping sentence punctuation!
+    private val PUNCT_CLEAN = Regex("(?:[،؛؟!,…]+|(?<!\\d)\\.(?!\\d)|(?<!\\d)\\.|\\.(?!\\d))")
     private val MULTI_SPACE = Regex("\\s+")
 
     private val CLITIC_SPLITS: List<Pair<Regex, String>> = listOf(
@@ -136,6 +137,14 @@ object PersianNormalizer {
         wb("ویکی پدیا") to "ویکیپدیا",
         wb("دیجی کالا") to "دیجیکالا",
         wb("دنگ") to "دنگ",
+        wb("ملیون") to "میلیون",
+        wb("ملیارد") to "میلیارد",
+        wb("پونصد") to "پانصد",
+        wb("شیشصد") to "ششصد",
+        wb("پونزده") to "پانزده",
+        wb("شونزده") to "شانزده",
+        wb("هژده") to "هجده",
+        wb("دویس") to "دویست",
     )
 
     private val WORD_NUMBERS: List<Pair<String, Int>> = listOf(

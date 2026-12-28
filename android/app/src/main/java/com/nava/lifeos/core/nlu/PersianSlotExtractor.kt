@@ -105,7 +105,7 @@ object PersianSlotExtractor {
 
     private fun isNumberToken(token: String): Boolean =
         token in UNITS || token in TENS || token in HUNDREDS || token in SCALES ||
-            token == "نیم" || Regex("^\\d+(?:\\.\\d+)?$").matches(token)
+            token == "نیم" || token == "ربع" || Regex("^\\d+(?:\\.\\d+)?$").matches(token)
 
     private fun parseNumberTokens(tokens: List<String>): Double? {
         if (tokens.isEmpty()) return null
@@ -121,16 +121,17 @@ object PersianSlotExtractor {
                 idx++
                 continue
             }
-            if (tok == "نیم") {
+            if (tok == "نیم" || tok == "ربع") {
+                val frac = if (tok == "نیم") 0.5 else 0.25
                 if (!sawNumber) {
-                    current += 0.5
+                    current += frac
                     sawNumber = true
                 } else {
                     val nextTok = tokens.getOrNull(idx + 1).orEmpty()
                     when {
-                        nextTok in SCALES -> current += 0.5
-                        lastScale > 0 -> total += 0.5 * lastScale
-                        else -> current += 0.5
+                        nextTok in SCALES -> current += frac
+                        lastScale > 0 -> total += frac * lastScale
+                        else -> current += frac
                     }
                 }
                 idx++
@@ -155,11 +156,98 @@ object PersianSlotExtractor {
             idx++
         }
 
-        // Persian spoken shorthand: "۲ میلیون و ۵۰۰" -> 2,500,000
-        if (lastScale == 1_000_000.0 && current > 0 && current < 1000.0) {
-            current *= 1000.0
+        // Persian colloquial omitted-scale shorthand:
+        //  - "چهار میلیون و هشتصد" -> 4,800,000
+        //  - "سه میلیارد و دویست"  -> 3,200,000,000
+        when {
+            lastScale == 1_000_000.0 && current > 0 && current < 1000.0 -> current *= 1_000.0
+            lastScale == 1_000_000_000.0 && current > 0 && current < 1000.0 -> current *= 1_000_000.0
         }
-        return if (sawNumber) (total + current).roundToLong().toDouble() else null
+        return if (sawNumber) total + current else null
+    }
+
+    /**
+     * Converts compound spoken Persian numbers, omitted-scale shorthand, decimals ("دو ممیز پنج"),
+     * and half/quarter scale phrases ("سه و نیم میلیون", "پنج و ربع میلیون") strictly for math!
+     * Stops cleanly at "%" boundaries so "۶۰٪ ۱۵٪ ۴۸۰۰" NEVER collapses together.
+     */
+    fun replaceCompoundNumbersForMath(normalizedText: String): String {
+        val rawWords = normalizedText.split(' ').filter { it.isNotBlank() }
+        if (rawWords.isEmpty()) return ""
+
+        // Step A: Collapse "X ممیز Y" decimals first (e.g., "دو ممیز پنج" -> "2.5")
+        val stepA = ArrayList<String>(rawWords.size)
+        var k = 0
+        while (k < rawWords.size) {
+            if (k + 2 < rawWords.size && rawWords[k + 1] == "ممیز") {
+                val left = parseNumberTokens(listOf(rawWords[k]))
+                val right = parseNumberTokens(listOf(rawWords[k + 2]))
+                if (left != null && right != null) {
+                    val leftStr = left.roundToLong().toString()
+                    val rightStr = right.roundToLong().toString()
+                    stepA.add("$leftStr.$rightStr")
+                    k += 3
+                    continue
+                }
+            }
+            stepA.add(rawWords[k])
+            k++
+        }
+
+        // Step B: Collapse multi-word number phrases while respecting '%' and operators
+        val out = ArrayList<String>(stepA.size)
+        var i = 0
+        while (i < stepA.size) {
+            val w = stepA[i]
+            val hasPctSuffix = w.endsWith("%")
+            if (hasPctSuffix || !isNumberToken(w)) {
+                out.add(w)
+                i++
+                continue
+            }
+            // Don't swallow standalone fraction words ("نصف 4800000", "ربع 4000000") unless followed by scale!
+            if ((w == "نیم" || w == "ربع") && stepA.getOrNull(i + 1) !in SCALES) {
+                out.add(w)
+                i++
+                continue
+            }
+            val chunk = ArrayList<String>()
+            chunk.add(w)
+            var j = i + 1
+            while (j < stepA.size) {
+                val tok = stepA[j]
+                if (tok.endsWith("%")) break
+                if (tok == "ربع" && stepA.getOrNull(j + 1) !in SCALES && chunk.none { it in SCALES }) break
+                if (isNumberToken(tok)) {
+                    // Two consecutive standalone digits without scale ("15 4800") are separate numbers!
+                    val prevTok = chunk.last()
+                    val prevNum = Regex("^\\d+(?:\\.\\d+)?$").matches(prevTok)
+                    val curNum = Regex("^\\d+(?:\\.\\d+)?$").matches(tok)
+                    if (prevNum && curNum) break
+                    // Two separate non-scale word numbers without "و" ("پانزده درصد..." or "سه چهار") stop cleanly
+                    val prevIsScale = prevTok in SCALES
+                    val curIsScale = tok in SCALES
+                    if (!prevIsScale && !curIsScale && prevTok != "و" && tok != "نیم" && tok != "ربع") break
+                    chunk.add(tok)
+                    j++
+                } else if (tok == "و" && j + 1 < stepA.size && !stepA[j + 1].endsWith("%") && isNumberToken(stepA[j + 1])) {
+                    chunk.add("و")
+                    j++
+                } else {
+                    break
+                }
+            }
+            val parsed = parseNumberTokens(chunk)
+            if (parsed != null) {
+                val asLong = parsed.roundToLong()
+                out.add(if (kotlin.math.abs(parsed - asLong) < 1e-6) asLong.toString() else parsed.toString())
+                i = j
+            } else {
+                out.add(w)
+                i++
+            }
+        }
+        return out.joinToString(" ")
     }
 
     /**
@@ -226,7 +314,10 @@ object PersianSlotExtractor {
             .replace(",", "")
             .replace("٬", "")
             .replace("،", "")
-        val withDigits = replaceWordNumbersPreservingTime(cleaned)
+            .replace(Regex("(?<![\\p{L}\\p{N}])ملیون(?![\\p{L}\\p{N}])"), "میلیون")
+            .replace(Regex("(?<![\\p{L}\\p{N}])ملیارد(?![\\p{L}\\p{N}])"), "میلیارد")
+            .replace(Regex("(?<![\\p{L}\\p{N}])پونصد(?![\\p{L}\\p{N}])"), "پانصد")
+        val withDigits = replaceCompoundNumbersForMath(cleaned)
 
         val decMillion = Regex("(\\d+(?:\\.\\d+)?)\\s*میلیون(?:\\s*و\\s*(\\d+))?").find(withDigits)
         val decThousand = Regex("(\\d+(?:\\.\\d+)?)\\s*هزار").find(withDigits)

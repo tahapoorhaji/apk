@@ -121,6 +121,11 @@ fun SettingsCapabilitiesScreen(
     onSetNavigator: (NavigatorApp) -> Unit,
     onSetCallMode: (CallMode) -> Unit,
     onSetAutoRelisten: (Boolean) -> Unit,
+    onSetVoiceReplies: (Boolean) -> Unit,
+    onSetChargingReminder: (Boolean) -> Unit,
+    onSetFullChargeThreshold: (Int) -> Unit,
+    onSetLowBatteryReminder: (Boolean) -> Unit,
+    onSetDefaultWeatherCity: (String) -> Unit,
     onSaveEmergencyContacts: (List<EmergencyContact>, String) -> Unit,
     onSetSosIncludeGps: (Boolean) -> Unit,
     onExportBackup: (Uri) -> Unit,
@@ -136,11 +141,13 @@ fun SettingsCapabilitiesScreen(
     var newSosName by remember { mutableStateOf("") }
     var newSosPhone by remember { mutableStateOf("") }
     var sosCustomMsg by remember { mutableStateOf(settings.sosCustomMessage) }
+    var weatherCityDraft by remember { mutableStateOf(settings.defaultWeatherCity) }
 
-    LaunchedEffect(settings.emergencyContacts, settings.sosCustomMessage) {
+    LaunchedEffect(settings.emergencyContacts, settings.sosCustomMessage, settings.defaultWeatherCity) {
         sosList.clear()
         sosList.addAll(settings.emergencyContacts)
         sosCustomMsg = settings.sosCustomMessage
+        weatherCityDraft = settings.defaultWeatherCity
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -270,6 +277,105 @@ fun SettingsCapabilitiesScreen(
                             onCheckedChange = onSetAutoRelisten,
                             colors = SwitchDefaults.colors(checkedThumbColor = colors.onAccent, checkedTrackColor = colors.accent),
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (isPersian) "پاسخ صوتی نوا" else "Voice replies",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = settings.voiceRepliesEnabled,
+                            onCheckedChange = onSetVoiceReplies,
+                            colors = SwitchDefaults.colors(checkedThumbColor = colors.onAccent, checkedTrackColor = colors.accent),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (isPersian) "یادآور صوتی شارژ کامل" else "Full-charge voice reminder",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = settings.chargingReminderEnabled,
+                            onCheckedChange = onSetChargingReminder,
+                            colors = SwitchDefaults.colors(checkedThumbColor = colors.onAccent, checkedTrackColor = colors.accent),
+                        )
+                    }
+                    if (settings.chargingReminderEnabled) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(80, 90, 100).forEach { th ->
+                                ChoiceChip(
+                                    label = if (isPersian) "${com.nava.lifeos.core.nlu.PersianNormalizer.toPersianDigits(th.toString())}٪" else "$th%",
+                                    selected = settings.fullChargeThreshold == th,
+                                ) { onSetFullChargeThreshold(th) }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (isPersian) "یادآور باتری ضعیف (۱۵٪)" else "Low battery reminder (15%)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = settings.lowBatteryReminderEnabled,
+                            onCheckedChange = onSetLowBatteryReminder,
+                            colors = SwitchDefaults.colors(checkedThumbColor = colors.onAccent, checkedTrackColor = colors.accent),
+                        )
+                    }
+
+                    val weatherFieldColors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        focusedBorderColor = colors.accent,
+                        unfocusedBorderColor = colors.divider,
+                        focusedLabelColor = colors.accentMint,
+                        unfocusedLabelColor = colors.textSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = weatherCityDraft,
+                            onValueChange = { weatherCityDraft = it },
+                            label = { Text(if (isPersian) "شهر پیش‌فرض آب‌وهوا" else "Default weather city") },
+                            singleLine = true,
+                            colors = weatherFieldColors,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.accent.copy(alpha = 0.20f))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSetDefaultWeatherCity(weatherCityDraft.trim())
+                                }
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                        ) {
+                            Text(if (isPersian) "ذخیره" else "Save", style = MaterialTheme.typography.labelLarge, color = colors.accentMint)
+                        }
                     }
                 }
             }

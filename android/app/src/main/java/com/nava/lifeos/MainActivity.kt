@@ -22,6 +22,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.nava.lifeos.core.designsystem.NavaAmbientBackground
 import com.nava.lifeos.core.designsystem.NavaTheme
+import com.nava.lifeos.core.skills.NavaNavEvents
 import com.nava.lifeos.ui.ModelsVoiceScreen
 import com.nava.lifeos.ui.NavaHubScreen
 import com.nava.lifeos.ui.NavaViewModel
@@ -69,6 +70,13 @@ class MainActivity : AppCompatActivity() {
                     NavaAmbientBackground()
 
                     val navController = rememberNavController()
+                    LaunchedEffect(navController) {
+                        NavaNavEvents.routes.collect { route ->
+                            if (route == Routes.SETTINGS || route == Routes.MODELS) {
+                                navController.navigate(route) { launchSingleTop = true }
+                            }
+                        }
+                    }
                     NavHost(navController = navController, startDestination = Routes.HUB) {
                         composable(Routes.HUB) {
                             NavaHubScreen(
@@ -122,6 +130,11 @@ class MainActivity : AppCompatActivity() {
                                 onSetNavigator = { vm.setNavigator(it) },
                                 onSetCallMode = { vm.setCallMode(it) },
                                 onSetAutoRelisten = { vm.setAutoRelisten(it) },
+                                onSetVoiceReplies = { vm.setVoiceRepliesEnabled(it) },
+                                onSetChargingReminder = { vm.setChargingReminderEnabled(it) },
+                                onSetFullChargeThreshold = { vm.setFullChargeThreshold(it) },
+                                onSetLowBatteryReminder = { vm.setLowBatteryReminderEnabled(it) },
+                                onSetDefaultWeatherCity = { vm.setDefaultWeatherCity(it) },
                                 onSaveEmergencyContacts = { list, msg -> vm.setEmergencyContacts(list, msg) },
                                 onSetSosIncludeGps = { vm.setSosIncludeGps(it) },
                                 onExportBackup = { uri -> vm.exportBackupToUri(uri) },

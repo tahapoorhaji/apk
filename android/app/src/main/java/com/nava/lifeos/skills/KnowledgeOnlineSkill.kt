@@ -17,6 +17,7 @@ import com.nava.lifeos.core.skills.PendingClarification
 import com.nava.lifeos.core.skills.SkillCategory
 import com.nava.lifeos.core.skills.SkillResult
 import com.nava.lifeos.core.voice.PersianSpeechFormatter
+import com.nava.lifeos.data.NavaPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -39,6 +40,7 @@ import javax.inject.Inject
 class KnowledgeOnlineSkill @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dialogStateManager: DialogStateManager,
+    private val preferences: NavaPreferences,
 ) : NavaSkill {
     override val id = "knowledge_online"
     override val category = SkillCategory.KNOWLEDGE
@@ -48,6 +50,7 @@ class KnowledgeOnlineSkill @Inject constructor(
         parsed.intent is UtteranceIntent.KnowledgeQuery ||
             parsed.intent is UtteranceIntent.ReadMore ||
             parsed.intent is UtteranceIntent.WeatherQuery ||
+            parsed.intent is UtteranceIntent.SetDefaultWeatherCity ||
             parsed.intent is UtteranceIntent.CryptoPrice ||
             parsed.intent is UtteranceIntent.SiteSearch ||
             parsed.intent is UtteranceIntent.OpenWebsite ||
@@ -86,7 +89,8 @@ class KnowledgeOnlineSkill @Inject constructor(
             is UtteranceIntent.SiteSearch -> launchSiteSearch(i.siteKey, i.query, isFa)
             is UtteranceIntent.OpenWebsite -> openUrl(i.url, i.label, isFa)
             is UtteranceIntent.KnowledgeQuery -> fetchWikipedia(i.topic, isFa)
-            is UtteranceIntent.WeatherQuery -> fetchWeather(i.city, isFa)
+            is UtteranceIntent.WeatherQuery -> fetchWeather(i.city, i.dayOffset, context.defaultWeatherCity, isFa)
+            is UtteranceIntent.SetDefaultWeatherCity -> saveDefaultCity(i.city, isFa)
             is UtteranceIntent.CryptoPrice -> fetchCryptoOrMarket(i.symbol, isFa)
             else -> SkillResult.NotHandled()
         }
@@ -143,28 +147,87 @@ class KnowledgeOnlineSkill @Inject constructor(
         )
     }
 
-    private suspend fun fetchWeather(city: String?, isFa: Boolean): SkillResult = withContext(Dispatchers.IO) {
+    private suspend fun saveDefaultCity(city: String, isFa: Boolean): SkillResult {
+        val clean = city.trim()
+        preferences.setDefaultWeatherCity(clean)
+        return SkillResult.SpokenReply(
+            replyText = if (isFa) {
+                "شهر پیش‌فرض آب‌وهوا روی «$clean» ذخیره شد."
+            } else {
+                "Default weather city saved as \"$clean\"."
+            },
+            card = ActionCardData("weather", if (isFa) "شهر پیش‌فرض" else "Default City", clean),
+        )
+    }
+
+    private suspend fun fetchWeather(city: String?, dayOffset: Int, savedCity: String, isFa: Boolean): SkillResult = withContext(Dispatchers.IO) {
         if (!IranLandmarkGeocoder.hasInternet(context)) {
             return@withContext SkillResult.SpokenReply(
-                replyText = if (isFa) "الان به اینترنت وصل نیستی؛ برای آب‌وهوا اینترنت لازمه." else "You're offline; weather requires internet.",
+                replyText = if (isFa) "برای هواشناسی نیاز به اینترنت هست؛ ولی بقیه کارهای گوشیت کاملاً آفلاین انجام میشه." else "Weather needs internet; everything else on your phone still works offline.",
             )
         }
+        val effectiveCity = city?.takeIf { it.isNotBlank() } ?: savedCity.takeIf { it.isNotBlank() }
         val coords = when {
-            !city.isNullOrBlank() -> IranLandmarkGeocoder.resolveOffline(city)?.let { it.lat to it.lng }
-                ?: IranLandmarkGeocoder.resolve(context, city)?.let { it.lat to it.lng }
+            effectiveCity != null -> IranLandmarkGeocoder.resolveOffline(effectiveCity)?.let { it.lat to it.lng }
+                ?: IranLandmarkGeocoder.resolve(context, effectiveCity)?.let { it.lat to it.lng }
             else -> IranLandmarkGeocoder.getLastKnownUserLocation(context)?.let { it.lat to it.lng }
         } ?: (35.6892 to 51.3890)
-        val label = city?.ifBlank { null } ?: if (isFa) "موقعیت فعلی" else "current location"
+        val label = effectiveCity ?: if (isFa) "تهران" else "Tehran"
 
-        val url = String.format(
-            Locale.US,
-            "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,wind_speed_10m",
-            coords.first,
-            coords.second,
-        )
+        val dayLabelFa = when (dayOffset) {
+            1 -> "فردا"
+            2 -> "پس‌فردا"
+            else -> "الان"
+        }
+        val dayLabelEn = when (dayOffset) {
+            1 -> "tomorrow"
+            2 -> "day after tomorrow"
+            else -> "right now"
+        }
+
+        val url = if (dayOffset > 0) {
+            String.format(
+                Locale.US,
+                "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&daily=temperature_2m_max,temperature_2m_min,wind_speed_10m_max&forecast_days=3&timezone=Asia%%2FTehran",
+                coords.first,
+                coords.second,
+            )
+        } else {
+            String.format(
+                Locale.US,
+                "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,wind_speed_10m",
+                coords.first,
+                coords.second,
+            )
+        }
         val raw = httpGet(url) ?: return@withContext SkillResult.SpokenReply(
             replyText = if (isFa) "الان اطلاعات آب‌وهوا در دسترس نیست." else "Weather data is currently unavailable.",
         )
+
+        if (dayOffset > 0) {
+            val daily = runCatching { JSONObject(raw).getJSONObject("daily") }.getOrNull()
+                ?: return@withContext SkillResult.SpokenReply(
+                    replyText = if (isFa) "پاسخ پیش‌بینی آب‌وهوا خوانده نشد." else "Couldn't parse weather forecast.",
+                )
+            val idx = dayOffset.coerceIn(0, 2)
+            val maxT = daily.optJSONArray("temperature_2m_max")?.optDouble(idx, Double.NaN) ?: Double.NaN
+            val minT = daily.optJSONArray("temperature_2m_min")?.optDouble(idx, Double.NaN) ?: Double.NaN
+            val maxWind = daily.optJSONArray("wind_speed_10m_max")?.optDouble(idx, 0.0) ?: 0.0
+            val maxDisp = PersianNormalizer.toPersianDigits(String.format(Locale.US, "%.0f", maxT))
+            val minDisp = PersianNormalizer.toPersianDigits(String.format(Locale.US, "%.0f", minT))
+            val windDisp = PersianNormalizer.toPersianDigits(String.format(Locale.US, "%.0f", maxWind))
+            val text = if (isFa) {
+                "هوای $label $dayLabelFa: حداکثر $maxDisp°C، حداقل $minDisp°C و سرعت باد تا $windDisp کیلومتر بر ساعت."
+            } else {
+                "Weather in $label $dayLabelEn: high ${String.format(Locale.US, "%.0f", maxT)}°C, low ${String.format(Locale.US, "%.0f", minT)}°C."
+            }
+            return@withContext SkillResult.SpokenReply(
+                replyText = text,
+                spokenText = if (isFa) PersianSpeechFormatter.formatForSpeech(text) else null,
+                card = ActionCardData("weather", "$label • $dayLabelFa", "$minDisp° تا $maxDisp° • باد $windDisp"),
+            )
+        }
+
         val cur = runCatching { JSONObject(raw).getJSONObject("current") }.getOrNull()
             ?: return@withContext SkillResult.SpokenReply(
                 replyText = if (isFa) "پاسخ آب‌وهوا خوانده نشد." else "Couldn't parse weather data.",
@@ -174,7 +237,7 @@ class KnowledgeOnlineSkill @Inject constructor(
         val tempDisp = PersianNormalizer.toPersianDigits(String.format(Locale.US, "%.1f", temp).trimEnd('0').trimEnd('.'))
         val windDisp = PersianNormalizer.toPersianDigits(String.format(Locale.US, "%.0f", wind))
         val text = if (isFa) {
-            "دمای هوای $label الان $tempDisp°C هست و سرعت باد $windDisp کیلومتر بر ساعت."
+            "دمای هوای $label $dayLabelFa $tempDisp°C هست و سرعت باد $windDisp کیلومتر بر ساعت."
         } else {
             "Temperature in $label is ${String.format(Locale.US, "%.1f", temp)}°C with wind ${String.format(Locale.US, "%.0f", wind)} km/h."
         }

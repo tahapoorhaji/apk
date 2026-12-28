@@ -324,4 +324,64 @@ class NavaIntentParserAndSkillRoutingTest {
         )
         assertEquals("sos", (registry.dispatch("تایید", sosConfirmCtx) as SkillResult.SpokenReply).replyText)
     }
+
+    @Test
+    fun `battery reminders, email notifications, weather city and voice settings parse cleanly`() {
+        assertTrue(NavaIntentParser.parse("شارژ گوشیم چقدره؟").intent is UtteranceIntent.BatteryStatus)
+        assertTrue(NavaIntentParser.parse("چند درصد شارژ دارم؟").intent is UtteranceIntent.BatteryStatus)
+        assertTrue(NavaIntentParser.parse("وضعیت باتری").intent is UtteranceIntent.BatteryStatus)
+
+        val batOn = NavaIntentParser.parse("یادآور شارژ رو روشن کن").intent as UtteranceIntent.SetBatteryReminder
+        assertTrue(batOn.enabled)
+
+        val batOff = NavaIntentParser.parse("یادآور شارژ رو خاموش کن").intent as UtteranceIntent.SetBatteryReminder
+        assertFalse(batOff.enabled)
+
+        val bat80 = NavaIntentParser.parse("یادآور شارژ کامل رو بذار روی ۸۰").intent as UtteranceIntent.SetBatteryReminder
+        assertTrue(bat80.enabled)
+        assertEquals(80, bat80.thresholdPercent)
+
+        val email1 = NavaIntentParser.parse("ایمیل جدید دارم؟").intent as UtteranceIntent.ReadEmails
+        assertEquals(null, email1.appFilter)
+        val email2 = NavaIntentParser.parse("جیمیل‌هامو بخون").intent as UtteranceIntent.ReadEmails
+        assertEquals("gmail", email2.appFilter)
+        assertTrue(NavaIntentParser.parse("آخرین ایمیلم چیه؟").intent is UtteranceIntent.ReadEmails)
+
+        val city1 = NavaIntentParser.parse("شهر من تهرانه").intent as UtteranceIntent.SetDefaultWeatherCity
+        assertEquals("تهران", city1.city)
+        val city2 = NavaIntentParser.parse("من تو شیرازم").intent as UtteranceIntent.SetDefaultWeatherCity
+        assertEquals("شیراز", city2.city)
+        val city3 = NavaIntentParser.parse("شهر پیش‌فرضم رو بذار مشهد").intent as UtteranceIntent.SetDefaultWeatherCity
+        assertEquals("مشهد", city3.city)
+
+        val wToday = NavaIntentParser.parse("هوای امروز چطوره؟").intent as UtteranceIntent.WeatherQuery
+        assertEquals(0, wToday.dayOffset)
+        val wTom = NavaIntentParser.parse("هوای فردا مشهد چطوره؟").intent as UtteranceIntent.WeatherQuery
+        assertEquals(1, wTom.dayOffset)
+        assertEquals("مشهد", wTom.city)
+        val wAfter = NavaIntentParser.parse("هوای پس‌فردا چطوره؟").intent as UtteranceIntent.WeatherQuery
+        assertEquals(2, wAfter.dayOffset)
+
+        val mute = NavaIntentParser.parse("پاسخ صوتی رو خاموش کن").intent as UtteranceIntent.ChangeNavaSetting
+        assertEquals("voice_replies", mute.setting)
+        assertEquals(false, mute.boolValue)
+        val quiet = NavaIntentParser.parse("ساکت شو").intent as UtteranceIntent.ChangeNavaSetting
+        assertEquals("voice_replies", quiet.setting)
+        assertEquals(false, quiet.boolValue)
+        val unmute = NavaIntentParser.parse("پاسخ صوتی رو روشن کن").intent as UtteranceIntent.ChangeNavaSetting
+        assertEquals(true, unmute.boolValue)
+
+        val autoOff = NavaIntentParser.parse("گوش دادن خودکار رو خاموش کن").intent as UtteranceIntent.ChangeNavaSetting
+        assertEquals("auto_relisten", autoOff.setting)
+        assertEquals(false, autoOff.boolValue)
+
+        val nav = NavaIntentParser.parse("مسیریاب پیش‌فرض رو بذار نشان").intent as UtteranceIntent.ChangeNavaSetting
+        assertEquals("navigator", nav.setting)
+        assertEquals("neshan", nav.stringValue)
+
+        val openSettings = NavaIntentParser.parse("تنظیمات نوا رو باز کن").intent as UtteranceIntent.OpenNavaScreen
+        assertEquals("settings", openSettings.screen)
+        val openModels = NavaIntentParser.parse("صفحه صداها و مدل‌ها رو باز کن").intent as UtteranceIntent.OpenNavaScreen
+        assertEquals("models", openModels.screen)
+    }
 }

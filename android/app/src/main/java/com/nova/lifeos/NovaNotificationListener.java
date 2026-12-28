@@ -16,10 +16,13 @@ import android.service.notification.StatusBarNotification;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Capacitor-free Notification Listener Service:
@@ -47,8 +50,19 @@ public class NovaNotificationListener extends NotificationListenerService {
 
     private static volatile NovaNotificationListener instance = null;
     private static final LinkedList<JSONObject> RECENT = new LinkedList<>();
+    private static final LinkedList<JSONObject> RECENT_EMAILS = new LinkedList<>();
     private static final Map<String, String> APP_LABEL_CACHE = new HashMap<>();
     private static final int MAX_ITEMS = 30;
+    private static final int MAX_EMAILS = 25;
+
+    private static final Set<String> EMAIL_PACKAGES = new HashSet<>(Arrays.asList(
+        "com.google.android.gm",
+        "com.microsoft.office.outlook",
+        "com.yahoo.mobile.client.android.mail",
+        "me.bluemail.mail",
+        "com.samsung.android.email.provider",
+        "com.google.android.apps.inbox"
+    ));
 
     public static boolean isConnected() {
         return instance != null;
@@ -119,7 +133,48 @@ public class NovaNotificationListener extends NotificationListenerService {
                 RECENT.addFirst(obj);
                 while (RECENT.size() > MAX_ITEMS) RECENT.removeLast();
             }
+
+            // Zero-OAuth local cache for incoming email notifications (Gmail, Outlook, Yahoo, etc.)
+            if (EMAIL_PACKAGES.contains(pkg)) {
+                CharSequence bigTextSeq = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
+                CharSequence subTextSeq = extras.getCharSequence(Notification.EXTRA_SUB_TEXT);
+                String bigText = bigTextSeq != null ? bigTextSeq.toString().trim() : "";
+                String subText = subTextSeq != null ? subTextSeq.toString().trim() : "";
+                // Skip generic Gmail summary notifications ("2 new messages") when empty
+                boolean isGroupSummary = (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+                if (!isGroupSummary && (!title.isEmpty() || !text.isEmpty())) {
+                    String subject = !text.isEmpty() ? text : subText;
+                    String snippet = !bigText.isEmpty() ? bigText : text;
+                    JSONObject emailObj = new JSONObject();
+                    emailObj.put("sender", title.isEmpty() ? appName : title);
+                    emailObj.put("subject", subject);
+                    emailObj.put("snippet", snippet);
+                    emailObj.put("timestamp", sbn.getPostTime());
+                    emailObj.put("packageName", pkg);
+                    emailObj.put("isRead", false);
+                    synchronized (RECENT_EMAILS) {
+                        RECENT_EMAILS.addFirst(emailObj);
+                        while (RECENT_EMAILS.size() > MAX_EMAILS) RECENT_EMAILS.removeLast();
+                    }
+                }
+            }
         } catch (Throwable ignored) {}
+    }
+
+    public static String getRecentEmailsJson() {
+        JSONArray arr = new JSONArray();
+        synchronized (RECENT_EMAILS) {
+            for (JSONObject o : RECENT_EMAILS) arr.put(o);
+        }
+        return arr.toString();
+    }
+
+    public static void markEmailsRead() {
+        synchronized (RECENT_EMAILS) {
+            for (JSONObject o : RECENT_EMAILS) {
+                try { o.put("isRead", true); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     public static String getRecentJson() {

@@ -24,6 +24,8 @@ object PersianPronunciationEngine {
         Regex("(?<![\\p{L}\\p{N}])در\\s+حال(?![\\p{L}\\p{N}])") to "دَر حالِ",
         Regex("(?<![\\p{L}\\p{N}])آماده\\s+به\\s+کار(?![\\p{L}\\p{N}])") to "آمادِه بِه کار",
         // High-frequency OS/Assistant Ezafe phrases
+        // NOTE: Keep صبح, هزار, چهارصد, هشتصد, میلیون, میلیارد, بزنم, زنگ, تخفیف, تنظیم in PLAIN script
+        // so Piper ONNX phonemizer never distorts them (fixes "صُغِه", "بزار" & stutter before "بزنم").
         Regex("(?<![\\p{L}\\p{N}])ساعت\\s+(?=\\S)") to "ساعَتِ ",
         Regex("(?<![\\p{L}\\p{N}])وضعیت\\s+(?=\\S)") to "وَضعییَتِ ",
         Regex("(?<![\\p{L}\\p{N}])قیمت\\s+(?=\\S)") to "قِیمَتِ ",
@@ -47,6 +49,12 @@ object PersianPronunciationEngine {
         "بسیار" to "بِسیار",
         "لطفا" to "لُطفاً",
         "لطفاً" to "لُطفاً",
+    )
+
+    // Words that Piper's Persian model pronounces cleaner WITHOUT extra harakat
+    private val PIPER_PLAIN_KEEP: Set<String> = setOf(
+        "صبح", "هزار", "چهارصد", "هشتصد", "میلیون", "میلیارد",
+        "بزنم", "بزنی", "بزنیم", "زنگ", "تخفیف", "تنظیم", "درصد", "تومان", "تومن",
     )
 
     private val DIACRITIC_LEXICON: List<Pair<Regex, String>> = listOf(
@@ -75,7 +83,6 @@ object PersianPronunciationEngine {
         wb("فردا") to "فَردا",
         wb("دقیقه") to "دَقیقِه",
         wb("ثانیه") to "ثانیِه",
-        wb("درصد") to "دَرصَد",
         wb("باتری") to "باتری",
         wb("شارژ") to "شارژ",
         wb("اعلان") to "اِعلان",
@@ -138,10 +145,15 @@ object PersianPronunciationEngine {
         for ((rx, repl) in CONTEXTUAL_RULES) {
             out = rx.replace(out, repl)
         }
-        out = PERSIAN_WORD_RX.replace(out) { m -> EXACT_LEXICAL_REPAIRS[m.value] ?: m.value }
+        out = PERSIAN_WORD_RX.replace(out) { m ->
+            if (m.value in PIPER_PLAIN_KEEP) m.value
+            else EXACT_LEXICAL_REPAIRS[m.value] ?: m.value
+        }
         for ((rx, repl) in DIACRITIC_LEXICON) {
             out = rx.replace(out, repl)
         }
+        // Final safety: strip any stray harakat accidentally left on PIPER_PLAIN_KEEP words and collapse whitespace
+        out = out.replace(Regex("[\u2066-\u2069()•«»]"), " ")
         return out.replace(MULTI_SPACE_RX, " ").trim()
     }
 }

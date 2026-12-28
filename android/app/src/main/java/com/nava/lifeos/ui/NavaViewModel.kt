@@ -225,7 +225,7 @@ class NavaViewModel @Inject constructor(
                         cardPayload = result.card?.url?.ifBlank { result.card.payload },
                     ),
                 )
-                if (speakReply) {
+                if (speakReply && s.voiceRepliesEnabled) {
                     voiceManager.speak(
                         text = result.replyText,
                         relistenAfter = result.relistenAfter && s.autoRelistenOnQuestion,
@@ -249,7 +249,7 @@ class NavaViewModel @Inject constructor(
                     ),
                 )
                 voiceManager.setOrbState(OrbState.CONFIRM)
-                if (speakReply) {
+                if (speakReply && s.voiceRepliesEnabled) {
                     voiceManager.speak(
                         text = result.prompt,
                         relistenAfter = s.autoRelistenOnQuestion,
@@ -271,6 +271,7 @@ class NavaViewModel @Inject constructor(
         isPersian = isFa,
         callMode = s.callMode,
         preferredNavigator = s.preferredNavigator,
+        defaultWeatherCity = s.defaultWeatherCity,
         pending = overridePending,
         disabledSkillIds = s.disabledSkillIds,
         emergencyContactName = s.emergencyContactName,
@@ -401,6 +402,33 @@ class NavaViewModel @Inject constructor(
 
     fun setAutoRelisten(enabled: Boolean) {
         viewModelScope.launch { preferences.setAutoRelisten(enabled) }
+    }
+
+    fun setVoiceRepliesEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setVoiceRepliesEnabled(enabled) }
+    }
+
+    fun setChargingReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setChargingReminderEnabled(enabled) }
+    }
+
+    fun setFullChargeThreshold(percent: Int) {
+        viewModelScope.launch { preferences.setFullChargeThreshold(percent) }
+    }
+
+    fun setLowBatteryReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setLowBatteryReminderEnabled(enabled) }
+    }
+
+    fun setDefaultWeatherCity(city: String) {
+        viewModelScope.launch {
+            preferences.setDefaultWeatherCity(city)
+            Toast.makeText(
+                getApplication(),
+                if (isPersianActive()) "شهر پیش‌فرض ذخیره شد" else "Default weather city saved",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
 
     fun setEmergencyContacts(contacts: List<EmergencyContact>, customMessage: String) {

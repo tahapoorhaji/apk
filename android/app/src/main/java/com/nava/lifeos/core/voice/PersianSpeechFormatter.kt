@@ -65,7 +65,7 @@ object PersianSpeechFormatter {
     private val NEG_NUM_RX = Regex("(?<![\\d\\p{L}])-(\\d{1,3}(?:,\\d{3})*(?:\\.\\d+)?|\\d+)(?!\\d)")
     private val DECIMAL_RX = Regex("(?<!\\d)(\\d{1,3}(?:,\\d{3})*|\\d+)\\.(\\d+)(?!\\d)")
     private val NUMBER_RX = Regex("(?<!\\d)(\\d{1,3}(?:,\\d{3})+|\\d+)(?!\\d)")
-    private val SYMBOLS_TO_STRIP_RX = Regex("[✓✔✗✘⚡●•▪▸►★☆►◄↑↓→←✅❌⚠🔥✨🎉💡📍📞💬🎵⏰⏱]")
+    private val SYMBOLS_TO_STRIP_RX = Regex("[✓✔✗✘⚡●•▪▸►★☆►◄↑↓→←✅❌⚠🔥✨🎉💡📍📞💬🎵⏰⏱()«»\\u2066\\u2069]")
     private val MULTI_SPACE_RX = Regex("[ \\t]+")
 
     fun formatForSpeech(rawDisplayText: String): String {
@@ -141,7 +141,12 @@ object PersianSpeechFormatter {
             }
         }
 
-        return s.replace(MULTI_SPACE_RX, " ").trim()
+        // Strip stray colon pauses after labels ("تخفیف ۱۵٪: ۷۲۰,۰۰۰" -> "تخفیف ۱۵٪ ۷۲۰,۰۰۰") while keeping HH:MM intact!
+        s = s.replace(Regex("(?<!\\d):|:(?!\\d)"), " ")
+        // Remove awkward micro-pause commas between a word and a verb (keeps digit-chunk commas like "پنجاه و سه، بیست و شش")
+        return s.replace(MULTI_SPACE_RX, " ")
+            .replace(Regex("\\s+([،.؟!])"), "$1")
+            .trim()
     }
 
     /** Formats for Piper ONNX TTS with invisible diacritics & homograph/Ezafe disambiguation. */

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -44,6 +45,11 @@ data class NavaSettings(
     val preferredNavigator: NavigatorApp = NavigatorApp.AUTO,
     val callMode: CallMode = CallMode.DIALER,
     val autoRelistenOnQuestion: Boolean = true,
+    val voiceRepliesEnabled: Boolean = true,
+    val chargingReminderEnabled: Boolean = false,
+    val fullChargeThreshold: Int = 100,
+    val lowBatteryReminderEnabled: Boolean = false,
+    val defaultWeatherCity: String = "",
     val sttEngine: String = "auto",
     val disabledSkillIds: Set<String> = emptySet(),
     val emergencyContactName: String = "",
@@ -63,6 +69,11 @@ class NavaPreferences @Inject constructor(
         val NAVIGATOR = stringPreferencesKey("preferred_navigator")
         val CALL_MODE = stringPreferencesKey("call_mode")
         val AUTO_RELISTEN = booleanPreferencesKey("auto_relisten")
+        val VOICE_REPLIES = booleanPreferencesKey("voice_replies_enabled")
+        val CHARGING_REMINDER = booleanPreferencesKey("charging_reminder_enabled")
+        val FULL_CHARGE_THRESHOLD = intPreferencesKey("full_charge_threshold")
+        val LOW_BATTERY_REMINDER = booleanPreferencesKey("low_battery_reminder_enabled")
+        val DEFAULT_WEATHER_CITY = stringPreferencesKey("default_weather_city")
         val STT_ENGINE = stringPreferencesKey("stt_engine")
         val DISABLED_SKILLS = stringSetPreferencesKey("disabled_skills")
         val SOS_NAME = stringPreferencesKey("emergency_contact_name")
@@ -87,6 +98,11 @@ class NavaPreferences @Inject constructor(
             preferredNavigator = NavigatorApp.entries.firstOrNull { it.id == p[Keys.NAVIGATOR] } ?: NavigatorApp.AUTO,
             callMode = CallMode.entries.firstOrNull { it.id == p[Keys.CALL_MODE] } ?: CallMode.DIALER,
             autoRelistenOnQuestion = p[Keys.AUTO_RELISTEN] ?: true,
+            voiceRepliesEnabled = p[Keys.VOICE_REPLIES] ?: true,
+            chargingReminderEnabled = p[Keys.CHARGING_REMINDER] ?: false,
+            fullChargeThreshold = (p[Keys.FULL_CHARGE_THRESHOLD] ?: 100).coerceIn(50, 100),
+            lowBatteryReminderEnabled = p[Keys.LOW_BATTERY_REMINDER] ?: false,
+            defaultWeatherCity = p[Keys.DEFAULT_WEATHER_CITY].orEmpty(),
             sttEngine = p[Keys.STT_ENGINE] ?: "auto",
             disabledSkillIds = p[Keys.DISABLED_SKILLS] ?: emptySet(),
             emergencyContactName = legacyName.ifBlank { contacts.firstOrNull()?.name.orEmpty() },
@@ -115,6 +131,26 @@ class NavaPreferences @Inject constructor(
 
     suspend fun setAutoRelisten(enabled: Boolean) {
         context.navaDataStore.edit { it[Keys.AUTO_RELISTEN] = enabled }
+    }
+
+    suspend fun setVoiceRepliesEnabled(enabled: Boolean) {
+        context.navaDataStore.edit { it[Keys.VOICE_REPLIES] = enabled }
+    }
+
+    suspend fun setChargingReminderEnabled(enabled: Boolean) {
+        context.navaDataStore.edit { it[Keys.CHARGING_REMINDER] = enabled }
+    }
+
+    suspend fun setFullChargeThreshold(percent: Int) {
+        context.navaDataStore.edit { it[Keys.FULL_CHARGE_THRESHOLD] = percent.coerceIn(50, 100) }
+    }
+
+    suspend fun setLowBatteryReminderEnabled(enabled: Boolean) {
+        context.navaDataStore.edit { it[Keys.LOW_BATTERY_REMINDER] = enabled }
+    }
+
+    suspend fun setDefaultWeatherCity(city: String) {
+        context.navaDataStore.edit { it[Keys.DEFAULT_WEATHER_CITY] = city.trim() }
     }
 
     suspend fun setSttEngine(engine: String) {

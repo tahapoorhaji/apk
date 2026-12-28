@@ -73,6 +73,31 @@ class PersianSpeechFormatterTest {
     }
 
     @Test
+    fun `piper keeps high-frequency words plain and strips stray punctuation from spoken discount text`() {
+        val alarm = PersianSpeechFormatter.formatForPiperTts("آلارم برای ساعت ۰۷:۳۰ تنظیم شد.")
+        assertTrue("Expected plain صبح without harakat, got: $alarm", alarm.contains("صبح"))
+        assertFalse(alarm.contains("صُ"))
+        assertTrue(alarm.contains("تنظیم"))
+
+        val carrierQ = PersianSpeechFormatter.formatForPiperTts("به کدوم خط بابا جون زنگ بزنم؟")
+        assertTrue(carrierQ.contains("بزنم"))
+        assertFalse(carrierQ.contains("بَز"))
+
+        val disc = PersianSpeechFormatter.formatForPiperTts("مبلغ نهایی: ۴٬۰۸۰٬۰۰۰ • تخفیف ۱۵٪: ۷۲۰٬۰۰۰")
+        assertTrue(disc.contains("چهار میلیون و هشتاد هزار"))
+        assertTrue(disc.contains("هفتصد و بیست هزار"))
+        assertTrue(disc.contains("هزار"))
+        assertFalse(disc.contains("•"))
+        assertFalse(disc.contains("("))
+        assertFalse(disc.contains(")"))
+        assertFalse(disc.contains(":"))
+        assertFalse(disc.contains("\u2066"))
+
+        val chained = PersianSpeechFormatter.formatForPiperTts("۴۳۲")
+        assertEquals("چهارصد و سی و دو", chained)
+    }
+
+    @Test
     fun `IranServiceAndBankParser extracts OTP services, BluBank before Saman, and rejects OTP from bank parser`() {
         assertEquals("اسنپ", IranServiceAndBankParser.detectServiceName("30001415", "کد ورود به اسنپ: ۴۵۸۲۱۰"))
         assertEquals("بانک ملت", IranServiceAndBankParser.detectServiceName("98300014", "برداشت از حساب بانک ملت"))
